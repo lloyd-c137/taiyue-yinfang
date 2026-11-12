@@ -9,9 +9,9 @@ npm --prefix tools/p2s-connection install
 npm --prefix tools/p2s-connection start
 ```
 
-`npm run gateway` starts the read-only HTTP service after fresh real telemetry arrives. It binds only to `127.0.0.1:8787`, with `GET /health` and `GET /printer/status`. The report never prints credentials, serial number, or raw MQTT messages. `P2S_TIMEOUT_MS` optionally sets the telemetry wait (default 12000 ms).
+`npm --prefix tools/p2s-connection run gateway` prompts locally for missing values, hides access-code input, and starts the read-only HTTP service only after fresh real telemetry arrives. It binds only to `127.0.0.1:8787`, with `GET /health` and `GET /printer/status`. The service never prints credentials, serial number, or raw MQTT messages.
 
-For the Gateway, set values without placing the access code in shell history:
+The optional environment-variable form is also safe for zsh history:
 
 ```zsh
 export P2S_IP=172.10.19.21

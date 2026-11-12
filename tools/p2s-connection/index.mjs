@@ -1,57 +1,5 @@
-import readline from 'node:readline/promises';
-import { stdin, stdout } from 'node:process';
 import { P2SClient, probeTcp, verifyTls } from './client.mjs';
-
-function ask(prompt) {
-  const rl = readline.createInterface({ input: stdin, output: stdout });
-  return rl.question(prompt).finally(() => rl.close());
-}
-
-function askHidden(prompt) {
-  if (!stdin.isTTY || typeof stdin.setRawMode !== 'function') {
-    return Promise.reject(new Error('Interactive hidden input requires a local TTY.'));
-  }
-  return new Promise((resolve, reject) => {
-    stdout.write(prompt);
-    stdin.setRawMode(true);
-    stdin.resume();
-    let value = '';
-    const onData = (chunk) => {
-      for (const char of chunk.toString()) {
-        if (char === '\r' || char === '\n') {
-          stdin.off('data', onData);
-          stdin.setRawMode(false);
-          stdout.write('\n');
-          resolve(value);
-          return;
-        }
-        if (char === '\u0003') {
-          stdin.off('data', onData);
-          stdin.setRawMode(false);
-          stdout.write('\n');
-          reject(new Error('Input cancelled.'));
-          return;
-        }
-        if (char === '\u007f' || char === '\b') value = value.slice(0, -1);
-        else if (char >= ' ' && char <= '~') value += char;
-      }
-    };
-    stdin.on('data', onData);
-  });
-}
-
-async function configuration() {
-  let host = process.env.P2S_IP;
-  let serial = process.env.P2S_SERIAL;
-  let accessCode = process.env.P2S_ACCESS_CODE;
-  if ((!host || !serial || !accessCode) && !stdin.isTTY) {
-    throw new Error('Set P2S_IP, P2S_SERIAL, and P2S_ACCESS_CODE, or run npm start in a local terminal for hidden input.');
-  }
-  if (!host) host = await ask('P2S IP: ');
-  if (!serial) serial = await ask('P2S serial: ');
-  if (!accessCode) accessCode = await askHidden('P2S LAN access code (hidden): ');
-  return { host: host.trim(), serial: serial.trim(), accessCode: accessCode.trim() };
-}
+import { getP2SConfig } from './config.mjs';
 
 const output = {
   network: 'NOT_TESTED', mqttPort: 'NOT_TESTED', ftpsPort: 'NOT_TESTED', tls: 'NOT_TESTED', identity: 'NOT_TESTED',
@@ -64,7 +12,7 @@ let client;
 const timeoutMs = Math.min(30_000, Math.max(5_000, Number(process.env.P2S_TIMEOUT_MS) || 12_000));
 
 try {
-  const config = await configuration();
+  const config = await getP2SConfig();
   const [mqttTcp, ftpsTcp] = await Promise.all([
     probeTcp(config.host, 8883), probeTcp(config.host, 990),
   ]);

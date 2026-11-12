@@ -1,13 +1,16 @@
 import http from 'node:http';
 import { P2SClient } from './client.mjs';
+import { getP2SConfig } from './config.mjs';
 
-const { P2S_IP: host, P2S_SERIAL: serial, P2S_ACCESS_CODE: accessCode } = process.env;
-if (!host || !serial || !accessCode) {
-  console.error('Set P2S_IP, P2S_SERIAL, and P2S_ACCESS_CODE before starting the gateway.');
+let config;
+try {
+  config = await getP2SConfig();
+} catch (error) {
+  console.error(error.message);
   process.exit(2);
 }
 
-const client = new P2SClient({ host, serial, accessCode });
+const client = new P2SClient(config);
 let closing = false;
 let server;
 process.once('SIGINT', shutdown);
