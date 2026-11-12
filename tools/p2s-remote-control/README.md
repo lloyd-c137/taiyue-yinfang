@@ -4,26 +4,28 @@ Two small Cloudflare Workers share one isolated D1 database. `admin` serves the 
 
 Both Wrangler configs start with `workers_dev` and `preview_urls` disabled. Application handlers also fail closed unless their exact Cloudflare Access audience and role are present. Keep both flags disabled until each Worker has its own Worker-level Access policy; enabling them later exposes only the Worker URL, which Access protects across all of its domains. The Access API requires Zero Trust permissions that the current Wrangler OAuth session does not have.
 
-## Cloudflare setup blockers found
+## Current Cloudflare state
 
 - Wrangler 4.157.0 is available in the local npm cache and is authenticated to the `lloyd` account.
-- That account already has the maximum 10 D1 databases. Creating `taiyue-p2s-test` was rejected. Existing databases were not deleted or reused because they may belong to other projects.
-- The Wrangler OAuth session has Workers and D1 permissions but no Access application/service-token permission. Do not substitute an account-wide API token. Use the Cloudflare dashboard or authorize a narrowly scoped credential for Access applications and service tokens.
+- Isolated D1 `taiyue-p2s-test` was created in APAC and migration `0001_init.sql` was applied and verified. Its binding ID is in both Wrangler configs.
+- Both Workers are deployed, but `workers_dev=false` and `preview_urls=false`; neither has a public route.
+- The Wrangler OAuth session has Workers and D1 permissions but no `Access: Apps and Policies` or `Access: Service Tokens` permission. Do not substitute an account-wide API token. For CLI setup, create an account-scoped token limited to `Access: Apps and Policies Read/Edit` and `Access: Service Tokens Read/Write`; otherwise configure the policies in the Cloudflare dashboard.
+- `ADMIN_EMAILS`, both Access audiences, and the expected Device Service Token ID remain blank, so the application handlers fail closed. Remote Gateway polling remains disabled.
 
-Until an isolated D1 slot and both Access policies exist, do not enable either public `workers.dev` route or Gateway remote polling.
+Do not enable either public `workers.dev` route or Gateway polling until both Access policies and the matching application variables are configured and verified.
 
 ## Provision and protect
 
-1. In the `lloyd` account, free a D1 slot through normal account administration or raise the account limit. Keep all existing databases intact. Then run `wrangler d1 create taiyue-p2s-test` and copy the returned ID into both `wrangler.jsonc` files.
-2. Apply the schema: `npm run db:migrate`.
-3. Deploy both Workers while their `workers_dev` and `preview_urls` flags remain `false`: `npm run deploy:admin` and `npm run deploy:device`. These deployments have no public route.
-4. In **Workers & Pages → each Worker → Access**, create Worker-level policies covering production traffic (and previews if enabled):
+1. The test D1 already exists. For a fresh account, create `taiyue-p2s-test`, set its ID in both Wrangler configs, then apply the schema with `npm run db:migrate`.
+2. Both Workers are already deployed without routes. For a fresh setup, deploy them while `workers_dev` and `preview_urls` remain `false`: `npm run deploy:admin` and `npm run deploy:device`.
+3. In **Workers & Pages → each Worker → Access**, create Worker-level policies before enabling a route:
    - Admin: an Allow policy for the one approved administrator email. Do not add broad account/group policies.
    - Device: a Service Auth policy for a newly created, dedicated Gateway Service Token only. Do not add an email login policy.
-5. Copy each app's Access audience into its matching Worker variable (`ADMIN_ACCESS_AUD`, `DEVICE_ACCESS_AUD`). Set `ADMIN_EMAILS` to the explicit comma-separated admin allowlist. Set `DEVICE_SERVICE_TOKEN_ID` to that dedicated token's Client ID. Keep all three empty until policies are actually active; empty values deny requests.
-6. In the dashboard, verify each Worker-level Access policy is active: unauthenticated requests are denied; the approved Admin identity is allowed only to Admin; the dedicated service token is allowed only to Device; all cross-role requests are denied. The handlers independently require the matching Access audience and identity.
-7. Only after those checks, set `workers_dev=true` for both Workers and leave `preview_urls=false`; deploy again. Worker-level Access protects the `workers.dev` route. Do not add a route, custom hostname, preview URL, or alternate worker entry point without confirming equivalent Access protection.
-8. Store the Device Worker's HTTPS `workers.dev` URL and the dedicated Service Token pair only in the store Mac's local environment:
+   - If automating with an API token, scope it only to the `lloyd` account and the Access permissions above. Keep it local and never commit it.
+4. Copy each app's Access audience into its matching Worker variable (`ADMIN_ACCESS_AUD`, `DEVICE_ACCESS_AUD`). Set `ADMIN_EMAILS` to the explicitly approved admin email. Set `DEVICE_SERVICE_TOKEN_ID` to the dedicated token's Client ID. Unset values deny requests.
+5. In the dashboard, verify each Worker-level Access policy is active: unauthenticated requests are denied; the approved Admin identity is allowed only to Admin; the dedicated service token is allowed only to Device; all cross-role requests are denied. The handlers independently require the matching Access audience and identity.
+6. Only after those checks, set `workers_dev=true` for both Workers and leave `preview_urls=false`; deploy again. Worker-level Access protects the `workers.dev` route. Do not add a route, custom hostname, preview URL, or alternate worker entry point without confirming equivalent Access protection.
+7. Store the Device Worker's HTTPS `workers.dev` URL and the dedicated Service Token pair only in the store Mac's local environment:
 
    ```sh
    export P2S_REMOTE_CONTROL_ENABLED=true
@@ -43,4 +45,4 @@ npm run db:migrate:local
 npm run check
 ```
 
-`wrangler.jsonc` database IDs are deliberately placeholders until an isolated D1 database can be created. No production database, order system, or website is used by this test stack.
+The D1 ID is specific to this isolated test database. No production database, order system, or website is used by this test stack.

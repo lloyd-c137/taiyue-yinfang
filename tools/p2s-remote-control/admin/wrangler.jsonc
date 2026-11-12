@@ -14,7 +14,7 @@
     {
       "binding": "DB",
       "database_name": "taiyue-p2s-test",
-      "database_id": "REPLACE_WITH_CREATED_D1_DATABASE_ID",
+      "database_id": "8fbc2143-4a0a-4e34-812d-850be447ae3b",
       "migrations_dir": "../migrations"
     }
   ]
