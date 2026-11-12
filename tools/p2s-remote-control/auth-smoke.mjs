@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { pbkdf2Sync, randomBytes, webcrypto } from 'node:crypto';
+import { createHash, pbkdf2Sync, randomBytes, webcrypto } from 'node:crypto';
 import admin from './admin/src/index.mjs';
 import device from './device/src/index.mjs';
 
 globalThis.crypto ??= webcrypto;
 
-function fakeDb({ fail = false } = {}) {
+function fakeDb({ fail = false, credentials = { admin_username: 'smoke-user', admin_password_hash: null, gateway_token_hash: null } } = {}) {
   const limits = new Map();
   const sessions = new Map();
   function execute({ sql, values = [] }) {
@@ -48,6 +48,7 @@ function fakeDb({ fail = false } = {}) {
             const session = sessions.get(tokenHash);
             return session && session.expires_at > now ? { username: session.username } : null;
           }
+          if (sql.includes('FROM app_config')) return credentials;
           if (sql.startsWith('SELECT * FROM device_status')) return null;
           if (sql.startsWith('SELECT id, type, value, status, created_at, completed_at')) return null;
           return null;
@@ -70,8 +71,9 @@ const password = 'local-smoke-password';
 const gatewayToken = 'a'.repeat(64);
 const salt = randomBytes(16);
 const hash = `pbkdf2-sha256$310000$${salt.toString('hex')}$${pbkdf2Sync(password, salt, 310000, 32, 'sha256').toString('hex')}`;
-const db = fakeDb();
-const adminEnv = { ADMIN_USERNAME: 'smoke-user', ADMIN_PASSWORD_HASH: hash, DB: db };
+const gatewayHash = createHash('sha256').update(gatewayToken).digest('hex');
+const db = fakeDb({ credentials: { admin_username: 'smoke-user', admin_password_hash: hash, gateway_token_hash: gatewayHash } });
+const adminEnv = { DB: db };
 const ctx = {};
 function loginRequest(ip, username = 'smoke-user', pass = password) {
   return new Request('https://admin.test/api/login', {
@@ -131,8 +133,9 @@ assert.equal((await admin.fetch(loginRequest('10.0.0.3'), adminEnv, ctx)).status
 assert.equal((await admin.fetch(loginRequest('10.0.0.4'), { ...adminEnv, DB: fakeDb({ fail: true }) }, ctx)).status, 503);
 assert.equal((await admin.fetch(loginRequest('10.0.0.5', 'smoke-user', gatewayToken), adminEnv, ctx)).status, 401);
 
-const deviceEnv = { DEVICE_GATEWAY_TOKEN: gatewayToken };
-assert.equal((await device.fetch(new Request('https://device.test/api/device/commands/next'), deviceEnv, ctx)).status, 403);
-assert.equal((await device.fetch(new Request('https://device.test/api/device/commands/next', { headers: { cookie } }), deviceEnv, ctx)).status, 403);
-assert.equal((await device.fetch(new Request('https://device.test/not-found', { headers: { authorization: `Bearer ${gatewayToken}` } }), deviceEnv, ctx)).status, 404);
+assert.equal((await device.fetch(new Request('https://device.test/api/device/commands/next'), { DB: db }, ctx)).status, 403);
+assert.equal((await device.fetch(new Request('https://device.test/api/device/commands/next', { headers: { cookie } }), { DB: db }, ctx)).status, 403);
+assert.equal((await device.fetch(new Request('https://device.test/not-found', { headers: { authorization: 'Bearer wrong' } }), { DB: db }, ctx)).status, 403);
+assert.equal((await device.fetch(new Request('https://device.test/not-found', { headers: { authorization: `Bearer ${gatewayToken}` } }), { DB: db }, ctx)).status, 404);
+assert.equal((await device.fetch(new Request('https://device.test/not-found', { headers: { authorization: `Bearer ${gatewayToken}` } }), { DB: fakeDb({ fail: true }) }, ctx)).status, 503);
 console.log('Worker session auth smoke: PASS');

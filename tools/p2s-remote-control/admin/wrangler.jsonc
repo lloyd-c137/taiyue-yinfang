@@ -7,10 +7,8 @@
   "workers_dev": false,
   "preview_urls": false,
   "vars": {
-    "DEVICE_ID": "p2s-main",
-    "ADMIN_USERNAME": "taiyue2026"
+    "DEVICE_ID": "p2s-main"
   },
-  "secrets": { "required": ["ADMIN_PASSWORD_HASH"] },
   "d1_databases": [
     {
       "binding": "DB",

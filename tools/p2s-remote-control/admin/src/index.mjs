@@ -131,7 +131,6 @@ async function getSession(request, env) {
 }
 
 async function login(request, env) {
-  if (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD_HASH) return json({ error: 'admin_auth_not_configured' }, 503);
   if (!sameOrigin(request)) return json({ error: 'csrf_rejected' }, 403);
   if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return json({ error: 'json_required' }, 415);
   if (Number(request.headers.get('content-length') || 0) > 2048) return json({ error: 'request_too_large' }, 413);
@@ -148,9 +147,12 @@ async function login(request, env) {
   }
 
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  let credentials;
   let attemptAllowed;
   let previousFailures;
   try {
+    credentials = await env.DB.prepare("SELECT admin_username, admin_password_hash FROM app_config WHERE id = 'singleton'").first();
+    if (!credentials?.admin_username || !credentials?.admin_password_hash) return json({ error: 'admin_auth_not_configured' }, 503);
     attemptAllowed = await consumeRateLimit(env, `auth-attempt:${ip}`, AUTH_ATTEMPT_LIMIT);
     previousFailures = await rateLimitCount(env, `auth-fail:${ip}`);
   } catch {
@@ -158,8 +160,8 @@ async function login(request, env) {
   }
   if (!attemptAllowed || previousFailures >= AUTH_FAILURE_LIMIT) return json({ error: 'rate_limited' }, 429);
 
-  const usernameMatches = constantTimeEqual(new TextEncoder().encode(body.username), new TextEncoder().encode(env.ADMIN_USERNAME));
-  const passwordMatches = await verifyPassword(body.password, env.ADMIN_PASSWORD_HASH);
+  const usernameMatches = constantTimeEqual(new TextEncoder().encode(body.username), new TextEncoder().encode(credentials.admin_username));
+  const passwordMatches = await verifyPassword(body.password, credentials.admin_password_hash);
   body.password = '';
   if (!usernameMatches || !passwordMatches) {
     let allowed;
@@ -175,7 +177,7 @@ async function login(request, env) {
   try {
     await env.DB.batch([
       env.DB.prepare('INSERT INTO admin_sessions(token_hash, username, created_at, expires_at) VALUES (?, ?, ?, ?)')
-        .bind(tokenHash, env.ADMIN_USERNAME, now.toISOString(), expiresAt),
+        .bind(tokenHash, credentials.admin_username, now.toISOString(), expiresAt),
       env.DB.prepare('DELETE FROM admin_sessions WHERE expires_at <= ?').bind(now.toISOString()),
     ]);
   } catch {

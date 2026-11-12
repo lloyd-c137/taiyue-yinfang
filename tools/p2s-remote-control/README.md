@@ -2,35 +2,38 @@
 
 Two Workers and one isolated D1 database support the single P2S test device. Admin serves a username/password login page and accepts only `light/on|off`; Device accepts only a dedicated 256-bit Gateway bearer token. Cloudflare Access is not used per the operator's instruction.
 
-Admin login verifies the configured PBKDF2 password hash, then creates a random 256-bit Session Token. The browser receives it only in an `HttpOnly; Secure; SameSite=Strict` cookie; D1 stores only its SHA-256 hash for 12 hours. All panel and Admin API requests require a live D1 session; `/api/logout` revokes it server-side. The login and session store fail closed if their D1 checks fail.
+Admin login reads a PBKDF2 password verifier from D1, then creates a random 256-bit Session Token. D1 stores only the session token's SHA-256 hash for 12 hours. The browser receives it only in an `HttpOnly; Secure; SameSite=Strict` cookie. All panel and Admin API requests require a live D1 session; `/api/logout` revokes it server-side. The login and session store fail closed if their D1 checks fail.
 
-Both Wrangler configs set `workers_dev=false` and `preview_urls=false`. Keep those defaults while configuring secrets. Cloudflare documents that `wrangler secret put` creates and immediately deploys a Worker version, so the setup command uploads secrets only while these routes are disabled; `workers_dev=false` disables that route on deployment. [Wrangler secret put behavior](https://developers.cloudflare.com/workers/wrangler/commands/workers/), [workers.dev route behavior](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)
+The Gateway Worker reads only a SHA-256 hash of its bearer token from D1. Its plaintext 256-bit token lives only in the ignored, mode-0600 local Gateway file. No password or token is stored in Worker variables or Secrets.
+
+Both Wrangler configs set `workers_dev=false` and `preview_urls=false`; keep those defaults through credential setup and deployment.
 
 ## Current Cloudflare state
 
 - Isolated D1 `taiyue-p2s-test` exists in APAC, and migration `0001_init.sql` is applied.
 - Migration `0002_admin_sessions.sql` adds only the Admin session table and expiry index; it is applied to the isolated D1 database.
+- Migration `0003_app_credentials.sql` adds a single-row credential table; it is applied to the isolated D1 database.
 - Both Workers are deployed, with no `workers.dev` or preview route enabled.
-- No Admin password verifier or Device token is currently configured. Remote Gateway polling remains disabled.
+- No Admin password verifier or Gateway token hash is currently configured. Remote Gateway polling remains disabled.
 
-## Configure secrets (routes stay off)
+## Configure database credentials (routes stay off)
 
 From the repository root:
 
 ```sh
 npm --prefix tools/p2s-remote-control install
-npm --prefix tools/p2s-remote-control run configure:secrets
+npm --prefix tools/p2s-remote-control run configure:credentials
 ```
 
-The command checks Node/npm/Wrangler, both configs, Git ignore status, Cloudflare authorization, deployed Workers, and existing secret names before asking for a hidden Admin password. It creates a salted PBKDF2 verifier and a random Gateway token, then writes each Worker Secret. Wrangler Secret writes deploy a new code version, but the `workers.dev` routes remain disabled because both configs keep `workers_dev=false`. The token file path is resolved from the script location and created with mode `0600`.
+The command checks Node, Wrangler authorization, the D1 schema, disabled routes, and Git ignore status before prompting for the Admin username and hidden password. It writes a salted PBKDF2 verifier and SHA-256 Gateway token hash to the singleton D1 row. A random 256-bit Gateway token is stored only in the ignored local file with mode `0600`. The temporary SQL file is mode `0600` and removed when the operation ends.
 
-If a step fails after the local token file is created, the file is retained and existing Worker secrets are never overwritten. Continue with:
+If the database write fails after the local token file is created, the file is retained. The D1 insert is atomic and refuses to overwrite an existing credential row. Continue with:
 
 ```sh
-npm --prefix tools/p2s-remote-control run resume:secrets
+npm --prefix tools/p2s-remote-control run resume:credentials
 ```
 
-Resume reads the existing local token, lists configured secret names, and only uploads missing values. It does not rotate credentials. If the local token file is missing or malformed while a Worker secret already exists, stop and reconcile the secret manually; neither command overwrites it.
+Resume reads the existing local token and attempts the insert only if the credential row is still absent. It does not rotate credentials. If D1 already contains credentials but the local token file is missing, stop and reconcile them manually.
 
 ## Explicitly enable public routes
 
@@ -80,4 +83,4 @@ Manual observation is an operator statement, not independent sensor or camera ve
 npm --prefix tools/p2s-remote-control run check
 ```
 
-This performs JavaScript syntax checks and focused auth/setup smoke tests. It does not configure secrets, deploy a public route, enable remote polling, or operate the printer.
+This performs JavaScript syntax checks and focused auth/setup smoke tests. It does not configure credentials, enable a public route, enable remote polling, or operate the printer.

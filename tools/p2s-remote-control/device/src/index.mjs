@@ -16,14 +16,14 @@ function constantTimeEqual(left, right) {
 }
 
 async function authorizeGateway(request, env) {
-  if (!env.DEVICE_GATEWAY_TOKEN) return false;
   const header = request.headers.get('authorization') || '';
-  if (!header.startsWith('Bearer ')) return false;
-  const expected = new TextEncoder().encode(env.DEVICE_GATEWAY_TOKEN);
-  const provided = new TextEncoder().encode(header.slice(7));
-  const expectedDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', expected));
-  const providedDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', provided));
-  return constantTimeEqual(providedDigest, expectedDigest);
+  if (!header.startsWith('Bearer ') || !/^[0-9a-f]{64}$/i.test(header.slice(7))) return false;
+  let config;
+  try { config = await env.DB.prepare("SELECT gateway_token_hash FROM app_config WHERE id = 'singleton'").first(); }
+  catch { return null; }
+  if (!/^[0-9a-f]{64}$/i.test(config?.gateway_token_hash || '')) return false;
+  const provided = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(header.slice(7))));
+  return constantTimeEqual(provided, Uint8Array.from(config.gateway_token_hash.match(/.{2}/g), (byte) => Number.parseInt(byte, 16)));
 }
 
 async function readJson(request, limit = 4096) {
@@ -125,7 +125,9 @@ async function submitResult(request, env, id) {
 export default {
   async fetch(request, env, ctx) {
     try {
-      if (!await authorizeGateway(request, env)) return json({ error: 'service_auth_required' }, 403);
+      const authorized = await authorizeGateway(request, env);
+      if (authorized === null) return json({ error: 'auth_store_unavailable' }, 503);
+      if (!authorized) return json({ error: 'service_auth_required' }, 403);
       const url = new URL(request.url);
       if (request.method === 'POST' && url.pathname === '/api/device/heartbeat') return heartbeat(request, env);
       if (request.method === 'GET' && url.pathname === '/api/device/commands/next') {

@@ -9,7 +9,6 @@
   "vars": {
     "DEVICE_ID": "p2s-main"
   },
-  "secrets": { "required": ["DEVICE_GATEWAY_TOKEN"] },
   "d1_databases": [
     {
       "binding": "DB",
