@@ -3,6 +3,7 @@ const COMMAND_TTL_MS = 60_000;
 const STATUS_MAX_AGE_MS = 20_000;
 const RATE_LIMIT = 12;
 const AUTH_FAILURE_LIMIT = 5;
+const AUTH_ATTEMPT_LIMIT = 60;
 
 const PAGE = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -18,14 +19,14 @@ body{font:16px system-ui,sans-serif;max-width:620px;margin:3rem auto;padding:0 1
  <div class="row"><strong>Last Seen</strong><span id="seen">—</span></div>
  <div class="actions"><button id="on" disabled>LIGHT ON</button><button id="off" disabled>LIGHT OFF</button></div>
  <output id="latest">Loading status…</output>
- <button id="physical" disabled>CONFIRM PHYSICAL CHANGE</button>
+ <button id="physical" disabled>RECORD MANUAL OBSERVATION</button>
 </section>
-<small>Commands are available only while the printer is idle and telemetry is fresh.</small>
+<small>Commands require an idle printer and fresh telemetry. Manual observation is an operator statement, separate from device ACK and telemetry evidence.</small>
 <script>
 const el=(id)=>document.getElementById(id);let status;let latestId;
-async function refresh(){try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error('Status unavailable');status=await r.json();el('device').textContent=status.connection;el('printer').textContent=status.printerState||'UNAVAILABLE';el('light').textContent=status.light||'UNAVAILABLE';el('seen').textContent=status.lastSeen||'UNAVAILABLE';const ready=status.connection==='ONLINE'&&['IDLE','FINISH'].includes(status.printerState)&&['on','off'].includes(status.light);el('on').disabled=!ready||status.light==='on';el('off').disabled=!ready||status.light==='off';latestId=status.latestCommand?.id;const c=status.latestCommand;el('latest').textContent=c?c.status+' · ACK '+(c.result?.deviceAcknowledged?'PASS':'—')+' · TELEMETRY '+(c.result?.telemetryConfirmed?'PASS':'—')+(c.physicalConfirmedAt?' · PHYSICAL CONFIRMED':''):'No command';el('physical').disabled=!(c?.status==='SUCCEEDED'&&!c.physicalConfirmedAt);}catch(e){el('device').textContent='OFFLINE';el('latest').textContent=e.message}}
+async function refresh(){try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error('Status unavailable');status=await r.json();el('device').textContent=status.connection;el('printer').textContent=status.printerState||'UNAVAILABLE';el('light').textContent=status.light||'UNAVAILABLE';el('seen').textContent=status.lastSeen||'UNAVAILABLE';const ready=status.connection==='ONLINE'&&['IDLE','FINISH'].includes(status.printerState)&&['on','off'].includes(status.light);el('on').disabled=!ready||status.light==='on';el('off').disabled=!ready||status.light==='off';latestId=status.latestCommand?.id;const c=status.latestCommand;el('latest').textContent=c?c.status+' · DEVICE ACK '+(c.result?.deviceAcknowledged?'PASS':'—')+' · TELEMETRY '+(c.result?.telemetryConfirmed?'PASS':'—')+(c.physicalConfirmedAt?' · MANUAL OBSERVATION RECORDED':''):'No command';el('physical').disabled=!(c?.status==='SUCCEEDED'&&!c.physicalConfirmedAt);}catch(e){el('device').textContent='OFFLINE';el('latest').textContent=e.message}}
 async function send(value){el('on').disabled=el('off').disabled=true;try{const r=await fetch('/api/commands',{method:'POST',headers:{'content-type':'application/json','idempotency-key':crypto.randomUUID()},body:JSON.stringify({type:'light',value})});const data=await r.json();if(!r.ok)throw Error(data.error||'Command rejected');latestId=data.id;el('latest').textContent='QUEUED · '+data.id;for(let i=0;i<35;i++){await new Promise(resolve=>setTimeout(resolve,2000));const q=await fetch('/api/commands/'+data.id,{cache:'no-store'});if(!q.ok)break;const command=await q.json();el('latest').textContent=command.status+(command.error?' · '+command.error:'');if(['SUCCEEDED','FAILED','UNKNOWN','EXPIRED'].includes(command.status))break;}}catch(e){el('latest').textContent=e.message}finally{await refresh()}}
-async function confirmPhysical(){if(!latestId)return;el('physical').disabled=true;try{const r=await fetch('/api/commands/'+latestId+'/physical-confirmation',{method:'POST',headers:{'content-type':'application/json','idempotency-key':crypto.randomUUID()},body:JSON.stringify({observed:true})});const data=await r.json();if(!r.ok)throw Error(data.error||'Confirmation rejected');el('latest').textContent='PHYSICAL CONFIRMED · '+latestId;await refresh()}catch(e){el('latest').textContent=e.message;el('physical').disabled=false}}
+async function confirmPhysical(){if(!latestId)return;if(!confirm('Record your own observation of the physical light change? This is a manual statement, not sensor verification.'))return;el('physical').disabled=true;try{const r=await fetch('/api/commands/'+latestId+'/physical-confirmation',{method:'POST',headers:{'content-type':'application/json','idempotency-key':crypto.randomUUID()},body:JSON.stringify({observed:true})});const data=await r.json();if(!r.ok)throw Error(data.error||'Confirmation rejected');el('latest').textContent='MANUAL OBSERVATION RECORDED · '+latestId;await refresh()}catch(e){el('latest').textContent=e.message;el('physical').disabled=false}}
 el('on').onclick=()=>send('on');el('off').onclick=()=>send('off');el('physical').onclick=confirmPhysical;refresh();setInterval(refresh,5000);
 </script></html>`;
 
@@ -58,6 +59,7 @@ async function verifyPassword(password, encodedHash) {
   const match = /^pbkdf2-sha256\$(\d{6,7})\$([0-9a-f]{32})\$([0-9a-f]{64})$/i.exec(encodedHash || '');
   if (!match) return false;
   const [, iterations, saltHex, expectedHex] = match;
+  if (password.length > 256) return false;
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
   const actual = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: hexToBytes(saltHex), iterations: Number(iterations) }, key, 256));
   return constantTimeEqual(actual, hexToBytes(expectedHex));
@@ -145,6 +147,12 @@ async function consumeRateLimit(env, actor, limit = RATE_LIMIT) {
   return Number(row?.request_count || 0) <= limit;
 }
 
+async function rateLimitCount(env, actor) {
+  const window = Math.floor(Date.now() / 60_000);
+  const row = await env.DB.prepare('SELECT request_count FROM rate_limits WHERE actor = ? AND window_started_at = ?').bind(actor, window).first();
+  return Number(row?.request_count || 0);
+}
+
 async function createCommand(request, env, actor) {
   const origin = request.headers.get('origin');
   const fetchSite = request.headers.get('sec-fetch-site');
@@ -223,11 +231,22 @@ async function confirmPhysical(request, env, actor, id) {
 export default {
   async fetch(request, env, ctx) {
     try {
+      if (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD_HASH) return json({ error: 'admin_auth_not_configured' }, 503);
+      const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+      let attemptAllowed;
+      let previousFailures;
+      try {
+        attemptAllowed = await consumeRateLimit(env, `auth-attempt:${ip}`, AUTH_ATTEMPT_LIMIT);
+        previousFailures = await rateLimitCount(env, `auth-fail:${ip}`);
+      } catch {
+        return json({ error: 'auth_rate_limit_unavailable' }, 503);
+      }
+      if (!attemptAllowed || previousFailures >= AUTH_FAILURE_LIMIT) return json({ error: 'rate_limited' }, 429);
       const auth = await authorizeAdmin(request, env);
-      if (!auth.configured) return json({ error: 'admin_auth_not_configured' }, 503);
       if (!auth.actor) {
-        const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-        const allowed = await consumeRateLimit(env, `auth:${ip}`, AUTH_FAILURE_LIMIT);
+        let allowed;
+        try { allowed = await consumeRateLimit(env, `auth-fail:${ip}`, AUTH_FAILURE_LIMIT); }
+        catch { return json({ error: 'auth_rate_limit_unavailable' }, 503); }
         return new Response(JSON.stringify({ error: allowed ? 'authentication_required' : 'rate_limited' }), {
           status: allowed ? 401 : 429,
           headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'www-authenticate': 'Basic realm="Taiyue P2S Admin", charset="UTF-8"' },

@@ -1,52 +1,80 @@
 # P2S Remote Control V0.1
 
-The test stack uses two Workers and one isolated D1 database. The Admin Worker accepts only a browser Basic Auth login and creates `light/on|off` commands. The Device Worker accepts only a dedicated 256-bit Gateway bearer token. Both routes stay disabled until `npm run configure:secrets` stores the secrets and deploys them with `workers.dev` enabled. Preview URLs remain disabled.
+Two Workers and one isolated D1 database support the single P2S test device. Admin uses browser Basic Auth and accepts only `light/on|off`; Device accepts only a dedicated 256-bit Gateway bearer token. Cloudflare Access is not used per the operator's instruction.
 
-Cloudflare Access is not used, per the current operator instruction. Admin auth uses a PBKDF2-SHA256 password verifier in a Worker Secret; failed logins are rate-limited in D1. The device bearer is randomly generated, stored as a Worker Secret and in a local mode-0600 ignored file. Neither credential is committed or printed.
+Both Wrangler configs set `workers_dev=false` and `preview_urls=false`. Keep those defaults while configuring secrets. Cloudflare documents that `wrangler secret put` creates and immediately deploys a Worker version, so the setup command uploads secrets only while these routes are disabled; `workers_dev=false` disables that route on deployment. [Wrangler secret put behavior](https://developers.cloudflare.com/workers/wrangler/commands/workers/), [workers.dev route behavior](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)
 
 ## Current Cloudflare state
 
 - Isolated D1 `taiyue-p2s-test` exists in APAC, and migration `0001_init.sql` is applied.
-- Admin and Device Workers are deployed with their `workers.dev` and preview routes disabled.
-- Worker code now requires configured Admin password and Gateway token. Gateway remote polling remains disabled.
+- Both Workers are deployed, with no `workers.dev` or preview route enabled.
+- No Admin password verifier or Device token is currently configured. Remote Gateway polling remains disabled.
 
-## Enable the isolated test endpoints
+## Configure secrets (routes stay off)
 
-From this directory on the store Mac, run:
+From the repository root:
 
 ```sh
-npm install
-npm run configure:secrets
+npm --prefix tools/p2s-remote-control install
+npm --prefix tools/p2s-remote-control run configure:secrets
 ```
 
-Enter the Admin password twice at the hidden prompts. The command derives a salted PBKDF2 verifier, creates a random Gateway token, sends both to Wrangler through stdin, writes the Gateway token to `../p2s-connection/.env.remote-control` with mode `0600`, then enables and deploys both Worker routes. Save the Admin and Device `workers.dev` URLs printed by Wrangler. The Admin page uses the browser's native Basic Auth prompt with the configured username `taiyue2026`.
+The command checks Node/npm/Wrangler, both configs, Git ignore status, Cloudflare authorization, deployed Workers, and existing secret names before asking for a hidden Admin password. It creates a salted PBKDF2 verifier and a random Gateway token, then writes each Worker Secret. Wrangler Secret writes deploy a new code version, but the `workers.dev` routes remain disabled because both configs keep `workers_dev=false`. The token file path is resolved from the script location and created with mode `0600`.
 
-After deployment, on the store Mac:
+If a step fails after the local token file is created, the file is retained and existing Worker secrets are never overwritten. Continue with:
 
 ```sh
-cd ../p2s-connection
+npm --prefix tools/p2s-remote-control run resume:secrets
+```
+
+Resume reads the existing local token, lists configured secret names, and only uploads missing values. It does not rotate credentials. If the local token file is missing or malformed while a Worker secret already exists, stop and reconcile the secret manually; neither command overwrites it.
+
+## Explicitly enable public routes
+
+Only when the onsite operator is ready to expose the authenticated test endpoints, edit both Wrangler configs and change `workers_dev` from `false` to `true`. Keep `preview_urls=false`, then explicitly deploy:
+
+```sh
+npm --prefix tools/p2s-remote-control run deploy:admin
+npm --prefix tools/p2s-remote-control run deploy:device
+```
+
+Use the exact `workers.dev` URLs printed by Wrangler. Admin uses the configured browser Basic Auth username; Device requires the independent Gateway token. These are public internet endpoints protected by application-level credentials, not Cloudflare Access.
+
+## Start the store Gateway
+
+After the public routes are intentionally enabled, start the remote Gateway using its actual package script (the package's `start` command is the read-only connection check):
+
+```sh
+cd tools/p2s-connection
 set -a
 source .env.remote-control
 set +a
 export P2S_REMOTE_CONTROL_ENABLED=true
 export P2S_DEVICE_WORKER_URL='https://<device-worker>.<workers-subdomain>.workers.dev'
-npm start
+npm run gateway
 ```
 
-Keep the Gateway URL HTTPS and use the exact Device Worker URL. The Gateway remains bound to `127.0.0.1:8787`; it heartbeats and polls every five seconds, validates the light-only command, and never retries a result whose execution is uncertain. The local token file is covered by the repository `.gitignore`; do not copy it into chat or GitHub.
+Or from the repository root use `npm --prefix tools/p2s-connection run gateway`. The Gateway remains bound to `127.0.0.1:8787`, polls out to the Device Worker every five seconds, accepts only the light allowlist, and never retries an uncertain hardware result.
 
-## Safety and API
+## Evidence and physical confirmation
 
-- Admin routes: `/`, `GET /api/status`, `POST /api/commands`, `GET /api/commands/:id`, and the explicit physical-confirmation endpoint.
+The UI and API keep three evidence items distinct:
+
+- **Device ACK**: response observed by the MQTT client.
+- **Telemetry confirmed**: subsequent device telemetry reports the requested light state.
+- **Manual observation recorded**: the authenticated operator submits `observed: true` after personally observing the physical change.
+
+Manual observation is an operator statement, not independent sensor or camera verification. The endpoint preserves its current API and DB fields, but the UI labels it as a manual observation and asks the operator to confirm that meaning.
+
+## Safety and checks
+
+- Admin routes: `/`, `GET /api/status`, `POST /api/commands`, `GET /api/commands/:id`, and manual observation recording.
 - Device routes: `GET /api/device/commands/next`, `POST /api/device/commands/:id/result`, `POST /api/device/heartbeat`.
-- Only the explicit light `on`/`off` command is accepted. There is no arbitrary MQTT/G-code endpoint.
-- D1 serializes command claiming and records transitions. Expired commands are not executed; uncertain results are not retried.
-- No printer LAN ports are exposed. No orders, production database, or production site are used.
-
-## Checks
+- No arbitrary MQTT/G-code API, printer LAN port exposure, order mutation, production database, or production website.
+- D1 atomically claims commands; expired and uncertain commands are not automatically re-executed.
 
 ```sh
-npm run check
+npm --prefix tools/p2s-remote-control run check
 ```
 
-The check verifies JavaScript syntax only. Real Worker authentication, Gateway polling, and remote printer execution must be verified after local secret setup; successful Worker deployment or MQTT publish alone does not prove physical execution.
+This performs JavaScript syntax checks and focused auth/setup smoke tests. It does not configure secrets, deploy a public route, enable remote polling, or operate the printer.
