@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { P2SClient } from './client.mjs';
 import { getP2SConfig } from './config.mjs';
 
@@ -11,6 +12,9 @@ try {
 }
 
 const client = new P2SClient(config);
+const lightControlMode = process.env.P2S_LIGHT_CONTROL_MODE || 'disabled';
+const requests = new Map();
+let lightControlBusy = false;
 let closing = false;
 let server;
 process.once('SIGINT', shutdown);
@@ -35,7 +39,9 @@ server = http.createServer((request, response) => {
   response.setHeader('Content-Type', 'application/json; charset=utf-8');
   response.setHeader('Cache-Control', 'no-store');
   const status = client.getStatus();
-  if (request.method !== 'GET') {
+  if (request.url === '/control/light') {
+    void handleLightControl(request, response);
+  } else if (request.method !== 'GET') {
     response.writeHead(405).end(JSON.stringify({ error: 'method_not_allowed' }));
   } else if (request.url === '/health') {
     response.writeHead(200).end(JSON.stringify({
@@ -53,7 +59,98 @@ server = http.createServer((request, response) => {
 
 server.listen(8787, '127.0.0.1', () => {
   console.log('P2S Gateway listening on http://127.0.0.1:8787');
+  console.log(`Light control mode: ${lightControlMode}`);
 });
+
+async function handleLightControl(request, response) {
+  const fail = (code, message, httpStatus = 400) => response.writeHead(httpStatus).end(JSON.stringify({ error: code, message }));
+  if (request.method !== 'POST') return fail('method_not_allowed', 'POST required', 405);
+  if (lightControlMode !== 'local-test') return fail('control_disabled', 'Local test mode is not enabled', 403);
+  const remoteAddress = request.socket.remoteAddress;
+  const forwarded = ['cf-connecting-ip', 'cf-ray', 'forwarded', 'x-forwarded-for', 'x-forwarded-host']
+    .some((header) => request.headers[header]);
+  if (forwarded || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remoteAddress)) {
+    return fail('local_only', 'Local test control accepts direct loopback requests only', 403);
+  }
+  const origin = request.headers.origin;
+  if (origin && !['http://127.0.0.1:8787', 'http://localhost:8787'].includes(origin)) {
+    return fail('origin_rejected', 'Cross-origin control requests are not allowed', 403);
+  }
+  if (!String(request.headers['content-type'] || '').toLowerCase().startsWith('application/json')) {
+    return fail('content_type_required', 'application/json required', 415);
+  }
+  const idempotencyKey = String(request.headers['idempotency-key'] || '');
+  if (!/^[0-9a-f-]{36}$/i.test(idempotencyKey)) return fail('idempotency_key_required', 'Use a UUID Idempotency-Key');
+
+  let body;
+  try {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of request) {
+      size += chunk.length;
+      if (size > 1024) return fail('request_too_large', 'Request body exceeds 1 KB', 413);
+      chunks.push(chunk);
+    }
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    return fail('invalid_json', 'Request body must be valid JSON');
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)
+    || Object.keys(body).some((key) => !['operation', 'confirmation', 'onsiteWitness'].includes(key))) {
+    return fail('invalid_fields', 'Only operation, confirmation, and onsiteWitness are accepted');
+  }
+  const operation = body?.operation;
+  if (operation !== 'on' && operation !== 'off') return fail('invalid_operation', 'operation must be on or off');
+  if (body?.confirmation !== `TURN_CHAMBER_LIGHT_${operation.toUpperCase()}` || body?.onsiteWitness !== true) {
+    return fail('explicit_confirmation_required', 'Confirm the exact operation and onsite witness in the request');
+  }
+
+  for (const [key, value] of requests) if (value.expiresAt < Date.now()) requests.delete(key);
+  const old = requests.get(idempotencyKey);
+  if (old) {
+    if (old.operation !== operation) return fail('idempotency_conflict', 'This key was used for another operation', 409);
+    response.writeHead(old.status).end(JSON.stringify({ ...old.body, duplicate: true }));
+    return;
+  }
+  if (lightControlBusy) return fail('control_busy', 'Another light command is in progress', 409);
+
+  const current = client.getStatus();
+  if (!current.online || current.stale) return fail('device_offline_or_stale', 'Fresh device telemetry is required', 503);
+  if (!['IDLE', 'FINISH'].includes(current.deviceState)) return fail('printer_busy', 'Printer must be idle or finished', 409);
+  if (!['on', 'off'].includes(current.chamberLight)) return fail('light_state_unavailable', 'Cannot determine light state for restoration', 409);
+
+  lightControlBusy = true;
+  const requestId = randomUUID();
+  requests.set(idempotencyKey, { operation, status: 202, body: { requestId, operation, pending: true }, expiresAt: Date.now() + 10 * 60_000 });
+  while (requests.size > 256) requests.delete(requests.keys().next().value);
+  console.info(JSON.stringify({ event: 'light_control_requested', requestId, operation, source: 'local-test', at: new Date().toISOString() }));
+  try {
+    const result = await client.setChamberLight(operation);
+    const payload = {
+      requestId,
+      operation,
+      mqttPublished: result.published,
+      deviceAcknowledged: result.acknowledged,
+      telemetryConfirmed: result.telemetryConfirmed,
+      previousLight: result.previousLight,
+      currentLight: result.currentLight,
+      updatedAt: client.getStatus().updatedAt,
+    };
+    requests.set(idempotencyKey, { operation, status: 200, body: payload, expiresAt: Date.now() + 10 * 60_000 });
+    for (const [key, value] of requests) if (value.expiresAt < Date.now()) requests.delete(key);
+    while (requests.size > 256) requests.delete(requests.keys().next().value);
+    console.info(JSON.stringify({ event: 'light_control', requestId, operation, mqttPublished: true, deviceAcknowledged: true, telemetryConfirmed: result.telemetryConfirmed, at: new Date().toISOString() }));
+    response.writeHead(200).end(JSON.stringify(payload));
+  } catch (error) {
+    const statusCode = ['DEVICE_OFFLINE_OR_STALE', 'PRINTER_BUSY', 'LIGHT_STATE_UNAVAILABLE'].includes(error.code) ? 409 : 502;
+    const payload = { requestId, operation, error: error.code || 'CONTROL_FAILED', mqttPublished: Boolean(error.published), deviceAcknowledged: false };
+    requests.set(idempotencyKey, { operation, status: statusCode, body: payload, expiresAt: Date.now() + 10 * 60_000 });
+    console.info(JSON.stringify({ event: 'light_control', requestId, operation, mqttPublished: payload.mqttPublished, deviceAcknowledged: false, at: new Date().toISOString() }));
+    response.writeHead(statusCode).end(JSON.stringify(payload));
+  } finally {
+    lightControlBusy = false;
+  }
+}
 
 async function shutdown() {
   if (closing) return;

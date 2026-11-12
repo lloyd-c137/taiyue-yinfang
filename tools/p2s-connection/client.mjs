@@ -86,9 +86,9 @@ function parseTelemetry(message) {
   let payload;
   try { payload = JSON.parse(message.toString()); } catch { return null; }
   const print = payload?.print?.print ?? payload?.print ?? payload;
-  const keys = ['gcode_state', 'mc_percent', 'nozzle_temper', 'bed_temper', 'mc_remaining_time', 'mc_print_error_code', 'print_error'];
+  const keys = ['gcode_state', 'mc_percent', 'nozzle_temper', 'bed_temper', 'mc_remaining_time', 'mc_print_error_code', 'print_error', 'lights_report'];
   if (!print || !keys.some((key) => Object.hasOwn(print, key))) return null;
-  return {
+  const status = {
     deviceState: typeof print.gcode_state === 'string' ? print.gcode_state : null,
     progressPercent: number(print.mc_percent),
     nozzleTemperatureC: number(print.nozzle_temper),
@@ -96,6 +96,11 @@ function parseTelemetry(message) {
     remainingMinutes: number(print.mc_remaining_time),
     errorCode: print.mc_print_error_code ?? print.print_error ?? null,
   };
+  const chamberLight = Array.isArray(print.lights_report)
+    ? print.lights_report.find((light) => light?.node === 'chamber_light')?.mode
+    : undefined;
+  if (['on', 'off', 'flashing'].includes(chamberLight)) status.chamberLight = chamberLight;
+  return status;
 }
 
 function errorCategory(error) {
@@ -120,6 +125,7 @@ export class P2SClient {
   #retryTimer = null;
   #retry = 0;
   #subscribed = false;
+  #commandSequence = 0;
   #listeners = new Set();
   #status = {
     online: false,
@@ -130,6 +136,7 @@ export class P2SClient {
     bedTemperatureC: null,
     remainingMinutes: null,
     errorCode: null,
+    chamberLight: null,
     updatedAt: null,
     stale: true,
     lastError: null,
@@ -158,6 +165,65 @@ export class P2SClient {
     return { ...this.#status, stale, online: this.#connected && !stale };
   }
 
+  async setChamberLight(mode, { timeoutMs = 6000 } = {}) {
+    if (mode !== 'on' && mode !== 'off') throw Object.assign(new Error('INVALID_LIGHT_MODE'), { code: 'INVALID_LIGHT_MODE' });
+    const before = this.getStatus();
+    if (!before.online || before.stale) throw Object.assign(new Error('DEVICE_OFFLINE_OR_STALE'), { code: 'DEVICE_OFFLINE_OR_STALE' });
+    if (!['IDLE', 'FINISH'].includes(before.deviceState)) throw Object.assign(new Error('PRINTER_BUSY'), { code: 'PRINTER_BUSY' });
+    if (!['on', 'off'].includes(before.chamberLight)) throw Object.assign(new Error('LIGHT_STATE_UNAVAILABLE'), { code: 'LIGHT_STATE_UNAVAILABLE' });
+    if (!this.#client || !this.#subscribed) throw Object.assign(new Error('MQTT_NOT_READY'), { code: 'MQTT_NOT_READY' });
+
+    const sequenceId = String(++this.#commandSequence);
+    const sentAt = Date.now();
+    const client = this.#client;
+    const deviceAck = await new Promise((resolve, reject) => {
+      let published = false;
+      const finish = (error, value) => {
+        clearTimeout(timer);
+        client.off('message', onMessage);
+        if (error) reject(error);
+        else resolve(value);
+      };
+      const timer = setTimeout(() => finish(
+        Object.assign(new Error('DEVICE_ACK_TIMEOUT'), { code: 'DEVICE_ACK_TIMEOUT', published }),
+      ), timeoutMs);
+      const onMessage = (topic, message) => {
+        if (topic !== REPORT_TOPIC(this.#serial)) return;
+        let packet;
+        try { packet = JSON.parse(message.toString())?.system; } catch { return; }
+        if (packet?.command !== 'ledctrl' || String(packet.sequence_id) !== sequenceId) return;
+        if (String(packet.result || '').toLowerCase() === 'success') finish(null, packet);
+        else finish(Object.assign(new Error('DEVICE_REJECTED_COMMAND'), { code: 'DEVICE_REJECTED_COMMAND', published }));
+      };
+      client.on('message', onMessage);
+      client.publish(REQUEST_TOPIC(this.#serial), JSON.stringify({
+        system: {
+          sequence_id: sequenceId,
+          command: 'ledctrl',
+          led_node: 'chamber_light',
+          led_mode: mode,
+          led_on_time: 500,
+          led_off_time: 500,
+          loop_times: 1,
+          interval_time: 1000,
+        },
+      }), { qos: 0, retain: false }, (error) => {
+        if (error) finish(Object.assign(new Error('MQTT_PUBLISH_FAILED'), { code: 'MQTT_PUBLISH_FAILED', published: false }));
+        else published = true;
+      });
+    });
+    const reported = await this.#waitForLight(mode, sentAt, timeoutMs);
+    return {
+      published: true,
+      acknowledged: true,
+      deviceResult: String(deviceAck.result),
+      previousLight: before.chamberLight,
+      requestedLight: mode,
+      telemetryConfirmed: reported,
+      currentLight: this.getStatus().chamberLight,
+    };
+  }
+
   async connect() {
     this.#stopping = false;
     return this.#open(true);
@@ -176,6 +242,21 @@ export class P2SClient {
           clearTimeout(timer);
           off();
           resolve(status);
+        }
+      });
+    });
+  }
+
+  #waitForLight(mode, afterMs, timeoutMs) {
+    const current = this.getStatus();
+    if (current.chamberLight === mode && Date.parse(current.updatedAt) >= afterMs) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { off(); resolve(false); }, timeoutMs);
+      const off = this.onStatus((status) => {
+        if (status.chamberLight === mode && Date.parse(status.updatedAt) >= afterMs) {
+          clearTimeout(timer);
+          off();
+          resolve(true);
         }
       });
     });
