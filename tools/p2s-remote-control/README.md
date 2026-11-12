@@ -1,12 +1,15 @@
 # P2S Remote Control V0.1
 
-Two Workers and one isolated D1 database support the single P2S test device. Admin uses browser Basic Auth and accepts only `light/on|off`; Device accepts only a dedicated 256-bit Gateway bearer token. Cloudflare Access is not used per the operator's instruction.
+Two Workers and one isolated D1 database support the single P2S test device. Admin serves a username/password login page and accepts only `light/on|off`; Device accepts only a dedicated 256-bit Gateway bearer token. Cloudflare Access is not used per the operator's instruction.
+
+Admin login verifies the configured PBKDF2 password hash, then creates a random 256-bit Session Token. The browser receives it only in an `HttpOnly; Secure; SameSite=Strict` cookie; D1 stores only its SHA-256 hash for 12 hours. All panel and Admin API requests require a live D1 session; `/api/logout` revokes it server-side. The login and session store fail closed if their D1 checks fail.
 
 Both Wrangler configs set `workers_dev=false` and `preview_urls=false`. Keep those defaults while configuring secrets. Cloudflare documents that `wrangler secret put` creates and immediately deploys a Worker version, so the setup command uploads secrets only while these routes are disabled; `workers_dev=false` disables that route on deployment. [Wrangler secret put behavior](https://developers.cloudflare.com/workers/wrangler/commands/workers/), [workers.dev route behavior](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)
 
 ## Current Cloudflare state
 
 - Isolated D1 `taiyue-p2s-test` exists in APAC, and migration `0001_init.sql` is applied.
+- Migration `0002_admin_sessions.sql` adds only the Admin session table and expiry index; it is applied to the isolated D1 database.
 - Both Workers are deployed, with no `workers.dev` or preview route enabled.
 - No Admin password verifier or Device token is currently configured. Remote Gateway polling remains disabled.
 
@@ -38,7 +41,7 @@ npm --prefix tools/p2s-remote-control run deploy:admin
 npm --prefix tools/p2s-remote-control run deploy:device
 ```
 
-Use the exact `workers.dev` URLs printed by Wrangler. Admin uses the configured browser Basic Auth username; Device requires the independent Gateway token. These are public internet endpoints protected by application-level credentials, not Cloudflare Access.
+Use the exact `workers.dev` URLs printed by Wrangler. Admin uses the configured username/password form and a D1-backed Session; Device requires the independent Gateway token. These are public internet endpoints protected by application-level credentials, not Cloudflare Access.
 
 ## Start the store Gateway
 

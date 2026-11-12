@@ -4,14 +4,40 @@ const STATUS_MAX_AGE_MS = 20_000;
 const RATE_LIMIT = 12;
 const AUTH_FAILURE_LIMIT = 5;
 const AUTH_ATTEMPT_LIMIT = 60;
+const SESSION_TTL_SECONDS = 12 * 60 * 60;
 
-const PAGE = `<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Taiyue P2S Control</title>
+const PAGE_HEADERS = {
+  'content-type': 'text/html; charset=utf-8',
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+};
+
+const LOGIN_PAGE = `<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Taiyue P2S Login</title>
 <style>
-body{font:16px system-ui,sans-serif;max-width:620px;margin:3rem auto;padding:0 1rem;color:#171717}h1{font-size:1.5rem}.card{border:1px solid #ddd;border-radius:12px;padding:1rem;margin:1rem 0}.row{display:flex;justify-content:space-between;gap:1rem;padding:.4rem 0}.actions{display:flex;gap:.75rem}button{padding:.75rem 1.2rem;border:0;border-radius:8px;background:#171717;color:white;font-weight:650}button:disabled{opacity:.4}output{display:block;margin-top:1rem;white-space:pre-wrap}small{color:#555}
+*{box-sizing:border-box}body{font:16px system-ui,sans-serif;max-width:420px;margin:0 auto;padding:12vh 1rem 2rem;color:#171717;background:#fff}h1{font-size:1.4rem;margin:0 0 1.5rem}.card{border:1px solid #ddd;border-radius:12px;padding:1.25rem}label{display:block;font-size:.9rem;font-weight:600;margin:.9rem 0 .35rem}input{width:100%;font:inherit;padding:.8rem;border:1px solid #aaa;border-radius:8px}button{width:100%;margin-top:1.2rem;padding:.85rem;border:0;border-radius:8px;background:#171717;color:white;font:inherit;font-weight:650}button:disabled{opacity:.5}output{display:block;min-height:1.5rem;margin-top:.8rem;color:#a00}small{display:block;margin-top:1rem;color:#555}
 </style>
 <h1>Taiyue P2S Control</h1>
+<form class="card" id="login">
+ <label for="username">Username</label><input id="username" name="username" autocomplete="username" required maxlength="128">
+ <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256">
+ <button id="submit" type="submit">LOG IN</button><output id="error" role="alert"></output>
+</form>
+<small>Authorized operator access only.</small>
+<script>
+const form=document.getElementById('login'),button=document.getElementById('submit'),error=document.getElementById('error');form.addEventListener('submit',async event=>{event.preventDefault();button.disabled=true;error.textContent='';try{const response=await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:form.username.value,password:form.password.value})});const data=await response.json();form.password.value='';if(!response.ok)throw Error(data.error==='rate_limited'?'Too many attempts. Try again shortly.':'Login failed. Check your username and password.');location.replace('/')}catch(e){error.textContent=e.message}finally{button.disabled=false}});
+</script></html>`;
+
+const CONTROL_PAGE = `<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Taiyue P2S Control</title>
+<style>
+*{box-sizing:border-box}body{font:16px system-ui,sans-serif;max-width:620px;margin:0 auto;padding:2rem 1rem;color:#171717;background:#fff}h1{font-size:1.5rem}.top{display:flex;justify-content:space-between;align-items:center;gap:1rem}.card{border:1px solid #ddd;border-radius:12px;padding:1rem;margin:1rem 0}.row{display:flex;justify-content:space-between;gap:1rem;padding:.4rem 0}.actions{display:flex;gap:.75rem}button{padding:.75rem 1.2rem;border:0;border-radius:8px;background:#171717;color:white;font-weight:650;min-height:44px}.actions button{flex:1}button:disabled{opacity:.4}output{display:block;margin-top:1rem;white-space:pre-wrap}small{color:#555}#logout{background:#fff;color:#171717;border:1px solid #aaa}
+</style>
+<div class="top"><h1>Taiyue P2S Control</h1><button id="logout" type="button">LOG OUT</button></div>
 <section class="card" aria-live="polite">
  <div class="row"><strong>Device</strong><span id="device">LOADING</span></div>
  <div class="row"><strong>Printer</strong><span id="printer">—</span></div>
@@ -27,10 +53,11 @@ const el=(id)=>document.getElementById(id);let status;let latestId;
 async function refresh(){try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error('Status unavailable');status=await r.json();el('device').textContent=status.connection;el('printer').textContent=status.printerState||'UNAVAILABLE';el('light').textContent=status.light||'UNAVAILABLE';el('seen').textContent=status.lastSeen||'UNAVAILABLE';const ready=status.connection==='ONLINE'&&['IDLE','FINISH'].includes(status.printerState)&&['on','off'].includes(status.light);el('on').disabled=!ready||status.light==='on';el('off').disabled=!ready||status.light==='off';latestId=status.latestCommand?.id;const c=status.latestCommand;el('latest').textContent=c?c.status+' · DEVICE ACK '+(c.result?.deviceAcknowledged?'PASS':'—')+' · TELEMETRY '+(c.result?.telemetryConfirmed?'PASS':'—')+(c.physicalConfirmedAt?' · MANUAL OBSERVATION RECORDED':''):'No command';el('physical').disabled=!(c?.status==='SUCCEEDED'&&!c.physicalConfirmedAt);}catch(e){el('device').textContent='OFFLINE';el('latest').textContent=e.message}}
 async function send(value){el('on').disabled=el('off').disabled=true;try{const r=await fetch('/api/commands',{method:'POST',headers:{'content-type':'application/json','idempotency-key':crypto.randomUUID()},body:JSON.stringify({type:'light',value})});const data=await r.json();if(!r.ok)throw Error(data.error||'Command rejected');latestId=data.id;el('latest').textContent='QUEUED · '+data.id;for(let i=0;i<35;i++){await new Promise(resolve=>setTimeout(resolve,2000));const q=await fetch('/api/commands/'+data.id,{cache:'no-store'});if(!q.ok)break;const command=await q.json();el('latest').textContent=command.status+(command.error?' · '+command.error:'');if(['SUCCEEDED','FAILED','UNKNOWN','EXPIRED'].includes(command.status))break;}}catch(e){el('latest').textContent=e.message}finally{await refresh()}}
 async function confirmPhysical(){if(!latestId)return;if(!confirm('Record your own observation of the physical light change? This is a manual statement, not sensor verification.'))return;el('physical').disabled=true;try{const r=await fetch('/api/commands/'+latestId+'/physical-confirmation',{method:'POST',headers:{'content-type':'application/json','idempotency-key':crypto.randomUUID()},body:JSON.stringify({observed:true})});const data=await r.json();if(!r.ok)throw Error(data.error||'Confirmation rejected');el('latest').textContent='MANUAL OBSERVATION RECORDED · '+latestId;await refresh()}catch(e){el('latest').textContent=e.message;el('physical').disabled=false}}
-el('on').onclick=()=>send('on');el('off').onclick=()=>send('off');el('physical').onclick=confirmPhysical;refresh();setInterval(refresh,5000);
+async function logout(){try{const response=await fetch('/api/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});if(!response.ok)throw Error('Could not end this session. Try again.');location.replace('/login')}catch(e){alert(e.message)}}
+el('on').onclick=()=>send('on');el('off').onclick=()=>send('off');el('physical').onclick=confirmPhysical;el('logout').onclick=logout;refresh();setInterval(refresh,5000);
 </script></html>`;
 
-function json(data, status = 200) {
+function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
@@ -39,8 +66,14 @@ function json(data, status = 200) {
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
       'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+      ...headers,
     },
   });
+}
+
+function sameOrigin(request) {
+  return request.headers.get('origin') === new URL(request.url).origin
+    && (!request.headers.get('sec-fetch-site') || request.headers.get('sec-fetch-site') === 'same-origin');
 }
 
 function hexToBytes(hex) {
@@ -65,24 +98,103 @@ async function verifyPassword(password, encodedHash) {
   return constantTimeEqual(actual, hexToBytes(expectedHex));
 }
 
-async function authorizeAdmin(request, env) {
-  if (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD_HASH) return { configured: false, actor: null };
-  const value = request.headers.get('authorization') || '';
-  let username = '';
-  let password = '';
+function readSessionToken(request) {
+  const cookies = request.headers.get('cookie') || '';
+  const value = cookies.split(';').map((part) => part.trim()).find((part) => part.startsWith('p2s_session='))?.slice('p2s_session='.length) || '';
+  return /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null;
+}
+
+async function hashSessionToken(token) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)));
+  return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function randomSessionToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+function cookieHeader(token) {
+  return `p2s_session=${token}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; Secure; SameSite=Strict`;
+}
+
+function clearedCookieHeader() {
+  return 'p2s_session=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Strict';
+}
+
+async function getSession(request, env) {
+  const token = readSessionToken(request);
+  if (!token) return null;
+  const tokenHash = await hashSessionToken(token);
+  return env.DB.prepare('SELECT username FROM admin_sessions WHERE token_hash = ? AND expires_at > ?')
+    .bind(tokenHash, new Date().toISOString()).first();
+}
+
+async function login(request, env) {
+  if (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD_HASH) return json({ error: 'admin_auth_not_configured' }, 503);
+  if (!sameOrigin(request)) return json({ error: 'csrf_rejected' }, 403);
+  if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return json({ error: 'json_required' }, 415);
+  if (Number(request.headers.get('content-length') || 0) > 2048) return json({ error: 'request_too_large' }, 413);
+  let body;
   try {
-    if (!value.startsWith('Basic ')) throw new Error();
-    const decoded = new TextDecoder().decode(Uint8Array.from(atob(value.slice(6)), (char) => char.charCodeAt(0)));
-    const separator = decoded.indexOf(':');
-    if (separator < 1) throw new Error();
-    username = decoded.slice(0, separator);
-    password = decoded.slice(separator + 1);
-  } catch {
-    return { configured: true, actor: null };
+    const text = await request.text();
+    if (text.length > 2048) return json({ error: 'request_too_large' }, 413);
+    body = JSON.parse(text);
+  } catch { return json({ error: 'invalid_json' }, 400); }
+  if (!body || Array.isArray(body) || Object.keys(body).some((field) => !['username', 'password'].includes(field))
+    || typeof body.username !== 'string' || typeof body.password !== 'string'
+    || !body.username.length || body.username.length > 128 || !body.password.length || body.password.length > 256) {
+    return json({ error: 'invalid_credentials_format' }, 400);
   }
-  const usernameMatches = constantTimeEqual(new TextEncoder().encode(username), new TextEncoder().encode(env.ADMIN_USERNAME));
-  const passwordMatches = await verifyPassword(password, env.ADMIN_PASSWORD_HASH);
-  return { configured: true, actor: usernameMatches && passwordMatches ? username : null };
+
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  let attemptAllowed;
+  let previousFailures;
+  try {
+    attemptAllowed = await consumeRateLimit(env, `auth-attempt:${ip}`, AUTH_ATTEMPT_LIMIT);
+    previousFailures = await rateLimitCount(env, `auth-fail:${ip}`);
+  } catch {
+    return json({ error: 'auth_rate_limit_unavailable' }, 503);
+  }
+  if (!attemptAllowed || previousFailures >= AUTH_FAILURE_LIMIT) return json({ error: 'rate_limited' }, 429);
+
+  const usernameMatches = constantTimeEqual(new TextEncoder().encode(body.username), new TextEncoder().encode(env.ADMIN_USERNAME));
+  const passwordMatches = await verifyPassword(body.password, env.ADMIN_PASSWORD_HASH);
+  body.password = '';
+  if (!usernameMatches || !passwordMatches) {
+    let allowed;
+    try { allowed = await consumeRateLimit(env, `auth-fail:${ip}`, AUTH_FAILURE_LIMIT); }
+    catch { return json({ error: 'auth_rate_limit_unavailable' }, 503); }
+    return json({ error: allowed ? 'invalid_credentials' : 'rate_limited' }, allowed ? 401 : 429);
+  }
+
+  const token = randomSessionToken();
+  const tokenHash = await hashSessionToken(token);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000).toISOString();
+  try {
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO admin_sessions(token_hash, username, created_at, expires_at) VALUES (?, ?, ?, ?)')
+        .bind(tokenHash, env.ADMIN_USERNAME, now.toISOString(), expiresAt),
+      env.DB.prepare('DELETE FROM admin_sessions WHERE expires_at <= ?').bind(now.toISOString()),
+    ]);
+  } catch {
+    return json({ error: 'session_store_unavailable' }, 503);
+  }
+  return json({ ok: true, expiresAt }, 200, { 'set-cookie': cookieHeader(token) });
+}
+
+async function logout(request, env) {
+  if (!sameOrigin(request)) return json({ error: 'csrf_rejected' }, 403, { 'set-cookie': clearedCookieHeader() });
+  const token = readSessionToken(request);
+  if (token) {
+    try {
+      await env.DB.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').bind(await hashSessionToken(token)).run();
+    } catch {
+      return json({ error: 'session_store_unavailable' }, 503);
+    }
+  }
+  return json({ ok: true }, 200, { 'set-cookie': clearedCookieHeader() });
 }
 
 async function getStatus(env) {
@@ -231,32 +343,28 @@ async function confirmPhysical(request, env, actor, id) {
 export default {
   async fetch(request, env, ctx) {
     try {
-      if (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD_HASH) return json({ error: 'admin_auth_not_configured' }, 503);
-      const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-      let attemptAllowed;
-      let previousFailures;
-      try {
-        attemptAllowed = await consumeRateLimit(env, `auth-attempt:${ip}`, AUTH_ATTEMPT_LIMIT);
-        previousFailures = await rateLimitCount(env, `auth-fail:${ip}`);
-      } catch {
-        return json({ error: 'auth_rate_limit_unavailable' }, 503);
-      }
-      if (!attemptAllowed || previousFailures >= AUTH_FAILURE_LIMIT) return json({ error: 'rate_limited' }, 429);
-      const auth = await authorizeAdmin(request, env);
-      if (!auth.actor) {
-        let allowed;
-        try { allowed = await consumeRateLimit(env, `auth-fail:${ip}`, AUTH_FAILURE_LIMIT); }
-        catch { return json({ error: 'auth_rate_limit_unavailable' }, 503); }
-        return new Response(JSON.stringify({ error: allowed ? 'authentication_required' : 'rate_limited' }), {
-          status: allowed ? 401 : 429,
-          headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'www-authenticate': 'Basic realm="Taiyue P2S Admin", charset="UTF-8"' },
-        });
-      }
-      const actor = auth.actor;
       const url = new URL(request.url);
-      if (request.method === 'GET' && url.pathname === '/') {
-        return new Response(PAGE, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'" } });
+      if (request.method === 'GET' && url.pathname === '/login') {
+        let existingSession;
+        try { existingSession = await getSession(request, env); }
+        catch { return json({ error: 'session_store_unavailable' }, 503); }
+        return existingSession
+          ? new Response(null, { status: 303, headers: { location: '/', 'cache-control': 'no-store' } })
+          : new Response(LOGIN_PAGE, { headers: PAGE_HEADERS });
       }
+      if (request.method === 'POST' && url.pathname === '/api/login') return login(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/logout') return logout(request, env);
+
+      let session;
+      try { session = await getSession(request, env); }
+      catch { return json({ error: 'session_store_unavailable' }, 503); }
+      if (request.method === 'GET' && url.pathname === '/') {
+        return session
+          ? new Response(CONTROL_PAGE, { headers: PAGE_HEADERS })
+          : new Response(null, { status: 303, headers: { location: '/login', 'cache-control': 'no-store' } });
+      }
+      if (!session) return json({ error: 'authentication_required' }, 401);
+      const actor = session.username;
       if (request.method === 'GET' && url.pathname === '/api/status') return json(await getStatus(env));
       if (request.method === 'POST' && url.pathname === '/api/commands') return createCommand(request, env, actor);
       const match = url.pathname.match(/^\/api\/commands\/([0-9a-f-]{36})(?:\/physical-confirmation)?$/i);
