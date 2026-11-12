@@ -8,16 +8,22 @@ function json(data, status = 200) {
   });
 }
 
-function audienceMatches(access, expected) {
-  if (!expected || !access) return false;
-  const aud = access.aud;
-  return Array.isArray(aud) ? aud.includes(expected) : aud === expected;
+function constantTimeEqual(left, right) {
+  if (!left || !right || left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i += 1) diff |= left[i] ^ right[i];
+  return diff === 0;
 }
 
-async function authorizeGateway(ctx, env) {
-  if (!env.DEVICE_ACCESS_AUD || !env.DEVICE_SERVICE_TOKEN_ID || !audienceMatches(ctx.access, env.DEVICE_ACCESS_AUD)) return false;
-  const identity = await ctx.access?.getIdentity?.();
-  return identity?.service_token_status === true && identity?.service_token_id === env.DEVICE_SERVICE_TOKEN_ID;
+async function authorizeGateway(request, env) {
+  if (!env.DEVICE_GATEWAY_TOKEN) return false;
+  const header = request.headers.get('authorization') || '';
+  if (!header.startsWith('Bearer ')) return false;
+  const expected = new TextEncoder().encode(env.DEVICE_GATEWAY_TOKEN);
+  const provided = new TextEncoder().encode(header.slice(7));
+  const expectedDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', expected));
+  const providedDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', provided));
+  return constantTimeEqual(providedDigest, expectedDigest);
 }
 
 async function readJson(request, limit = 4096) {
@@ -119,7 +125,7 @@ async function submitResult(request, env, id) {
 export default {
   async fetch(request, env, ctx) {
     try {
-      if (!await authorizeGateway(ctx, env)) return json({ error: 'service_auth_required' }, 403);
+      if (!await authorizeGateway(request, env)) return json({ error: 'service_auth_required' }, 403);
       const url = new URL(request.url);
       if (request.method === 'POST' && url.pathname === '/api/device/heartbeat') return heartbeat(request, env);
       if (request.method === 'GET' && url.pathname === '/api/device/commands/next') {

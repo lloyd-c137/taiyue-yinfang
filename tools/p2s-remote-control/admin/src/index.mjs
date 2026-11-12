@@ -2,6 +2,7 @@ const DEVICE_ID = 'p2s-main';
 const COMMAND_TTL_MS = 60_000;
 const STATUS_MAX_AGE_MS = 20_000;
 const RATE_LIMIT = 12;
+const AUTH_FAILURE_LIMIT = 5;
 
 const PAGE = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -41,18 +42,45 @@ function json(data, status = 200) {
   });
 }
 
-function audienceMatches(access, expected) {
-  if (!expected || !access) return false;
-  const aud = access.aud;
-  return Array.isArray(aud) ? aud.includes(expected) : aud === expected;
+function hexToBytes(hex) {
+  if (!/^(?:[0-9a-f]{2})+$/i.test(hex)) return null;
+  return Uint8Array.from(hex.match(/.{2}/g), (byte) => Number.parseInt(byte, 16));
 }
 
-async function authorizeAdmin(ctx, env) {
-  if (!env.ADMIN_ACCESS_AUD || !env.ADMIN_EMAILS?.trim() || !audienceMatches(ctx.access, env.ADMIN_ACCESS_AUD)) return null;
-  const identity = await ctx.access?.getIdentity?.();
-  const email = String(identity?.email || '').trim().toLowerCase();
-  const allowed = env.ADMIN_EMAILS.split(',').map((value) => value.trim().toLowerCase()).filter(Boolean);
-  return email && allowed.includes(email) ? email : null;
+function constantTimeEqual(left, right) {
+  if (!left || !right || left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i += 1) diff |= left[i] ^ right[i];
+  return diff === 0;
+}
+
+async function verifyPassword(password, encodedHash) {
+  const match = /^pbkdf2-sha256\$(\d{6,7})\$([0-9a-f]{32})\$([0-9a-f]{64})$/i.exec(encodedHash || '');
+  if (!match) return false;
+  const [, iterations, saltHex, expectedHex] = match;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const actual = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: hexToBytes(saltHex), iterations: Number(iterations) }, key, 256));
+  return constantTimeEqual(actual, hexToBytes(expectedHex));
+}
+
+async function authorizeAdmin(request, env) {
+  if (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD_HASH) return { configured: false, actor: null };
+  const value = request.headers.get('authorization') || '';
+  let username = '';
+  let password = '';
+  try {
+    if (!value.startsWith('Basic ')) throw new Error();
+    const decoded = new TextDecoder().decode(Uint8Array.from(atob(value.slice(6)), (char) => char.charCodeAt(0)));
+    const separator = decoded.indexOf(':');
+    if (separator < 1) throw new Error();
+    username = decoded.slice(0, separator);
+    password = decoded.slice(separator + 1);
+  } catch {
+    return { configured: true, actor: null };
+  }
+  const usernameMatches = constantTimeEqual(new TextEncoder().encode(username), new TextEncoder().encode(env.ADMIN_USERNAME));
+  const passwordMatches = await verifyPassword(password, env.ADMIN_PASSWORD_HASH);
+  return { configured: true, actor: usernameMatches && passwordMatches ? username : null };
 }
 
 async function getStatus(env) {
@@ -105,7 +133,7 @@ async function expireStaleCommands(env) {
   ]);
 }
 
-async function consumeRateLimit(env, actor) {
+async function consumeRateLimit(env, actor, limit = RATE_LIMIT) {
   const window = Math.floor(Date.now() / 60_000);
   const row = await env.DB.prepare(`
     INSERT INTO rate_limits(actor, window_started_at, request_count) VALUES (?, ?, 1)
@@ -114,7 +142,7 @@ async function consumeRateLimit(env, actor) {
       window_started_at = excluded.window_started_at
     RETURNING request_count
   `).bind(actor, window).first();
-  return Number(row?.request_count || 0) <= RATE_LIMIT;
+  return Number(row?.request_count || 0) <= limit;
 }
 
 async function createCommand(request, env, actor) {
@@ -195,8 +223,17 @@ async function confirmPhysical(request, env, actor, id) {
 export default {
   async fetch(request, env, ctx) {
     try {
-      const actor = await authorizeAdmin(ctx, env);
-      if (!actor) return json({ error: 'access_denied' }, 403);
+      const auth = await authorizeAdmin(request, env);
+      if (!auth.configured) return json({ error: 'admin_auth_not_configured' }, 503);
+      if (!auth.actor) {
+        const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+        const allowed = await consumeRateLimit(env, `auth:${ip}`, AUTH_FAILURE_LIMIT);
+        return new Response(JSON.stringify({ error: allowed ? 'authentication_required' : 'rate_limited' }), {
+          status: allowed ? 401 : 429,
+          headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'www-authenticate': 'Basic realm="Taiyue P2S Admin", charset="UTF-8"' },
+        });
+      }
+      const actor = auth.actor;
       const url = new URL(request.url);
       if (request.method === 'GET' && url.pathname === '/') {
         return new Response(PAGE, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'" } });

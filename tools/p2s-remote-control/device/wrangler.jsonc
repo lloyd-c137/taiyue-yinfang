@@ -4,13 +4,12 @@
   "account_id": "23eaec5f0fa05be152e061ee451a5fd8",
   "main": "src/index.mjs",
   "compatibility_date": "2026-11-12",
-  "workers_dev": false,
+  "workers_dev": true,
   "preview_urls": false,
   "vars": {
-    "DEVICE_ID": "p2s-main",
-    "DEVICE_ACCESS_AUD": "",
-    "DEVICE_SERVICE_TOKEN_ID": ""
+    "DEVICE_ID": "p2s-main"
   },
+  "secrets": { "required": ["DEVICE_GATEWAY_TOKEN"] },
   "d1_databases": [
     {
       "binding": "DB",

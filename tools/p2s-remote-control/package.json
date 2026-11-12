@@ -5,9 +5,10 @@
   "scripts": {
     "deploy:admin": "wrangler deploy --config admin/wrangler.jsonc",
     "deploy:device": "wrangler deploy --config device/wrangler.jsonc",
+    "configure:secrets": "node configure-secrets.mjs",
     "db:migrate": "wrangler d1 migrations apply taiyue-p2s-test --remote --config admin/wrangler.jsonc",
     "db:migrate:local": "wrangler d1 migrations apply taiyue-p2s-test --local --config admin/wrangler.jsonc",
-    "check": "node --check admin/src/index.mjs && node --check device/src/index.mjs && node --check ../p2s-connection/gateway.mjs"
+    "check": "node --check admin/src/index.mjs && node --check device/src/index.mjs && node --check configure-secrets.mjs && node --check ../p2s-connection/gateway.mjs && node auth-smoke.mjs"
   },
   "devDependencies": {
     "wrangler": "4.157.0"

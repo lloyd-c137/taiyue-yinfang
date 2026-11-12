@@ -164,16 +164,15 @@ async function handleLightControl(request, response) {
 function getRemoteConfig() {
   if (process.env.P2S_REMOTE_CONTROL_ENABLED !== 'true') return null;
   const base = process.env.P2S_DEVICE_WORKER_URL || '';
-  const clientId = process.env.P2S_DEVICE_ACCESS_CLIENT_ID || '';
-  const clientSecret = process.env.P2S_DEVICE_ACCESS_CLIENT_SECRET || '';
+  const token = process.env.P2S_REMOTE_GATEWAY_TOKEN || '';
   const deviceId = process.env.P2S_REMOTE_DEVICE_ID || 'p2s-main';
   try {
     const url = new URL(base);
     if (url.protocol !== 'https:' || !url.hostname.endsWith('.workers.dev') || url.pathname !== '/' || url.search || url.hash || url.username || url.password) throw new Error();
-    if (!clientId || !clientSecret) throw new Error();
-    return { baseUrl: url.origin, clientId, clientSecret, deviceId };
+    if (!token || !/^[0-9a-f]{64}$/i.test(token)) throw new Error();
+    return { baseUrl: url.origin, token, deviceId };
   } catch {
-    console.error('Remote command polling remains disabled: valid HTTPS workers.dev URL and local Access Service Token variables are required.');
+    console.error('Remote command polling remains disabled: valid HTTPS workers.dev URL and a local Gateway token are required.');
     return null;
   }
 }
@@ -182,8 +181,7 @@ async function workerRequest(path, { method = 'GET', body } = {}) {
   const response = await fetch(`${remote.baseUrl}${path}`, {
     method,
     headers: {
-      'CF-Access-Client-Id': remote.clientId,
-      'CF-Access-Client-Secret': remote.clientSecret,
+      Authorization: `Bearer ${remote.token}`,
       ...(body ? { 'Content-Type': 'application/json' } : {}),
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
