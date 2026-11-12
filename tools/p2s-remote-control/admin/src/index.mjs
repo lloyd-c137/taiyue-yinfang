@@ -181,11 +181,14 @@ async function confirmPhysical(request, env, actor, id) {
   const result = command.result ? JSON.parse(command.result) : null;
   if (command.status !== 'SUCCEEDED' || !result?.telemetryConfirmed || result.currentLight !== command.value) return json({ error: 'physical_confirmation_requires_matching_device_success' }, 409);
   const now = new Date().toISOString();
-  const update = await env.DB.prepare('UPDATE commands SET physical_confirmed_at = ?, physical_confirmed_by = ? WHERE id = ? AND device_id = ? AND status = \'SUCCEEDED\' AND physical_confirmed_at IS NULL')
-    .bind(now, actor, id, DEVICE_ID).run();
+  const [update] = await env.DB.batch([
+    env.DB.prepare("UPDATE commands SET physical_confirmed_at = ?, physical_confirmed_by = ? WHERE id = ? AND device_id = ? AND status = 'SUCCEEDED' AND physical_confirmed_at IS NULL")
+      .bind(now, actor, id, DEVICE_ID),
+    env.DB.prepare(`INSERT INTO command_events(command_id, event, occurred_at, actor)
+      SELECT ?, 'PHYSICAL_CONFIRMED', ?, ? WHERE EXISTS (SELECT 1 FROM commands WHERE id = ? AND physical_confirmed_at = ? AND physical_confirmed_by = ?)`)
+      .bind(id, now, actor, id, now, actor),
+  ]);
   if (!update.meta.changes) return json({ error: 'physical_confirmation_already_recorded' }, 409);
-  await env.DB.prepare("INSERT INTO command_events(command_id, event, occurred_at, actor) VALUES (?, 'PHYSICAL_CONFIRMED', ?, ?)")
-    .bind(id, now, actor).run();
   return json({ id, status: command.status, physicalConfirmedAt: now });
 }
 

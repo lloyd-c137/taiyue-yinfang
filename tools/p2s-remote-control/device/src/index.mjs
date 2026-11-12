@@ -105,11 +105,14 @@ async function submitResult(request, env, id) {
     return json({ error: 'invalid_state_transition' }, 409);
   }
   const now = new Date().toISOString();
-  const update = await env.DB.prepare("UPDATE commands SET status = ?, completed_at = ?, result = ?, error = ? WHERE id = ? AND device_id = ? AND status = 'CLAIMED'")
-    .bind(body.status, now, result, body.error, id, env.DEVICE_ID).run();
+  const [update] = await env.DB.batch([
+    env.DB.prepare("UPDATE commands SET status = ?, completed_at = ?, result = ?, error = ? WHERE id = ? AND device_id = ? AND status = 'CLAIMED'")
+      .bind(body.status, now, result, body.error, id, env.DEVICE_ID),
+    env.DB.prepare(`INSERT INTO command_events(command_id, event, occurred_at, actor, detail)
+      SELECT ?, ?, ?, 'gateway', ? WHERE EXISTS (SELECT 1 FROM commands WHERE id = ? AND status = ? AND completed_at = ?)`)
+      .bind(id, body.status, now, body.error || null, id, body.status, now),
+  ]);
   if (!update.meta.changes) return json({ error: 'invalid_state_transition' }, 409);
-  await env.DB.prepare('INSERT INTO command_events(command_id, event, occurred_at, actor, detail) VALUES (?, ?, ?, ?, ?)')
-    .bind(id, body.status, now, 'gateway', body.error || null).run();
   return json({ id, status: body.status, completedAt: now });
 }
 
