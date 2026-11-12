@@ -9,6 +9,15 @@ const CA_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'printer
 const REPORT_TOPIC = (serial) => `device/${serial}/report`;
 const REQUEST_TOPIC = (serial) => `device/${serial}/request`;
 
+function checkP2SIdentity(serial, certificate) {
+  const standardError = tls.checkServerIdentity(serial, certificate);
+  if (!standardError) return undefined;
+  // Bambu's documented printer certificate identity is its serial in CN.
+  // Keep Node's normal SAN check; fall back only when that exact CN matches.
+  if (standardError.code === 'ERR_TLS_CERT_ALTNAME_INVALID' && certificate.subject?.CN === serial) return undefined;
+  return Object.assign(new Error('P2S certificate identity does not match P2S_SERIAL'), { code: 'ERR_P2S_SERIAL_MISMATCH' });
+}
+
 export async function probeTcp(host, port, timeoutMs = 2500) {
   return new Promise((resolve) => {
     const socket = net.createConnection({ host, port });
@@ -27,7 +36,18 @@ export async function probeTcp(host, port, timeoutMs = 2500) {
 export async function verifyTls(host, serial, ca, timeoutMs = 5000) {
   ca ??= await readFile(CA_FILE);
   return new Promise((resolve) => {
-    const socket = tls.connect({ host, port: 8883, servername: serial, ca, rejectUnauthorized: true });
+    let peerCertificate;
+    const socket = tls.connect({
+      host,
+      port: 8883,
+      servername: serial,
+      ca,
+      rejectUnauthorized: true,
+      checkServerIdentity: (_servername, certificate) => {
+        peerCertificate = certificate;
+        return checkP2SIdentity(serial, certificate);
+      },
+    });
     const timer = setTimeout(() => {
       socket.destroy();
       resolve({ ok: false, reason: 'TLS_TIMEOUT', fingerprint: null });
@@ -38,13 +58,20 @@ export async function verifyTls(host, serial, ca, timeoutMs = 5000) {
         ok: socket.authorized,
         reason: socket.authorized ? 'VERIFIED' : String(socket.authorizationError || 'TLS_VERIFY_FAILED'),
         fingerprint: socket.getPeerCertificate()?.fingerprint256 || null,
+        identityMatched: socket.getPeerCertificate()?.subject?.CN === serial,
       };
       socket.end();
       resolve(result);
     });
     socket.once('error', (error) => {
       clearTimeout(timer);
-      resolve({ ok: false, reason: error.code || 'TLS_ERROR', fingerprint: null });
+      const certificate = peerCertificate || socket.getPeerCertificate();
+      resolve({
+        ok: false,
+        reason: error.code || 'TLS_ERROR',
+        fingerprint: certificate?.fingerprint256 || null,
+        identityMatched: certificate?.subject?.CN === serial,
+      });
     });
   });
 }
@@ -74,7 +101,7 @@ function parseTelemetry(message) {
 function errorCategory(error) {
   const code = String(error?.code || '');
   const message = String(error?.message || '');
-  if (code === 'ERR_TLS_CERT_ALTNAME_INVALID' || code.startsWith('CERT_') || code.includes('TLS')) return 'TLS';
+  if (code === 'ERR_P2S_SERIAL_MISMATCH' || code === 'ERR_TLS_CERT_ALTNAME_INVALID' || code.startsWith('CERT_') || code.includes('TLS')) return 'TLS';
   if (code === '5' || /not authorized|bad user name or password/i.test(message)) return 'AUTHENTICATION';
   if (/ECONN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN/.test(code)) return 'NETWORK';
   return 'PROTOCOL';
@@ -205,6 +232,7 @@ export class P2SClient {
         ca,
         servername: this.#serial,
         rejectUnauthorized: true,
+        checkServerIdentity: (_servername, certificate) => checkP2SIdentity(this.#serial, certificate),
         reconnectPeriod: 0,
       });
       this.#client = client;

@@ -54,7 +54,7 @@ async function configuration() {
 }
 
 const output = {
-  network: 'NOT_TESTED', mqttPort: 'NOT_TESTED', ftpsPort: 'NOT_TESTED', tls: 'NOT_TESTED',
+  network: 'NOT_TESTED', mqttPort: 'NOT_TESTED', ftpsPort: 'NOT_TESTED', tls: 'NOT_TESTED', identity: 'NOT_TESTED',
   auth: 'NOT_TESTED', subscribe: 'NOT_TESTED', telemetry: 'NOT_TESTED',
 };
 let fingerprint = 'UNAVAILABLE';
@@ -76,6 +76,7 @@ try {
   if (mqttTcp.ok) {
     const tlsResult = await verifyTls(config.host, config.serial);
     output.tls = tlsResult.ok ? 'PASS' : 'FAIL';
+    output.identity = tlsResult.identityMatched === true ? 'PASS' : tlsResult.identityMatched === false ? 'FAIL' : 'NOT_TESTED';
     fingerprint = tlsResult.fingerprint || 'UNAVAILABLE';
     if (!tlsResult.ok) reason = `TLS ${tlsResult.reason}`;
     if (tlsResult.ok) {
@@ -101,5 +102,5 @@ try {
 
 const result = output.telemetry === 'PASS' ? 'CONNECTED' : output.network === 'FAIL' ? 'FAILED' : 'PARTIAL';
 const field = (value, suffix = '') => value === null || value === undefined ? 'UNAVAILABLE' : `${value}${suffix}`;
-console.log(`P2S CONNECTION TEST\n\nNetwork:         ${output.network}\nMQTT Port:       ${output.mqttPort}\nFTPS Port:       ${output.ftpsPort}\nTLS Handshake:   ${output.tls}\nTLS SHA-256:     ${fingerprint}\nMQTT Auth:       ${output.auth}\nMQTT Subscribe:  ${output.subscribe}\nTelemetry:       ${output.telemetry}\n\nPrinter State:   ${status?.deviceState ?? 'UNAVAILABLE'}\nNozzle Temp:     ${field(status?.nozzleTemperatureC, ' °C')}\nBed Temp:        ${field(status?.bedTemperatureC, ' °C')}\nProgress:        ${field(status?.progressPercent, '%')}\nRemaining:       ${field(status?.remainingMinutes, ' min')}\nError Code:      ${status?.errorCode ?? 'UNAVAILABLE'}\nLast Update:     ${status?.updatedAt ?? 'UNAVAILABLE'}\n\nRESULT: ${result}${reason ? `\nReason: ${reason}` : ''}`);
+console.log(`P2S CONNECTION TEST\n\nNetwork:         ${output.network}\nMQTT Port:       ${output.mqttPort}\nFTPS Port:       ${output.ftpsPort}\nTLS Handshake:   ${output.tls}\nTLS Identity:    ${output.identity}\nTLS SHA-256:     ${fingerprint}\nMQTT Auth:       ${output.auth}\nMQTT Subscribe:  ${output.subscribe}\nTelemetry:       ${output.telemetry}\n\nPrinter State:   ${status?.deviceState ?? 'UNAVAILABLE'}\nNozzle Temp:     ${field(status?.nozzleTemperatureC, ' °C')}\nBed Temp:        ${field(status?.bedTemperatureC, ' °C')}\nProgress:        ${field(status?.progressPercent, '%')}\nRemaining:       ${field(status?.remainingMinutes, ' min')}\nError Code:      ${status?.errorCode ?? 'UNAVAILABLE'}\nLast Update:     ${status?.updatedAt ?? 'UNAVAILABLE'}\n\nRESULT: ${result}${reason ? `\nReason: ${reason}` : ''}`);
 if (result !== 'CONNECTED') process.exitCode = 1;
