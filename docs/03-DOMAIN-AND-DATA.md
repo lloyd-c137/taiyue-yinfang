@@ -1,53 +1,38 @@
-# 03 · 领域模型、持久化与业务一致性
+# 03 · 正式数据模型和业务一致性
 
-## 1. 单一可信来源
+## 单一可信来源
+只接受真正的持久化数据库及服务端业务逻辑。禁止本地存储作真实用户数据库、前端硬编码账户、凭空填充余额/订单、演示种子账户、静态 KPI。首次部署为空业务数据库（仅 schema/migrations），由部署所有者初始化唯一管理员。
 
-**SQLite 为唯一业务状态来源。** React 只消费 API，所有改价、发积分、下单和调度通过服务端业务服务及数据库事务实施。模拟器写入同一数据库；禁止三角色独立伪造静态数据。
+## 核心实体
+- users(id, login UNIQUE, password_hash, role, status, must_change_password, created_at)
+- sessions(id, user_id, hashed_token, expires_at, revoked_at)
+- classes, class_memberships（教师班级授权）
+- password_resets(id, target_user_id, actor_user_id, token_hash, expires_at, used_at, reason)；凭据只显示一次
+- wallets(user_id, balance_available, balance_held, version)
+- point_transactions(id, user_id, kind, amount, balance_after, ref_type, ref_id, actor_id, idempotency_key UNIQUE, created_at)；追加写
+- models(id, title, category, license_note, price_points, availability, source_ref, version), model_price_changes
+- seal_designs（学生自定义参数、草稿、版本）、manufacturing_files（已校验可打印文件关联、hash、机型和切片配置）
+- orders（成交价格/设计快照）、reservations、print_jobs（设备任务 ID、派发幂等键、回执、状态、版本）
+- printers（真实 SN、网络状态、型号、最后一次确认时间）、safety_checks（当次作业人员确认与有效期）
+- notifications、audit_logs。
 
-## 2. 最小实体
+## 事务和幂等
+- GRANT/REVERSAL：教师真实发放/撤回，受班级和额度限制。
+- HOLD：仅已满足真实打印下单准入的订单可以在单个原子事务中冻结积分并创建订单/任务。
+- CAPTURE：只有真实设备已确认启动后才核销一次。
+- RELEASE：启动前取消退回冻结余额。
+- REFUND：已开始后符合政策的失败仅退款一次。
+- 所有写接口必须带幂等键；余额、账本、订单和状态操作不可分裂为多次不一致写入。
 
-| 表 | 核心字段及约束 |
-|---|---|
-| `users` | id, login, password_hash, display_name, role, status, created_at；角色 STUDENT/TEACHER/ADMIN |
-| `classes` / `class_memberships` | 班级，用户班级关系，教师仅授权班级 |
-| `wallets` | user_id, balance_available, balance_held, version；非负 |
-| `point_transactions` | id, user_id, kind, amount, balance_after, ref_type, ref_id, actor_id, reason, idempotency_key, timestamp；不可变唯一防重键 |
-| `point_grant_batches` | id, teacher_id, class_id, reason, amount_per_student, total, status |
-| `models` | id, title, category, description, image_ref, price_points, availability, license_note, version |
-| `model_price_changes` | id, model_id, from_price, to_price, actor_id, batch_id, timestamp |
-| `seal_designs` | id, owner_id, shape, shape_params_json, text, script_style, engraving_style, size_mm, layout, handle_style, preview_version, status |
-| `orders` | id, student_id, item_type, item_ref, design_snapshot_json, price_points_snapshot, status, created_at |
-| `reservations` | id, order_id, device_id, window_start, window_end, status |
-| `print_jobs` | id, order_id, device_id, state, queue_rank, duration_est_sec, progress, started_at, finished_at, failure_code, revision |
-| `printers` | id, name, kind, state, online, mock_mode, updated_at |
-| `safety_checks` | id, job_id, device_id, phase, mock_conditions_json, bed_cleared_by, bed_cleared_at, result, expires_at |
-| `notifications` | id, user_id, type, ref_id, message, read_at, created_at |
-| `audit_logs` | id, actor_id, action, entity_type, entity_id, before_json, after_json, created_at |
+## 不变量
+1. 余额非负，重复发放/扣减/退款不重复结算。
+2. 订单价格/设计快照不可被后续修改。
+3. 每台物理打印机最多存在一个实际运行任务；必须针对设备和本任务确认清台。
+4. 每次启动前设备与文件状态新鲜、权限有效、所有安全门禁通过。
+5. 无回执时不得显示 PRINTING/COMPLETED，不可盲目再次发起启动。
+6. 教师只能操作本人班级；学生仅可读取本人数据；后台所有越权路径强制 403。
+7. 账户恢复令牌一次性、短期、哈希保存、使用后撤销其他会话。
+8. 审计记录记录操作者及事件，不记录明文密码、恢复码、设备密钥或学生敏感材料。
 
-可用/冻结余额是账本投影，`point_transactions` 是审计来源；两者在同一数据库事务更新。
-
-## 3. 积分记账和幂等
-
-- `GRANT` 教师发分：available += N，写不可变流水。
-- `HOLD` 下单：available -= N，held += N，同事务建订单和任务。
-- `CAPTURE` 成功开始：held -= N，记录积分消耗（一次）。
-- `RELEASE` 启动前取消：held -= N，available += N。
-- `REFUND` 开始后失败（Demo）：available += N 并记录退款；同一订单至多一次。
-- `REVERSAL` 教师误发：反向记账；余额不足由管理员处理，不能负余额。
-
-所有重要写入使用唯一幂等键（如 `order:{id}:hold`、`job:{id}:capture`、`job:{id}:refund`），重复提交不可重复记账。
-
-## 4. 必守不变量
-
-1. `wallet.available >= 0 && wallet.held >= 0`。
-2. 一个订单只能合法消耗/释放/退款一次，重复 API 或事件不得改变结果。
-3. 同一设备同时最多一个 STARTING/PRINTING/PAUSED 任务。
-4. 没有与该任务绑定、有效且新鲜的清台确认，绝不允许 STARTING。
-5. 订单成交价与设计快照不可因后台调价或草稿改变而被修改。
-6. 教师权限通过 `class_memberships` 在服务端校验；学生仅自己的订单。
-7. OrderStatus、PrintJobStatus、PrinterStatus 三类状态分别管理。
-8. 涉及权益与设备状态的写操作必须经过认证、授权、审计与幂等检查。
-
-## 5. 种子数据
-
-参见 `data/demo-seed-spec.json`：1 管理员、2 教师、12 学生、2 班级、12 个模型、1 台 P2S Mock、历史订单和故障场景。所有指标从数据库聚合，不能写死在 Dashboard。
+## 数据迁移策略
+线上部署的存储位置尚未核实。先定位源数据库和部署关系并加密备份、核查是否包含真实用户/订单。不要把“测试内容都是虚构”当作免备份授权。切换时使用独立、空白的正式数据库，并经迁移、最小权限及回滚演练验证；不能用未知的清库 SQL 直接删线上表。
