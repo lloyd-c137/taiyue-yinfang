@@ -13,8 +13,12 @@ try {
 
 const client = new P2SClient(config);
 const lightControlMode = process.env.P2S_LIGHT_CONTROL_MODE || 'disabled';
+const remote = getRemoteConfig();
 const requests = new Map();
 let lightControlBusy = false;
+let remoteBusy = false;
+let remoteTask = null;
+let remoteTimer = null;
 let closing = false;
 let server;
 process.once('SIGINT', shutdown);
@@ -60,12 +64,17 @@ server = http.createServer((request, response) => {
 server.listen(8787, '127.0.0.1', () => {
   console.log('P2S Gateway listening on http://127.0.0.1:8787');
   console.log(`Light control mode: ${lightControlMode}`);
+  console.log(`Remote command polling: ${remote ? 'enabled' : 'disabled'}`);
+  if (remote) {
+    remoteTimer = setInterval(runRemotePoll, 5000);
+    runRemotePoll();
+  }
 });
 
 async function handleLightControl(request, response) {
   const fail = (code, message, httpStatus = 400) => response.writeHead(httpStatus).end(JSON.stringify({ error: code, message }));
   if (request.method !== 'POST') return fail('method_not_allowed', 'POST required', 405);
-  if (lightControlMode !== 'local-test') return fail('control_disabled', 'Local test mode is not enabled', 403);
+  if (lightControlMode !== 'local-test' || remote) return fail('control_disabled', 'Local test mode is not enabled', 403);
   const remoteAddress = request.socket.remoteAddress;
   const forwarded = ['cf-connecting-ip', 'cf-ray', 'forwarded', 'x-forwarded-for', 'x-forwarded-host']
     .some((header) => request.headers[header]);
@@ -152,9 +161,126 @@ async function handleLightControl(request, response) {
   }
 }
 
+function getRemoteConfig() {
+  if (process.env.P2S_REMOTE_CONTROL_ENABLED !== 'true') return null;
+  const base = process.env.P2S_DEVICE_WORKER_URL || '';
+  const clientId = process.env.P2S_DEVICE_ACCESS_CLIENT_ID || '';
+  const clientSecret = process.env.P2S_DEVICE_ACCESS_CLIENT_SECRET || '';
+  const deviceId = process.env.P2S_REMOTE_DEVICE_ID || 'p2s-main';
+  try {
+    const url = new URL(base);
+    if (url.protocol !== 'https:' || !url.hostname.endsWith('.workers.dev') || url.pathname !== '/' || url.search || url.hash || url.username || url.password) throw new Error();
+    if (!clientId || !clientSecret) throw new Error();
+    return { baseUrl: url.origin, clientId, clientSecret, deviceId };
+  } catch {
+    console.error('Remote command polling remains disabled: valid HTTPS workers.dev URL and local Access Service Token variables are required.');
+    return null;
+  }
+}
+
+async function workerRequest(path, { method = 'GET', body } = {}) {
+  const response = await fetch(`${remote.baseUrl}${path}`, {
+    method,
+    headers: {
+      'CF-Access-Client-Id': remote.clientId,
+      'CF-Access-Client-Secret': remote.clientSecret,
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    redirect: 'error',
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw Object.assign(new Error('DEVICE_WORKER_REQUEST_FAILED'), { code: `HTTP_${response.status}` });
+  return response.json();
+}
+
+function runRemotePoll() {
+  if (!remote || remoteBusy || closing) return;
+  remoteBusy = true;
+  remoteTask = remotePoll().catch((error) => {
+    console.error(`Remote polling failed (${error.code || 'NETWORK'}); local P2S connection remains active.`);
+  }).finally(() => {
+    remoteBusy = false;
+    remoteTask = null;
+  });
+}
+
+async function remotePoll() {
+  const status = client.getStatus();
+  await workerRequest('/api/device/heartbeat', {
+    method: 'POST',
+    body: {
+      mqttConnected: client.isConnected,
+      telemetryFresh: Boolean(status.updatedAt && !status.stale),
+      deviceState: status.deviceState,
+      chamberLight: status.chamberLight,
+      progressPercent: status.progressPercent,
+      updatedAt: status.updatedAt,
+    },
+  });
+  const { command } = await workerRequest('/api/device/commands/next');
+  if (!command) return;
+  await executeRemoteCommand(command);
+}
+
+async function executeRemoteCommand(command) {
+  const current = client.getStatus();
+  let outcome = 'FAILED';
+  let mqttPublished = false;
+  let deviceAcknowledged = false;
+  let telemetryConfirmed = false;
+  let errorCode = null;
+  const previousLight = current.chamberLight;
+  if (command.device_id !== remote.deviceId || command.type !== 'light' || !['on', 'off'].includes(command.value)
+    || !Number.isFinite(Date.parse(command.expires_at)) || Date.parse(command.expires_at) <= Date.now()) {
+    errorCode = 'INVALID_OR_EXPIRED_COMMAND';
+  } else if (!current.online || current.stale || !['IDLE', 'FINISH'].includes(current.deviceState) || !['on', 'off'].includes(current.chamberLight)) {
+    errorCode = !current.online || current.stale ? 'DEVICE_OFFLINE_OR_STALE'
+      : !['IDLE', 'FINISH'].includes(current.deviceState) ? 'PRINTER_BUSY' : 'LIGHT_STATE_UNAVAILABLE';
+  } else {
+    try {
+      const result = await client.setChamberLight(command.value);
+      mqttPublished = result.published;
+      deviceAcknowledged = result.acknowledged;
+      telemetryConfirmed = result.telemetryConfirmed;
+      outcome = mqttPublished && deviceAcknowledged && telemetryConfirmed ? 'SUCCEEDED' : 'UNKNOWN';
+      if (outcome === 'UNKNOWN') errorCode = 'TELEMETRY_NOT_CONFIRMED';
+    } catch (error) {
+      mqttPublished = Boolean(error.published);
+      errorCode = String(error.code || 'DEVICE_COMMAND_FAILED').replace(/[^A-Z0-9_]/gi, '_').toUpperCase().slice(0, 64);
+      outcome = mqttPublished && error.code !== 'DEVICE_REJECTED_COMMAND' ? 'UNKNOWN' : 'FAILED';
+    }
+  }
+
+  const body = {
+    status: outcome,
+    mqttPublished,
+    deviceAcknowledged,
+    telemetryConfirmed,
+    previousLight: ['on', 'off', 'flashing'].includes(previousLight) ? previousLight : null,
+    currentLight: ['on', 'off', 'flashing'].includes(client.getStatus().chamberLight) ? client.getStatus().chamberLight : null,
+    updatedAt: client.getStatus().updatedAt,
+    error: errorCode,
+  };
+  const resultPath = `/api/device/commands/${encodeURIComponent(command.id)}/result`;
+  let reported = false;
+  for (let attempt = 0; attempt < 2 && !reported; attempt += 1) {
+    try {
+      await workerRequest(resultPath, { method: 'POST', body });
+      reported = true;
+    } catch (error) {
+      if (attempt === 1) console.error(`Remote result report unresolved (${error.code || 'NETWORK'}); command will not be re-executed.`);
+      else await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+  console.info(`Remote light command ${reported ? outcome : 'UNKNOWN'}; publish=${mqttPublished} ack=${deviceAcknowledged} telemetry=${telemetryConfirmed}.`);
+}
+
 async function shutdown() {
   if (closing) return;
   closing = true;
+  clearInterval(remoteTimer);
+  if (remoteTask) await remoteTask;
   if (server?.listening) await new Promise((resolve) => server.close(resolve));
   await client.disconnect();
   process.exit(0);

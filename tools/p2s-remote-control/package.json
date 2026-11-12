@@ -1,0 +1,15 @@
+{
+  "name": "taiyue-p2s-remote-control",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy:admin": "wrangler deploy --config admin/wrangler.jsonc",
+    "deploy:device": "wrangler deploy --config device/wrangler.jsonc",
+    "db:migrate": "wrangler d1 migrations apply taiyue-p2s-test --remote --config admin/wrangler.jsonc",
+    "db:migrate:local": "wrangler d1 migrations apply taiyue-p2s-test --local --config admin/wrangler.jsonc",
+    "check": "node --check admin/src/index.mjs && node --check device/src/index.mjs && node --check ../p2s-connection/gateway.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.157.0"
+  }
+}

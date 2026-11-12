@@ -112,7 +112,7 @@ function errorCategory(error) {
   return 'PROTOCOL';
 }
 
-/** Small read-only client for a P2S LAN MQTT broker. */
+/** Small P2S LAN MQTT client with telemetry and one allowlisted light operation. */
 export class P2SClient {
   #host;
   #serial;
