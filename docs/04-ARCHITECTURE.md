@@ -1,85 +1,33 @@
-# 04 · 技术架构与 API 设计
+# 04 · 生产架构与接口边界
 
-## 1. 首版架构
+## 当前事实
+2026-11-12 本仓库 main 没有 Web/API 源码、数据库迁移或 Cloudflare 发布设置。现网 taiyue-yinfang.pages.dev 的部署来源尚未建立映射，因此此处是**实现目标**而非已经部署的组件。
 
-```text
-Taiyue / pnpm workspace
-├── apps/web           React + Vite + TypeScript + Router + Tailwind + shadcn/ui
-├── apps/api           Fastify + Zod + session auth + services + mock simulator
-├── packages/shared    TypeScript schemas, DTO, enums, price rules
-├── packages/seal      seal parameters, layouts, SVG preview
-├── data               SQLite migrations + fictional seed data
-└── docs               PRD, UX, architecture, acceptance
-```
+## 目标架构
+- Web：现有 Cloudflare Pages 域名承载实际前端；前端只含公开资源，无数据库密钥、打印机凭据、管理后门。
+- API：独立持久化服务。可采用 Cloudflare Workers + D1，或独立 Node API + 托管数据库；必须先读出现网源码再决定迁移，不允许在 Pages 静态构建中假设常驻 Fastify/本地 SQLite。
+- DB：正式数据库只运行 schema/migrations，不导入任何演示用户、订单或设备。所有角色同一数据源。
+- 身份认证：Argon2id/强安全哈希；HttpOnly Secure SameSite Cookie、CSRF、速率限制、会话吊销、登录审计；后端 RBAC + 资源授权。
+- 订单/积分：服务端条件更新/事务/唯一键保证幂等与并发一致性。
+- 事件：可从 API 拉取或认证 SSE；前端永远不自己制造设备进度。
+- 审计/告警：敏感变更记录动作和关联 ID，系统异常有可调查轨迹，不泄漏凭据。
 
-Demo 在单实例 API 服务运行数据库写入、模拟器 tick、SSE 事件。采用 SQLite + Drizzle，不引入云服务、微服务、Redis、Kubernetes 或独立消息队列。前端通过 REST 读写，SSE 推送任务进度，断开时轮询回退。
+## 真实 P2S 设备桥
+Cloudflare Pages/公网 API **不能直接连接门店内网的 P2S 或 Fleet Hub**。部署一台受管的门店 LAN Gateway：
+1. Gateway 在内网通过已授权的 Fleet Hub mTLS HTTP API（优先）连接打印设备；其客户端私钥、Hub 凭据留在门店受控主机。
+2. Gateway 使用单向出站认证通道与生产 API 同步待处理作业与签收回执，不把打印机 LAN API 暴露到互联网，不允许任意内网地址代理。
+3. 只接收服务端已经检查所有权限、切片文件、机型、打印平台清理确认和状态的作业。有限重试时必须先核对真实设备任务 ID。
+4. Gateway 断连或设备状态未知时默认拒绝启动；重连后按真实设备回执对账，禁止伪造 PRINTING。
+5. 实际硬件、安全及场地操作规程通过独立实机验收后才解除打印入口关闭。
 
-## 2. 分层边界
+官方信息：https://bambulab.cn/zh-cn/fleet-hub/developer
+白皮书：https://portal.bblmw.com/fleet-hub/wb76oog4i8k/Fleet%20Hub%20Technical%20White%20Paper%20EN%20v1.0.pdf
 
-```mermaid
-flowchart TB
- UI[Web 学生教师管理员] --> API[Fastify REST + SSE]
- API --> AUTH[Auth + RBAC + 班级授权]
- API --> ORD[订单 / 积分 / 商城 / 印章设计]
- API --> SCHED[调度器 + 安全检查]
- ORD --> DB[(SQLite 单一可信状态)]
- SCHED --> DB
- SCHED --> PA[PrinterAdapter]
- PA --> MOCK[MockPrinterAdapter 仅 Demo]
- PA -.独立后续阶段.-> FLEET[FleetHubAdapter]
-```
-
-- 前端不可直接更改积分、价格、订单、设备状态。
-- `packages/shared` 仅放共享 Schema 和类型，不维护第二份业务规则。
-- `PrinterAdapter` 接口负责查询设备、提交/暂停/恢复/停止任务及状态变化，不暴露 MQTT 或 HTTP 细节。
-- 排期、预约和安全放行属于 Scheduler 服务，不属于打印机适配器。
-- Mock 模式禁止向任何真实打印机发起请求。真实适配器需额外配置、授权与管理开关。
-
-## 3. API 草案，统一前缀 /api/v1
-
-| 方法 / 端点 | 角色 | 作用 |
-|---|---|---|
-| POST `/auth/register` | Public | 仅学生注册/班级邀请 |
-| POST `/auth/login`、`/auth/logout` | Public/All | 会话 |
-| GET `/me` | All | 用户角色及班级 |
-| GET `/wallet`、`/wallet/transactions` | Student | 本人积分与流水 |
-| POST `/teacher/point-grants/preview` | Teacher | 发分前预览 |
-| POST `/teacher/point-grants` | Teacher | 幂等单人/批量发分 |
-| GET `/teacher/students` | Teacher | 授课班级学生 |
-| GET `/models`、`/models/:id` | All | 模型浏览 |
-| PATCH `/admin/models/:id` | Admin | 单模型编辑 |
-| POST `/admin/models/bulk-price/preview` | Admin | 批量定价预览 |
-| POST `/admin/models/bulk-price/commit` | Admin | 版本校验和批量确认 |
-| POST `/seal-designs`、PATCH `/seal-designs/:id` | Student | 保存设计草稿 |
-| POST `/quotes` | Student | 报价 |
-| POST `/orders` | Student | 原子订单/积分冻结/预约 |
-| POST `/orders/:id/cancel` | Owner/Admin | 合法取消和退款 |
-| GET `/student/print-jobs` | Student | 本人打印任务 |
-| GET `/admin/dashboard` | Admin | 聚合指标 |
-| GET `/admin/print-jobs` | Admin | 全局队列 |
-| POST `/admin/print-jobs/:id/reorder` | Admin | 队列调整 |
-| POST `/admin/print-jobs/:id/bed-clearance` | Admin | 当前任务人工清台 |
-| POST `/admin/print-jobs/:id/resolve` | Admin | 异常人工处理 |
-| GET `/admin/printers` | Admin | Mock 设备 |
-| POST `/admin/mock/control` | Admin, Demo Only | 故障注入和时间推进 |
-| POST `/admin/mock/reset` | Admin, Demo Only | 重置数据 |
-| GET `/events` | Authenticated | SSE 按权限订阅 |
-
-## 4. 认证与防护
-
-- 密码使用 argon2id 或等价安全哈希；即使是模拟账号也不存明文密码。
-- HttpOnly、SameSite Cookie 会话；写接口 CSRF 防护、速率限制。
-- 所有业务权限在服务端 RBAC + 班级和资源所有权校验。
-- 演示账户快速切换只在 DEMO_MODE=true 可用，页面醒目标注 DEMO。
-- 环境变量和未来的 Fleet Hub mTLS 私钥只在服务端，永不暴露浏览器。
-- 输入、字体、SVG、上传文件大小和内容必须校验，阻止 XSS 和恶意文件。
-
-## 5. 印章生成边界
-
-规范化参数：`shape`、`shapeParams`、`text`、`engraving`、`sizeMm`、`layout`、`fontId`、`handleId`；2D 纸面印迹正向，3D 演示印面镜像。首版只保证 SVG 即时预览，缺字明确提示；不输出伪装为打印就绪的 STL/3MF。
-
-后续开发真实印章时需要：已授权字体 → 字形轮廓 → 文字镜像 → 朱文/白文布尔几何 → 握柄/厚度/线宽校验 → STL/3MF → Bambu Studio 切片 → 实机试印。
-
-## 6. Fleet Hub 后续接入
-
-只保留 `FleetHubAdapter` 扩展契约；M5 才确认官方硬件/授权/固件/API 的实际可用性。真实自动打印须现场安全授权与实机验收，Mock 预检不能当作真正的安全检测。
+## 公开 API（建议前缀 /api/v1）
+POST /auth/login, /auth/logout, /auth/change-password；GET /me。
+受保护的 POST /staff/password-resets、POST /auth/redeem-reset。
+GET /wallet、/wallet/transactions；POST /teacher/point-grants；GET /models；管理员批量改价。
+GET/POST/PATCH /seal-designs；POST /quotes；POST /orders（受设备和制造文件准入门禁）。
+GET /orders、GET /admin/print-jobs、POST /admin/print-jobs/:id/bed-clearance。
+Gateway 使用**独立服务身份**访问 /internal/printer-bridge/*，只允许受授权设备及出站请求。
+生产 API 中不得保留 /demo、/mock、/reset-database、/time-travel、/fault-injection 等调试路由。
