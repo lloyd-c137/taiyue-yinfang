@@ -1,0 +1,251 @@
+import { Hono } from 'hono';
+import { ModelPatchReq, PricingSaveReq, DesignSaveReq, validateDesign, handlePointsFor, basePointsFor, quote, PricingRule, SealDesign } from '@taiyue/shared';
+import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, unprocessable, auditStmt } from '../lib/core';
+import { requireAuth, requireRole, assertCanActOnStudent } from '../lib/auth';
+import { sha256Hex } from '../lib/crypto';
+import { currentRule, price } from '../services/tasks';
+import { enqueueStmt } from '../services/gateway';
+import { kick, invalidate } from '../lib/hub';
+
+type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
+export const catalog = new Hono<H>();
+catalog.use('*', requireAuth());
+
+const MAX_MODEL = 100 * 1024 * 1024, MAX_IMG = 5 * 1024 * 1024, MAX_FONT = 40 * 1024 * 1024;
+
+async function putFile(env: Env, key: string, kind: string, file: File, actorId: string, allowed: RegExp, max: number) {
+  if (!allowed.test(file.name.toLowerCase())) throw bad('文件类型不对');
+  if (file.size > max) throw bad(`文件太大（最大 ${Math.round(max / 1024 / 1024)} MB）`);
+  const buf = await file.arrayBuffer();
+  const sha = await sha256Hex(buf);
+  const ct = file.type || 'application/octet-stream';
+  await env.FILES.put(key, buf, { httpMetadata: { contentType: ct } });
+  await env.DB.prepare('INSERT OR REPLACE INTO files (key, kind, content_type, size, sha256, created_by, created_at) VALUES (?,?,?,?,?,?,?)').bind(key, kind, ct, file.size, sha, actorId, now()).run();
+  return { key, sha };
+}
+const ext = (name: string) => (name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? 'bin');
+
+// ---------- 文件读取 ----------
+const PUBLIC_KINDS = new Set(['cover', 'proof', 'font', 'issue_photo']);
+catalog.get('/files/*', async (c) => {
+  const key = decodeURIComponent(c.req.path.replace(/^.*?\/files\//, ''));
+  const f = await one<{ kind: string; content_type: string }>(c.env.DB, 'SELECT kind, content_type FROM files WHERE key=?', key);
+  if (!f) throw notFound();
+  if (!PUBLIC_KINDS.has(f.kind) && c.get('actor').role !== 'ADMIN') throw forbidden();
+  const obj = await c.env.FILES.get(key);
+  if (!obj) throw notFound();
+  return new Response(obj.body, { headers: { 'content-type': f.content_type, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" } });
+});
+
+// ---------- 把手库（S-03）----------
+catalog.get('/models', async (c) => {
+  const a = c.get('actor');
+  const { rule } = await currentRule(c.env.DB);
+  const admin = a.role === 'ADMIN' && c.req.query('all') === '1';
+  const rows = await all<any>(c.env.DB, `SELECT id, title, category, status, cover_key AS coverKey, points, est_grams AS estGrams, est_seconds AS estSeconds, size_x_mm AS sx, size_y_mm AS sy, size_z_mm AS sz,
+    license_note AS licenseNote, invalid_reason AS invalidReason, created_at AS createdAt FROM models WHERE kind='HANDLE' ${admin ? '' : "AND status='LISTED'"} ORDER BY category, title`);
+  return c.json({ items: rows.map((m) => ({ ...m, price: handlePointsFor(rule, m.estGrams ?? 10, 'PLA', m.points), customPrice: m.points != null })) });
+});
+
+catalog.post('/admin/models', requireRole('ADMIN'), async (c) => {
+  const a = c.get('actor');
+  const form = await c.req.formData();
+  const file = form.get('file'), cover = form.get('cover');
+  const title = String(form.get('title') ?? '').trim(), category = String(form.get('category') ?? '');
+  const licenseNote = String(form.get('licenseNote') ?? '').trim();
+  if (!(file instanceof File)) throw bad('请选择模型文件');
+  if (!title) throw bad('写个名字');
+  if (!['动物', '交通', '经典'].includes(category)) throw bad('选一个分类');
+  if (!licenseNote) throw bad('请写清楚模型从哪来的（防止侵权）');
+  const mid = id();
+  const src = await putFile(c.env, `models/${mid}/source.${ext(file.name)}`, 'model_source', file, a.id, /\.(stl|3mf)$/, MAX_MODEL);
+  let coverKey: string | null = null;
+  if (cover instanceof File && cover.size) coverKey = (await putFile(c.env, `covers/${mid}.${ext(cover.name)}`, 'cover', cover, a.id, /\.(png|jpe?g|webp)$/, MAX_IMG)).key;
+  const t = now();
+  await c.env.DB.batch([
+    stmt(c.env.DB, `INSERT INTO models (id, title, category, status, source_key, cover_key, license_note, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      mid, title, category, 'VALIDATING', src.key, coverKey, licenseNote, a.id, t, t),
+    enqueueStmt(c.env.DB, 'model.validate', { modelId: mid, sourceKey: src.key, sourceSha256: src.sha, uploadPrefix: `models/${mid}/` }, { modelId: mid, dedupe: `validate:${mid}:1` }),
+    auditStmt(c.env.DB, a.id, 'model.create', 'model', mid, { title }),
+  ]);
+  kick(c.env, a.storeId, c.executionCtx.waitUntil.bind(c.executionCtx));
+  return c.json({ id: mid, status: 'VALIDATING' });
+});
+
+catalog.post('/admin/models/:id/cover', requireRole('ADMIN'), async (c) => {
+  const a = c.get('actor');
+  const m = await one<any>(c.env.DB, 'SELECT id FROM models WHERE id=?', c.req.param('id'));
+  if (!m) throw notFound();
+  const cover = (await c.req.formData()).get('cover');
+  if (!(cover instanceof File)) throw bad('请选择照片');
+  const k = (await putFile(c.env, `covers/${m.id}-${Date.now()}.${ext(cover.name)}`, 'cover', cover, a.id, /\.(png|jpe?g|webp)$/, MAX_IMG)).key;
+  await c.env.DB.prepare('UPDATE models SET cover_key=?, updated_at=? WHERE id=?').bind(k, now(), m.id).run();
+  return c.json({ coverKey: k });
+});
+
+catalog.post('/admin/models/:id/validate', requireRole('ADMIN'), async (c) => {
+  const a = c.get('actor');
+  const m = await one<any>(c.env.DB, 'SELECT * FROM models WHERE id=?', c.req.param('id'));
+  if (!m) throw notFound();
+  const f = await one<any>(c.env.DB, 'SELECT sha256 FROM files WHERE key=?', m.source_key);
+  await c.env.DB.batch([
+    stmt(c.env.DB, "UPDATE models SET status='VALIDATING', invalid_reason=NULL, version=version+1, updated_at=? WHERE id=?", now(), m.id),
+    enqueueStmt(c.env.DB, 'model.validate', { modelId: m.id, sourceKey: m.source_key, sourceSha256: f?.sha256, uploadPrefix: `models/${m.id}/` }, { modelId: m.id, dedupe: `validate:${m.id}:${m.version + 1}` }),
+  ]);
+  kick(c.env, a.storeId, c.executionCtx.waitUntil.bind(c.executionCtx));
+  return c.json({ ok: true });
+});
+
+catalog.patch('/admin/models/:id', requireRole('ADMIN'), async (c) => {
+  const a = c.get('actor');
+  const b = ModelPatchReq.parse(await c.req.json());
+  const m = await one<any>(c.env.DB, 'SELECT * FROM models WHERE id=?', c.req.param('id'));
+  if (!m) throw notFound();
+  const stmts = [stmt(c.env.DB, 'UPDATE models SET title=COALESCE(?,title), category=COALESCE(?,category), license_note=COALESCE(?,license_note), updated_at=? WHERE id=?', b.title ?? null, b.category ?? null, b.licenseNote ?? null, now(), m.id)];
+  if (b.points !== undefined && b.points !== m.points) {
+    stmts.push(stmt(c.env.DB, 'UPDATE models SET points=? WHERE id=?', b.points, m.id),
+      stmt(c.env.DB, 'INSERT INTO model_price_changes (id, model_id, from_points, to_points, actor_id, created_at) VALUES (?,?,?,?,?,?)', id(), m.id, m.points, b.points, a.id, now()));
+  }
+  stmts.push(auditStmt(c.env.DB, a.id, 'model.update', 'model', m.id, b));
+  await c.env.DB.batch(stmts);
+  invalidate(c.env, a.storeId, { roles: ['ADMIN', 'TEACHER', 'STUDENT'], keys: ['models'] }, c.executionCtx.waitUntil.bind(c.executionCtx));
+  return c.json({ ok: true });
+});
+
+catalog.post('/admin/models/:id/:action{list|unlist}', requireRole('ADMIN'), async (c) => {
+  const a = c.get('actor');
+  const action = c.req.param('action');
+  const m = await one<any>(c.env.DB, 'SELECT * FROM models WHERE id=?', c.req.param('id'));
+  if (!m) throw notFound();
+  if (action === 'list') {
+    if (!['READY', 'UNLISTED'].includes(m.status)) throw unprocessable(m.status === 'VALIDATING' ? '还在检查，请稍等' : '这个模型没通过检查，不能放到把手库');
+    if (!m.cover_key) throw unprocessable('先上传一张照片');
+  }
+  await c.env.DB.batch([stmt(c.env.DB, 'UPDATE models SET status=?, updated_at=? WHERE id=?', action === 'list' ? 'LISTED' : 'UNLISTED', now(), m.id), auditStmt(c.env.DB, a.id, `model.${action}`, 'model', m.id)]);
+  invalidate(c.env, a.storeId, { roles: ['ADMIN', 'TEACHER', 'STUDENT'], keys: ['models'] }, c.executionCtx.waitUntil.bind(c.executionCtx));
+  return c.json({ ok: true });
+});
+
+catalog.post('/admin/models/bulk-price', requireRole('ADMIN'), async (c) => {
+  const a = c.get('actor');
+  const b = await c.req.json<{ ids: string[]; mode: 'set' | 'percent' | 'rule'; value: number; commit?: boolean }>();
+  if (!b.ids?.length) throw bad('先选模型');
+  const { rule } = await currentRule(c.env.DB);
+  const ms = await all<any>(c.env.DB, `SELECT id, title, points, est_grams FROM models WHERE id IN (${b.ids.map(() => '?').join(',')})`, ...b.ids);
+  const rows = ms.map((m) => {
+    const from = handlePointsFor(rule, m.est_grams ?? 10, 'PLA', m.points);
+    const to = b.mode === 'set' ? Math.round(b.value) : b.mode === 'percent' ? Math.max(1, Math.round(from * (1 + b.value / 100))) : handlePointsFor(rule, m.est_grams ?? 10, 'PLA', null);
+    return { id: m.id, title: m.title, from, to, fixed: b.mode === 'rule' ? null : to, oldFixed: m.points };
+  });
+  if (!b.commit) return c.json({ rows });
+  const stmts: D1PreparedStatement[] = [];
+  for (const r of rows) stmts.push(stmt(c.env.DB, 'UPDATE models SET points=?, updated_at=? WHERE id=?', r.fixed, now(), r.id),
+    stmt(c.env.DB, 'INSERT INTO model_price_changes (id, model_id, from_points, to_points, actor_id, created_at) VALUES (?,?,?,?,?,?)', id(), r.id, r.oldFixed, r.fixed, a.id, now()));
+  stmts.push(auditStmt(c.env.DB, a.id, 'model.bulk_price', 'model', null, b));
+  await c.env.DB.batch(stmts);
+  invalidate(c.env, a.storeId, { roles: ['ADMIN', 'TEACHER', 'STUDENT'], keys: ['models'] }, c.executionCtx.waitUntil.bind(c.executionCtx));
+  return c.json({ rows });
+});
+
+// ---------- 价格规则（A-04）----------
+function examples(rule: PricingRule, models: any[]) {
+  const sizes = [{ label: '3 厘米方章底座', w: 32 }, { label: '5 厘米方章底座', w: 50 }];
+  return {
+    handles: models.slice(0, 5).map((m) => ({ title: m.title, grams: m.est_grams, points: handlePointsFor(rule, m.est_grams ?? 10, 'PLA', m.points), custom: m.points != null })),
+    bases: sizes.map((s) => ({ label: s.label, points: basePointsFor(rule, { widthMm: s.w, heightMm: s.w, baseMm: 5, reliefMm: 1.5 }) })),
+  };
+}
+catalog.get('/pricing', async (c) => {
+  const r = await currentRule(c.env.DB);
+  const ms = await all(c.env.DB, "SELECT title, est_grams, points FROM models WHERE status='LISTED' ORDER BY title LIMIT 5");
+  return c.json({ ...r, examples: examples(r.rule, ms) });
+});
+catalog.post('/admin/pricing/preview', requireRole('ADMIN'), async (c) => {
+  const rule = PricingSaveReq.parse(await c.req.json());
+  const cur = await currentRule(c.env.DB);
+  const ms = await all(c.env.DB, "SELECT title, est_grams, points FROM models WHERE status='LISTED' ORDER BY title LIMIT 5");
+  return c.json({ before: examples(cur.rule, ms), after: examples(rule, ms) });
+});
+catalog.put('/admin/pricing', requireRole('ADMIN'), async (c) => {
+  const a = c.get('actor');
+  const rule = PricingSaveReq.parse(await c.req.json());
+  const cur = await currentRule(c.env.DB);
+  await c.env.DB.batch([
+    stmt(c.env.DB, 'INSERT INTO pricing_rules (version, rules_json, created_by, created_at) VALUES (?,?,?,?)', cur.version + 1, JSON.stringify(rule), a.id, now()),
+    auditStmt(c.env.DB, a.id, 'pricing.save', 'pricing_rules', String(cur.version + 1), rule),
+  ]);
+  invalidate(c.env, a.storeId, { roles: ['ADMIN', 'TEACHER', 'STUDENT'], keys: ['models', 'pricing'] }, c.executionCtx.waitUntil.bind(c.executionCtx));
+  return c.json({ version: cur.version + 1 });
+});
+
+// ---------- 字体 ----------
+catalog.get('/fonts', async (c) => c.json({ items: await all(c.env.DB, 'SELECT id, name, style_tag AS styleTag, file_key AS fileKey, license_note AS licenseNote FROM fonts WHERE active=1 ORDER BY style_tag, name') }));
+catalog.post('/admin/fonts', requireRole('ADMIN'), async (c) => {
+  const a = c.get('actor');
+  const form = await c.req.formData();
+  const file = form.get('file');
+  const name = String(form.get('name') ?? '').trim(), styleTag = String(form.get('styleTag') ?? ''), license = String(form.get('licenseNote') ?? '').trim();
+  if (!(file instanceof File)) throw bad('请选择字体文件');
+  if (!name || !['篆', '隶', '楷', '行', '宋', '黑'].includes(styleTag)) throw bad('请写字体名字并选字体类型');
+  if (!license) throw bad('请写清楚字体授权');
+  const fid = id();
+  const f = await putFile(c.env, `fonts/${fid}.${ext(file.name)}`, 'font', file, a.id, /\.(ttf|otf|ttc|woff2?)$/, MAX_FONT);
+  await c.env.DB.batch([stmt(c.env.DB, 'INSERT INTO fonts (id, name, style_tag, file_key, sha256, license_note, created_at) VALUES (?,?,?,?,?,?,?)', fid, name, styleTag, f.key, f.sha, license, now()),
+    auditStmt(c.env.DB, a.id, 'font.create', 'font', fid)]);
+  return c.json({ id: fid });
+});
+
+// ---------- 印章底座设计（S-08）----------
+catalog.get('/designs', async (c) => {
+  const a = c.get('actor');
+  const sid = a.role === 'STUDENT' ? a.id : c.req.query('studentId');
+  if (!sid) throw bad('请指定学生');
+  await assertCanActOnStudent(c.env.DB, a, sid);
+  const rows = await all<any>(c.env.DB, 'SELECT id, name, design_json, updated_at AS updatedAt FROM seal_designs WHERE owner_id=? AND deleted_at IS NULL ORDER BY updated_at DESC', sid);
+  return c.json({ items: rows.map((r) => ({ id: r.id, name: r.name, design: JSON.parse(r.design_json), updatedAt: r.updatedAt })) });
+});
+
+async function checkDesign(db: D1Database, d: SealDesign) {
+  const err = validateDesign(d);
+  if (err) throw unprocessable(err, 'BAD_DESIGN');
+  const ids = [...new Set(d.layers.map((l) => l.font_id))];
+  const n = await one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM fonts WHERE active=1 AND id IN (${ids.map(() => '?').join(',')})`, ...ids);
+  if ((n?.n ?? 0) !== ids.length) throw unprocessable('选的字体不能用了，换一种样子试试');
+}
+
+catalog.post('/designs', async (c) => {
+  const a = c.get('actor');
+  const b = DesignSaveReq.parse(await c.req.json());
+  const sid = a.role === 'STUDENT' ? a.id : b.studentId;
+  if (!sid) throw bad('请指定学生');
+  await assertCanActOnStudent(c.env.DB, a, sid);
+  await checkDesign(c.env.DB, b.design as SealDesign);
+  const did = id();
+  await c.env.DB.prepare('INSERT INTO seal_designs (id, owner_id, name, design_json, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?)').bind(did, sid, b.name, JSON.stringify(b.design), a.id, now(), now()).run();
+  return c.json({ id: did });
+});
+
+catalog.delete('/designs/:id', async (c) => {
+  const a = c.get('actor');
+  const d = await one<any>(c.env.DB, 'SELECT owner_id FROM seal_designs WHERE id=?', c.req.param('id'));
+  if (!d) throw notFound();
+  await assertCanActOnStudent(c.env.DB, a, d.owner_id);
+  await c.env.DB.prepare('UPDATE seal_designs SET deleted_at=? WHERE id=?').bind(now(), c.req.param('id')).run();
+  return c.json({ ok: true });
+});
+
+// ---------- 报价 ----------
+catalog.post('/quotes', async (c) => {
+  const a = c.get('actor');
+  const b = await c.req.json<{ studentId?: string; handleModelId: string; baseDesignId?: string | null; quantity: number }>();
+  const sid = a.role === 'STUDENT' ? a.id : b.studentId;
+  if (!sid) throw bad('请指定学生');
+  await assertCanActOnStudent(c.env.DB, a, sid);
+  const q = Math.max(1, Math.min(8, Math.round(b.quantity || 1)));
+  const p = await price(c.env.DB, { studentId: sid, handleModelId: b.handleModelId, baseDesignId: b.baseDesignId ?? null, quantity: q });
+  const w = await one<{ balance: number; held: number }>(c.env.DB, 'SELECT balance, held FROM wallets WHERE user_id=?', sid);
+  const available = (w?.balance ?? 0) - (w?.held ?? 0);
+  return c.json({ ...p.q, available, after: available - p.q.total, enough: available >= p.q.total });
+});
+
+export { quote };

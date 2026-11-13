@@ -1,0 +1,108 @@
+// 太悦印坊 · 领域常量与状态机（前后端共用，唯一来源）
+
+export const ROLES = ['STUDENT', 'TEACHER', 'ADMIN'] as const;
+export type Role = (typeof ROLES)[number];
+
+export const TASK_STATUSES = [
+  'PENDING_REVIEW', 'QUEUED', 'PREPARING', 'READY', 'STARTING', 'PRINTING', 'PAUSED',
+  'COMPLETED', 'PICKED_UP', 'EXCEPTION', 'CANCELLED', 'REJECTED', 'CLOSED',
+] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export type TaskEvent =
+  | 'approve' | 'reject' | 'cancel' | 'prepare' | 'prepared' | 'prepare_failed'
+  | 'start' | 'started' | 'start_failed' | 'pause' | 'resume' | 'finish' | 'fail'
+  | 'pickup' | 'resolve';
+
+/** 显式迁移表：任何接口只能通过事件改变状态。 */
+export const TASK_TRANSITIONS: Record<TaskStatus, Partial<Record<TaskEvent, TaskStatus>>> = {
+  PENDING_REVIEW: { approve: 'QUEUED', reject: 'REJECTED', cancel: 'CANCELLED' },
+  QUEUED: { prepare: 'PREPARING', cancel: 'CANCELLED' },
+  PREPARING: { prepared: 'READY', prepare_failed: 'EXCEPTION', cancel: 'CANCELLED' },
+  READY: { start: 'STARTING', cancel: 'CANCELLED', prepare: 'PREPARING' },
+  STARTING: { started: 'PRINTING', start_failed: 'EXCEPTION' },
+  PRINTING: { pause: 'PAUSED', finish: 'COMPLETED', fail: 'EXCEPTION' },
+  PAUSED: { resume: 'PRINTING', fail: 'EXCEPTION' },
+  COMPLETED: { pickup: 'PICKED_UP' },
+  PICKED_UP: {},
+  EXCEPTION: { resolve: 'CLOSED' },
+  CANCELLED: {}, REJECTED: {}, CLOSED: {},
+};
+
+export function nextStatus(from: TaskStatus, ev: TaskEvent): TaskStatus | null {
+  return TASK_TRANSITIONS[from]?.[ev] ?? null;
+}
+
+/** 已冻结积分但尚未扣除的状态（取消即释放）。 */
+export const HELD_STATUSES: TaskStatus[] = ['PENDING_REVIEW', 'QUEUED', 'PREPARING', 'READY', 'STARTING'];
+/** 打印机上正在占用的状态。 */
+export const ACTIVE_ON_PRINTER: TaskStatus[] = ['STARTING', 'PRINTING', 'PAUSED'];
+
+/** 学生/老师看到的 5 种状态（+问题、取消）。 */
+export type FriendlyStatus = 'wait' | 'queue' | 'print' | 'ready' | 'gone' | 'oops' | 'cancelled';
+export function friendlyStatus(s: TaskStatus): FriendlyStatus {
+  switch (s) {
+    case 'PENDING_REVIEW': return 'wait';
+    case 'QUEUED': case 'PREPARING': case 'READY': return 'queue';
+    case 'STARTING': case 'PRINTING': case 'PAUSED': return 'print';
+    case 'COMPLETED': return 'ready';
+    case 'PICKED_UP': return 'gone';
+    case 'EXCEPTION': return 'oops';
+    default: return 'cancelled';
+  }
+}
+export const FRIENDLY_LABEL: Record<FriendlyStatus, string> = {
+  wait: '等老师同意', queue: '排队中', print: '打印中', ready: '可以取了', gone: '已取走',
+  oops: '出了点问题，老师在处理', cancelled: '已取消',
+};
+export const ADMIN_STATUS_LABEL: Record<TaskStatus, string> = {
+  PENDING_REVIEW: '待审核', QUEUED: '排队中', PREPARING: '准备中', READY: '待开始', STARTING: '启动中',
+  PRINTING: '打印中', PAUSED: '已暂停', COMPLETED: '待取件', PICKED_UP: '已取件', EXCEPTION: '有问题',
+  CANCELLED: '已取消', REJECTED: '已驳回', CLOSED: '已结束',
+};
+
+export const PRINTER_STATUSES = ['OFFLINE', 'IDLE', 'RESERVED', 'PRINTING', 'PAUSED', 'NEEDS_BED_CLEAR', 'ERROR', 'MAINTENANCE'] as const;
+export type PrinterStatus = (typeof PRINTER_STATUSES)[number];
+export const PRINTER_LABEL: Record<PrinterStatus, string> = {
+  OFFLINE: '连不上', IDLE: '空着', RESERVED: '准备开始', PRINTING: '正在打印', PAUSED: '暂停了',
+  NEEDS_BED_CLEAR: '等着清理', ERROR: '出故障了', MAINTENANCE: '在修',
+};
+
+export const LEDGER_KINDS = ['GRANT', 'DEDUCT', 'HOLD', 'RELEASE', 'CAPTURE', 'REFUND', 'REVERSAL'] as const;
+export type LedgerKind = (typeof LEDGER_KINDS)[number];
+
+export const COLORS: { id: string; name: string; hex: string; material: 'PLA' | 'PETG' }[] = [
+  { id: 'red', name: '红色', hex: '#D23B32', material: 'PLA' },
+  { id: 'orange', name: '橙色', hex: '#F29A1F', material: 'PLA' },
+  { id: 'black', name: '黑色', hex: '#2A2A2A', material: 'PLA' },
+  { id: 'white', name: '白色', hex: '#F4EEDF', material: 'PLA' },
+  { id: 'green', name: '绿色', hex: '#3E9F2B', material: 'PLA' },
+  { id: 'blue', name: '蓝色', hex: '#1A8FD6', material: 'PLA' },
+];
+export const colorById = (id: string) => COLORS.find((c) => c.id === id);
+
+export const ISSUE_TYPES = [
+  { id: 'BAD_PRINT', label: '没打好' },
+  { id: 'BROKEN', label: '断了 / 坏了' },
+  { id: 'WRONG_TEXT', label: '字不对' },
+  { id: 'OTHER', label: '其他' },
+] as const;
+
+/** 打印机故障/失败原因 → 人话 */
+export function humanFailure(code: string | null | undefined): string {
+  if (!code) return '原因未知';
+  const map: Record<string, string> = {
+    PREPARE_FAILED: '生成模型或切片失败',
+    PREPARE_TIMEOUT: '准备太久没有完成',
+    START_TIMEOUT: '发出开始指令后打印机没有回应',
+    START_REJECTED: '打印机拒绝开始',
+    PRINT_FAILED: '打印到一半失败了',
+    STOPPED_BY_ADMIN: '管理员停止了打印',
+    ISSUE_REPORTED: '老师反馈了问题',
+    NOZZLE_CLOG: '喷头堵了',
+    FILAMENT_RUNOUT: '料用完了',
+    MISSING_GLYPH: '字体里缺字',
+    TEXT_CLIPPED: '有字超出印面',
+  };
+  return map[code] ?? code;
+}

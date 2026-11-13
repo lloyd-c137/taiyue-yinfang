@@ -10,3 +10,10 @@ dist/
 coverage/
 .DS_Store
 *.log
+.wrangler/
+.venv/
+__pycache__/
+*.pyc
+apps/web/dist/
+.dev.vars
+gateway/var/
