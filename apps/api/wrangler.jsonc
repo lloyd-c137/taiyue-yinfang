@@ -1,0 +1,33 @@
+{
+  // 太悦印坊 API + 前端静态资源（Workers Static Assets）
+  "name": "taiyue-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "../web/dist", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/gateway/*"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "taiyue-dev", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "../../db/migrations" }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "taiyue-files-dev" }],
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "StoreHub" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["StoreHub"] }],
+  "triggers": { "crons": ["* * * * *", "0 19 * * *"] },
+  "vars": { "APP_ENV": "dev", "STORE_ID": "main" },
+  "observability": { "enabled": true },
+  "env": {
+    "staging": {
+      "name": "taiyue-api-staging",
+      "vars": { "APP_ENV": "staging", "STORE_ID": "main" },
+      "d1_databases": [{ "binding": "DB", "database_name": "taiyue-staging", "database_id": "REPLACE_WITH_STAGING_D1_ID", "migrations_dir": "../../db/migrations" }],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "taiyue-files-staging" }],
+      "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "StoreHub" }] },
+      "triggers": { "crons": ["* * * * *", "0 19 * * *"] }
+    },
+    "production": {
+      "name": "taiyue-api",
+      "vars": { "APP_ENV": "production", "STORE_ID": "main" },
+      "d1_databases": [{ "binding": "DB", "database_name": "taiyue-prod", "database_id": "REPLACE_WITH_PROD_D1_ID", "migrations_dir": "../../db/migrations" }],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "taiyue-files" }],
+      "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "StoreHub" }] },
+      "triggers": { "crons": ["* * * * *", "0 19 * * *"] }
+    }
+  }
+}

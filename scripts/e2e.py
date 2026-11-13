@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""端到端验收脚本（docs/06 场景 A–Q 的自动化部分）。
+
+前置：本地 `pnpm dev:api`（全新数据库）+ 本脚本会自己启动门店网关（模拟打印机）。
+用法：python3 scripts/e2e.py [--api http://localhost:8787] [--font /path/to/cjk.ttc]
+"""
+import argparse, base64, hashlib, hmac, io, json, os, struct, subprocess, sys, time
+from pathlib import Path
+import httpx
+
+ROOT = Path(__file__).resolve().parents[1]
+ap = argparse.ArgumentParser()
+ap.add_argument('--api', default='http://localhost:8787')
+ap.add_argument('--font', default=os.environ.get('TAIYUE_TEST_FONT', ''))
+ap.add_argument('--setup-token', default='dev-setup-token')
+ap.add_argument('--keep-gateway', action='store_true')
+args = ap.parse_args()
+
+def find_font():
+    if args.font: return args.font
+    for p in sorted(Path('/usr/share/fonts').rglob('*')):
+        if p.suffix.lower() in ('.ttc', '.ttf', '.otf') and 'cjk' in p.name.lower(): return str(p)
+    sys.exit('需要中文字体：--font')
+
+OK = 0
+def check(cond, msg):
+    global OK
+    if not cond: print('  ✗', msg); raise SystemExit(1)
+    OK += 1; print('  ✓', msg)
+
+class U:
+    def __init__(s, name): s.name = name; s.c = httpx.Client(base_url=args.api, timeout=60); s.ck = None
+    def r(s, m, p, j=None, files=None, data=None, key=None):
+        h = {'x-requested-with': 'taiyue'}
+        if s.ck: h['cookie'] = s.ck
+        if key: h['idempotency-key'] = key
+        res = s.c.request(m, '/api/v1' + p, json=j, files=files, data=data, headers=h)
+        sc = res.headers.get('set-cookie')
+        if sc and '__Host-ty_sid=' in sc: s.ck = sc.split(';')[0]
+        return res
+    def ok(s, m, p, j=None, **kw):
+        res = s.r(m, p, j, **kw)
+        if res.status_code >= 300: print(f'    {s.name} {m} {p} → {res.status_code} {res.text[:300]}'); raise SystemExit(1)
+        return res.json()
+
+def totp(secret):
+    k = base64.b32decode(secret + '=' * ((8 - len(secret) % 8) % 8)); c = struct.pack('>Q', int(time.time() // 30))
+    h = hmac.new(k, c, hashlib.sha1).digest(); o = h[-1] & 15
+    return str((struct.unpack('>I', h[o:o + 4])[0] & 0x7fffffff) % 1000000).zfill(6)
+
+def wait(fn, msg, timeout=90):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        v = fn()
+        if v: return v
+        time.sleep(1)
+    print('  ✗ 超时：', msg); raise SystemExit(1)
+
+def png(color=(242, 154, 31)):
+    from PIL import Image
+    b = io.BytesIO(); Image.new('RGB', (64, 64), color).save(b, format='PNG'); return b.getvalue()
+
+def login(u, login_, pwd, new=None):
+    r = u.ok('POST', '/auth/login', {'login': login_, 'password': pwd})
+    if r['mustChangePassword'] and new:
+        u.ok('POST', '/auth/password', {'oldPassword': pwd, 'newPassword': new})
+    return r
+
+print('A 管理员初始化与登录')
+adm = U('admin')
+r = adm.r('POST', '/auth/setup', {'token': args.setup_token, 'login': 'admin', 'displayName': '张敏', 'password': 'admin-pass-123'})
+check(r.status_code in (200, 409), '首个管理员创建（或已存在）')
+r = login(adm, 'admin', 'admin-pass-123')
+check(r['mfa'] in ('setup', 'verify'), '管理员必须二次验证')
+check(adm.r('GET', '/admin/today').json()['code'] == 'MFA_REQUIRED', '未完成二次验证不能进后台')
+secret_file = ROOT / '.e2e-admin-totp'
+if r['mfa'] == 'setup':
+    s = adm.ok('GET', '/auth/mfa/setup')['secret']; secret_file.write_text(s)
+secret = secret_file.read_text().strip()
+adm.ok('POST', '/auth/mfa', {'code': totp(secret)})
+check('todo' in adm.ok('GET', '/admin/today'), '管理员进入「今天」')
+
+print('N 账号与班级')
+cls = adm.ok('POST', '/admin/classes', {'name': f'周六篆刻班{int(time.time()) % 1000}'})['id']
+suffix = str(int(time.time()))[-5:]
+t = adm.ok('POST', '/admin/accounts', {'login': f'T{suffix}', 'displayName': '王丽', 'role': 'TEACHER', 'classIds': [cls]})
+imp = adm.ok('POST', '/admin/accounts/import', {'csv': f'学号,姓名,班级\nS{suffix}1,林小悦,\nS{suffix}2,李想,\nS{suffix}2,重复,'})
+check(not imp['ok'] and imp['rows'][2]['error'] == '学号重复', 'CSV 导入先预览并指出错误行')
+imp = adm.ok('POST', '/admin/accounts/import', {'csv': f'学号,姓名\nS{suffix}1,林小悦\nS{suffix}2,李想', 'commit': True})
+check(len(imp['created']) == 2, 'CSV 批量导入学生')
+s1p, s2p = imp['created'][0]['tempPassword'], imp['created'][1]['tempPassword']
+accs = adm.ok('GET', f'/admin/accounts?q=S{suffix}')['items']
+s1 = next(a for a in accs if a['login'] == f'S{suffix}1'); s2 = next(a for a in accs if a['login'] == f'S{suffix}2')
+for s in (s1, s2): adm.ok('PATCH', f"/admin/accounts/{s['id']}", {'classIds': [cls]})
+
+print('打印机、网关、字体、把手')
+gw = adm.ok('POST', '/admin/gateways', {'name': 'e2e 网关'})
+p1 = adm.ok('POST', '/admin/printers', {'name': f'P2S-A{suffix}', 'serial': f'SIMA{suffix}', 'lanIp': '10.0.0.11', 'driver': 'SIMULATED'})['id']
+p2 = adm.ok('POST', '/admin/printers', {'name': f'P2S-B{suffix}', 'serial': f'SIMB{suffix}', 'lanIp': '10.0.0.12', 'driver': 'SIMULATED'})['id']
+font = find_font()
+fid = adm.ok('POST', '/admin/fonts', files={'file': (Path(font).name, open(font, 'rb').read())}, data={'name': '测试宋体', 'styleTag': '宋', 'licenseNote': 'SIL OFL'})['id']
+env = dict(os.environ, TAIYUE_API=args.api, TAIYUE_GATEWAY_TOKEN=gw['token'], TAIYUE_DATA_DIR=str(ROOT / 'gateway/var/e2e'), TAIYUE_SIM_SPEED='400', TAIYUE_SIM_JOB_SECONDS='1200', PYTHONPATH=str(ROOT / 'gateway'))
+gwp = subprocess.Popen([sys.executable, '-m', 'taiyue_gateway', 'run'], env=env, cwd=str(ROOT / 'gateway'), stdout=open('/tmp/taiyue-gateway.log', 'w'), stderr=subprocess.STDOUT)
+try:
+    check(wait(lambda: adm.ok('GET', '/admin/today')['gatewayOnline'], '网关上线'), '门店网关连上云端')
+    wait(lambda: all(p['status'] == 'IDLE' for p in adm.ok('GET', '/admin/printers')['items'] if p['id'] in (p1, p2)), '模拟打印机空闲')
+    check(True, '两台模拟 P2S 上报遥测、状态为空着')
+
+    print('M 上传把手（自动装卡扣）')
+    sys.path.insert(0, str(ROOT / 'gateway'))
+    from taiyue_gateway.build import preset_body
+    import trimesh
+    b = io.BytesIO(); preset_body('round').export(b, file_type='stl')
+    mid = adm.ok('POST', '/admin/models', files={'file': ('round.stl', b.getvalue()), 'cover': ('c.png', png())}, data={'title': '圆柱把手', 'category': '经典', 'licenseNote': '本店原创'})['id']
+    m = wait(lambda: next((x for x in adm.ok('GET', '/models?all=1')['items'] if x['id'] == mid and x['status'] in ('READY', 'INVALID')), None), '模型校验')
+    check(m['status'] == 'READY' and m['sz'] > 40, f"网关加装卡扣并校验通过（约 {m['estGrams']} 克）")
+    cone = trimesh.creation.cone(radius=5, height=30); b2 = io.BytesIO(); cone.export(b2, file_type='stl')
+    bad = adm.ok('POST', '/admin/models', files={'file': ('cone.stl', b2.getvalue())}, data={'title': '尖尖', 'category': '经典', 'licenseNote': '测试'})['id']
+    m2 = wait(lambda: next((x for x in adm.ok('GET', '/models?all=1')['items'] if x['id'] == bad and x['status'] in ('READY', 'INVALID')), None), '坏模型校验')
+    check(m2['status'] == 'INVALID' and '底部' in m2['invalidReason'], f"底部太小的造型被拒绝：{m2['invalidReason']}")
+    check(adm.r('POST', f'/admin/models/{bad}/list').status_code == 422, '没通过检查的模型不能上架')
+    adm.ok('POST', f'/admin/models/{mid}/list')
+
+    print('B 老师登分')
+    tea = U('teacher'); login(tea, t['login'], t['tempPassword'], 'teacher-pass-1')
+    check(len(tea.ok('GET', '/students?q=lxy')['items']) == 1, '按拼音首字母找到学生')
+    g = tea.ok('POST', '/points/grants', {'studentIds': [s1['id'], s2['id']], 'direction': 'ADD', 'amount': 100, 'reason': '书写进步'}, key='g1')
+    tea.ok('POST', '/points/grants', {'studentIds': [s1['id'], s2['id']], 'direction': 'ADD', 'amount': 100, 'reason': '书写进步'}, key='g1')
+    check(adm.ok('GET', f"/wallet?studentId={s1['id']}")['balance'] == 100, '登分到账，重复提交不重复入账')
+    check(tea.r('POST', '/points/grants', {'studentIds': [s2['id']], 'direction': 'DEDUCT', 'amount': 200, 'reason': '纪律'}).status_code == 422, '扣成负数被拒绝')
+
+    print('C/D 学生设计印章底座并提交')
+    st = U('student'); login(st, f'S{suffix}1', s1p, 'student-pass-1')
+    check(any(x['id'] == mid for x in st.ok('GET', '/models')['items']), '学生在「做一个」看到把手')
+    sys.path.insert(0, str(ROOT))
+    layers = [{'text': c, 'x': x, 'y': y, 'size': .36, 'angle': 0, 'font_id': fid} for c, x, y in [('小', .5, .28), ('悦', .5, .72)]]
+    design = {'version': 1, 'shape': '方形', 'width': 32, 'height': 32, 'base': 5, 'relief': 1.5, 'border': 1, 'engraving': 'yang', 'connector': 'qd18-v1', 'fit_clearance': .3, 'square_glyphs': True, 'style': 'sq-zhu', 'layers': layers}
+    small = dict(design, width=20, height=20)
+    check(st.r('POST', '/designs', {'name': '小悦', 'design': small}).status_code == 400, '太小装不下卡槽的底座被拒绝')
+    did = st.ok('POST', '/designs', {'name': '小悦', 'design': design})['id']
+    q = st.ok('POST', '/quotes', {'handleModelId': mid, 'baseDesignId': did, 'quantity': 1})
+    check(q['total'] == q['handlePoints'] + q['basePoints'] and q['enough'], f"报价：把手 {q['handlePoints']} + 底座 {q['basePoints']} = {q['total']} 分")
+    bad_price = st.r('POST', '/tasks', {'handleModelId': mid, 'handleColor': 'orange', 'baseDesignId': did, 'baseColor': 'red', 'quantity': 1, 'expectedTotal': q['total'] + 1})
+    check(bad_price.status_code == 409, '前端价格和服务器不一致时拒绝（不会扣错分）')
+    task = st.ok('POST', '/tasks', {'handleModelId': mid, 'handleColor': 'orange', 'baseDesignId': did, 'baseColor': 'red', 'quantity': 1, 'expectedTotal': q['total']})
+    w = st.ok('GET', '/wallet')
+    check(w['held'] == q['total'] and w['available'] == 100 - q['total'], '提交后积分预留（打印开始才扣）')
+
+    print('准备：网关生成 STL、校样、打印文件')
+    td = wait(lambda: (lambda d: d if d['task']['status'] in ('READY', 'EXCEPTION') else None)(adm.ok('GET', f"/tasks/{task['id']}")), '准备完成', 120)
+    check(td['task']['status'] == 'READY' and td['task']['proofKey'], '网关准备好打印文件并生成校样')
+    proof = st.r('GET', '/files/' + td['task']['proofKey'])
+    check(proof.status_code == 200 and proof.content[:4] == b'\x89PNG', '学生能看到最终校样')
+
+    print('F 调度：一键开始 + 平台确认')
+    d = adm.ok('GET', '/admin/dispatch?tab=ready')
+    item = next(x for x in d['items'] if x['id'] == task['id'])
+    sug = item['suggestion']
+    check(sug and sug['ok'] and sug['printerId'] == p1, f"系统自动选了颜色对得上的打印机：{sug['printerName']}")
+    chk = adm.ok('POST', '/admin/dispatch/check', {'taskId': task['id'], 'printerId': p2})
+    check(any(c['id'] == 'colors' and not c['ok'] for c in chk['checks']), '另一台没有橙色料 → 料对不上')
+    check(adm.r('POST', '/admin/dispatch/start', {'taskId': task['id'], 'printerId': p2, 'bedClearConfirmed': True}).status_code == 422, '检查不通过就不能开始')
+    check(adm.r('POST', '/admin/dispatch/start', {'taskId': task['id'], 'printerId': p1}).status_code == 400, '没有确认平台清空不能开始')
+    adm.ok('POST', '/admin/dispatch/start', {'taskId': task['id'], 'printerId': p1, 'bedClearConfirmed': True})
+    check(adm.r('POST', '/admin/dispatch/start', {'taskId': task['id'], 'printerId': p1, 'bedClearConfirmed': True}).status_code in (409, 422), '同一单不能开两次')
+    td = wait(lambda: (lambda d: d if d['task']['status'] in ('PRINTING', 'COMPLETED') else None)(st.ok('GET', f"/tasks/{task['id']}")), '开始打印', 60)
+    check(td['task']['captured'], '打印机回报运行中后才正式扣分')
+
+    print('G/K 完成与取件')
+    td = wait(lambda: (lambda d: d if d['task']['status'] == 'COMPLETED' else None)(st.ok('GET', f"/tasks/{task['id']}")), '打印完成', 120)
+    code = td['pickup']['code']
+    check(code and len(code) == 6, f'完成后生成取件码 {code}')
+    pr = next(p for p in adm.ok('GET', '/admin/printers')['items'] if p['id'] == p1)
+    check(pr['needsBedClear'], '打印机进入「等着清理」，清理前不能接新单')
+    w = st.ok('GET', '/wallet'); check(w['balance'] == 100 - q['total'] and w['held'] == 0, '扣分正确，预留清零')
+    look = adm.ok('POST', '/pickups/lookup', {'code': code})
+    check(look['task']['studentName'] == '林小悦', '输入取件码找到学生和物品')
+    adm.ok('POST', '/pickups/confirm', {'taskIds': [task['id']]})
+    check(st.ok('GET', f"/tasks/{task['id']}")['task']['status'] == 'PICKED_UP', '交付后状态「已取走」')
+    adm.ok('POST', f'/admin/printers/{p1}/bed-clear')
+
+    print('H 取消')
+    st2 = U('student2'); login(st2, f'S{suffix}2', s2p, 'student-pass-2')
+    q2 = st2.ok('POST', '/quotes', {'handleModelId': mid, 'quantity': 1})
+    t2 = st2.ok('POST', '/tasks', {'handleModelId': mid, 'handleColor': 'orange', 'quantity': 1, 'expectedTotal': q2['total']})
+    st2.ok('POST', f"/tasks/{t2['id']}/cancel", {})
+    w2 = st2.ok('GET', '/wallet'); check(w2['held'] == 0 and w2['balance'] == 100, '开始前取消，预留积分立即退回')
+
+    print('I 失败与退分（模拟喷头堵）')
+    t3 = tea.ok('POST', '/tasks', {'studentId': s2['id'], 'handleModelId': mid, 'handleColor': 'orange', 'quantity': 1, 'expectedTotal': q2['total']})
+    check(t3['status'] == 'QUEUED', '老师帮学生打印，免审核直接排队')
+    wait(lambda: adm.ok('GET', f"/tasks/{t3['id']}")['task']['status'] == 'READY', '准备', 120)
+    gwp.terminate(); gwp.wait(10)
+    env['TAIYUE_SIM_FAIL_AT'] = '30'
+    gwp = subprocess.Popen([sys.executable, '-m', 'taiyue_gateway', 'run'], env=env, cwd=str(ROOT / 'gateway'), stdout=open('/tmp/taiyue-gateway.log', 'a'), stderr=subprocess.STDOUT)
+    wait(lambda: next(p for p in adm.ok('GET', '/admin/printers')['items'] if p['id'] == p1)['status'] == 'IDLE', '网关重连', 60)
+    time.sleep(2)
+    adm.ok('POST', '/admin/dispatch/start', {'taskId': t3['id'], 'printerId': p1, 'bedClearConfirmed': True})
+    td = wait(lambda: (lambda d: d if d['task']['status'] == 'EXCEPTION' else None)(adm.ok('GET', f"/tasks/{t3['id']}")), '失败', 120)
+    check(td['task']['failureCode'] == 'NOZZLE_CLOG', '打印失败上报为「喷头堵了」')
+    tea.ok('POST', f"/tasks/{t3['id']}/issues", {'type': 'BAD_PRINT', 'description': '打到一半停了'})
+    prob = adm.ok('GET', '/admin/dispatch?tab=problem')
+    check(any(x['id'] == t3['id'] for x in prob['items']), '出现在「有问题」')
+    adm.ok('POST', f"/tasks/{t3['id']}/resolve".replace('/tasks', '/admin/tasks'), {'action': 'refund'})
+    w2 = st2.ok('GET', '/wallet'); check(w2['balance'] == 100 and w2['held'] == 0, '退分到账')
+    check(adm.r('POST', f"/admin/tasks/{t3['id']}/resolve", {'action': 'refund'}).status_code == 409, '不能重复退分')
+
+    print('Q 越权')
+    check(st.r('GET', '/admin/today').status_code == 403, '学生不能进后台')
+    check(st.r('GET', f"/tasks/{t3['id']}").status_code == 403, '学生看不到别人的打印')
+    check(U('anon').r('GET', '/tasks').status_code == 401, '未登录不能看')
+    other = adm.ok('POST', '/admin/accounts', {'login': f'X{suffix}', 'displayName': '外班', 'role': 'STUDENT', 'classIds': []})
+    check(tea.r('POST', '/points/grants', {'studentIds': [other['id']], 'direction': 'ADD', 'amount': 5, 'reason': 'x'}).status_code == 403, '老师不能给外班学生登分')
+
+    print('L/P 价格与数据')
+    rule = adm.ok('GET', '/pricing')['rule']
+    rule['materialPointsPerGram']['PLA'] = 3
+    adm.ok('PUT', '/admin/pricing', rule)
+    check(st.ok('GET', f"/tasks/{task['id']}")['task']['pointsTotal'] == q['total'], '调价不影响已提交的打印')
+    rep = adm.ok('GET', '/admin/reports/summary')
+    check(rep['kpi']['tasks'] >= 3 and rep['kpi']['granted'] >= 200, '数据看板来自真实数据')
+    csv = adm.r('GET', '/admin/reports/export'); check(csv.status_code == 200 and '任务号' in csv.text, '导出表格')
+    adm.ok('POST', f'/admin/printers/{p1}/bed-clear')
+    (ROOT / '.e2e-accounts.json').write_text(json.dumps({'teacher': t['login'], 'teacherPwd': 'teacher-pass-1', 'student': f'S{suffix}1', 'studentPwd': 'student-pass-1',
+        'student2': f'S{suffix}2', 'studentPwd2': 'student-pass-2', 'handle': mid, 'p1': p1, 'p2': p2}, ensure_ascii=False))
+    print(f'\n全部通过：{OK} 项')
+finally:
+    gwp.terminate(); gwp.wait(10)
+    if args.keep_gateway:   # 给浏览器测试留一个正常的网关（不注入故障）
+        env.pop('TAIYUE_SIM_FAIL_AT', None)
+        subprocess.Popen([sys.executable, '-m', 'taiyue_gateway', 'run'], env=env, cwd=str(ROOT / 'gateway'), stdout=open('/tmp/taiyue-gateway.log', 'a'), stderr=subprocess.STDOUT, start_new_session=True)

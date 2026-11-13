@@ -1,0 +1,11 @@
+pillow>=10
+numpy>=1.26
+shapely>=2
+trimesh>=4
+mapbox-earcut
+manifold3d>=3
+fonttools>=4
+websockets>=13
+httpx>=0.27
+paho-mqtt>=2
+pytest>=8

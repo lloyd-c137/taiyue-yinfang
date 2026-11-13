@@ -3,7 +3,7 @@
 > 书法培训机构的「学习积分 × 书法印章定制 × 3D 打印」一体化平台。每件作品由**玩具造型把手（必选）**和**印章底座（可选）**组成，卡槽连接、把手可换。老师登分、学生用积分换打印，系统自动生成可打印的印章模型，经门店网关直连 Bambu Lab P2S 打印，完成后凭取件码领取。
 
 **文档版本：** V1.0 生产设计规格 · 2026-11-13（取代 V0.1 Mock Demo 方案）
-**当前阶段：** M0 设计评审。本轮交付设计文档与高保真页面设计稿，评审通过后按 [07 路线图](docs/07-ROADMAP.md) 开发。
+**当前阶段：** V1.0 代码完成（前端、Workers 后端、门店网关、印章引擎），本地端到端测试全部通过；待在 Cloudflare 与门店 P2S 实机上验收（见下文「上线前还要做的」）。
 
 ## 一句话架构
 
@@ -63,3 +63,54 @@ Cloudflare Workers ── D1 (业务数据) ── R2 (模型/字体/STL/封面)
 ## 仓库
 
 私有仓库 `lloyd-c137/taiyue-yinfang`。印章引擎源码来自「印章工坊 · 篆书快接版」，开发阶段将并入 `gateway/stamp_engine/`。
+
+## 代码结构
+
+```text
+apps/web        React 前端（学生 / 老师 / 管理员三端，多邻国式交互）
+apps/api        Cloudflare Worker：Hono API、StoreHub Durable Object、Cron
+packages/shared 前后端共用：状态机、价格计算、印章版式、请求校验
+db/migrations   D1 结构与约束
+gateway         门店网关（Python）：印章引擎、把手卡扣、切片、P2S 局域网 / 模拟驱动
+scripts         dev-reset.sh、e2e.py（接口端到端）、ui_smoke.py（浏览器端到端）
+design          设计画布生成器
+```
+
+## 本地运行
+
+```bash
+pnpm install
+pip install -r gateway/requirements.txt
+pnpm build                       # 构建前端到 apps/web/dist
+scripts/dev-reset.sh             # 清空本地 D1/R2，迁移，启动 Worker（http://localhost:8787）
+python3 scripts/e2e.py --keep-gateway   # 建管理员/班级/学生/把手/模拟打印机并跑 45 项接口检查，留下一个模拟网关
+python3 scripts/ui_smoke.py      # 用 Chrome 走三端主流程，截图在 test-results/ui/
+```
+
+本地管理员：`admin` / `admin-pass-123`（二次验证密钥在 `.e2e-admin-totp`）。前端热更新开发用 `pnpm dev:web`（代理到 8787）。
+
+## 测试
+
+| 命令 | 内容 |
+|---|---|
+| `pnpm --filter @taiyue/shared test` | 状态机、价格、印章版式单测 |
+| `pnpm -r typecheck` | 前端、API、共享包类型检查 |
+| `cd gateway && python3 -m pytest tests` | 印章引擎、白文、缺字、把手卡扣、同盘排版（32 项） |
+| `scripts/e2e.py` | 接口端到端（45 项，含真实网关 + 模拟 P2S） |
+| `scripts/ui_smoke.py` | 浏览器端到端（13 项，三个角色） |
+
+## 部署到 Cloudflare
+
+1. `wrangler d1 create taiyue-prod`、`wrangler r2 bucket create taiyue-files`，把 D1 的 id 填进 `apps/api/wrangler.jsonc` 的 production 段。
+2. `wrangler secret put DATA_KEY --env production`（32 字节随机数 base64：`head -c 32 /dev/urandom | base64`）；`wrangler secret put SETUP_TOKEN --env production`。
+3. `pnpm --filter @taiyue/api exec wrangler d1 migrations apply DB --env production --remote`
+4. `pnpm deploy:production`
+5. 打开网站前先建第一个管理员：`curl -X POST https://<域名>/api/v1/auth/setup -H 'content-type: application/json' -d '{"token":"<SETUP_TOKEN>","login":"admin","displayName":"管理员","password":"<至少10位>"}'`，然后删除 SETUP_TOKEN secret。
+6. 管理员登录 → 绑定手机验证器 →「打印机」生成网关令牌 → 在门店电脑运行 `sudo gateway/deploy/install.sh <令牌> https://<域名>` → 加打印机、上传字体和把手。
+
+## 上线前还要做的（本地无法验证）
+
+- **P2S 实机联调**：`gateway/taiyue_gateway/printers/p2s_lan.py` 按公开的局域网协议编写，尚未连真机；需要在开发者模式下抓包核对打印指令字段与料槽映射。
+- **切片**：安装固定版本 Bambu Studio，放入实机验证过的机器/工艺/耗材配置；没配置切片器时网关只能驱动模拟打印机。
+- **QD18-v1 试印**：三档配合偏置试印、50 次装卸测试，选定值写入设置。
+- **在 Cloudflare 上跑一遍**：本地用 wrangler 的本地模式（workerd + 本地 D1/R2/DO）测试，云端环境需再跑一次 `e2e.py --api https://<预发域名>`。

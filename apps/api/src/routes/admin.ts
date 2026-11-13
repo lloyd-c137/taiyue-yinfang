@@ -1,0 +1,301 @@
+import { Hono } from 'hono';
+import { ResolveReq, DispatchStartReq, PrinterUpsertReq, SettingsReq, ADMIN_STATUS_LABEL, humanFailure, COLORS } from '@taiyue/shared';
+import { Env, Actor, one, all, stmt, now, id, bad, notFound, conflict, unprocessable, auditStmt, notifyStmt, getSettings, storeDate, storeTz, ApiError } from '../lib/core';
+import { requireAuth, requireRole } from '../lib/auth';
+import { encrypt, randomToken, sha256Hex, hmacHex } from '../lib/crypto';
+import { loadTask, presentTask, transition, releaseStmts, itemLabel, TaskRow } from '../services/tasks';
+import { ledgerStmts, runBatch } from '../services/ledger';
+import { startChecks, suggestPrinter, gatewayOnline, PrinterRow, telemetryOf } from '../services/dispatch';
+import { enqueueStmt } from '../services/gateway';
+import { hubCall, invalidate, kick } from '../lib/hub';
+
+type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
+export const admin = new Hono<H>();
+admin.use('*', requireAuth(), requireRole('ADMIN'));
+const wu = (c: any) => c.executionCtx.waitUntil.bind(c.executionCtx);
+
+// ---------- 今天（管理员首页）----------
+admin.get('/today', async (c) => {
+  const a = c.get('actor'); const db = c.env.DB;
+  const n = async (sql: string, ...args: unknown[]) => (await one<{ n: number }>(db, sql, ...args))?.n ?? 0;
+  const tz = await storeTz(db, a.storeId);
+  const dayStart = new Date(`${storeDate(tz).iso}T00:00:00${tz === 'Asia/Shanghai' || tz === 'Asia/Singapore' ? '+08:00' : 'Z'}`).toISOString();
+  return c.json({
+    todo: {
+      ready: await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status='READY'", a.storeId),
+      problems: await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND (status='EXCEPTION' OR cancel_requested_at IS NOT NULL AND status IN ('STARTING','PRINTING','PAUSED') OR id IN (SELECT task_id FROM issues WHERE status='OPEN'))", a.storeId),
+      bedClear: await n('SELECT COUNT(*) AS n FROM printers WHERE store_id=? AND needs_bed_clear=1', a.storeId),
+      pickup: await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status='COMPLETED'", a.storeId),
+      reviews: await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status='PENDING_REVIEW'", a.storeId),
+    },
+    stats: {
+      created: await n('SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND created_at >= ?', a.storeId, dayStart),
+      finished: await n('SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND finished_at >= ?', a.storeId, dayStart),
+      granted: await n("SELECT COALESCE(SUM(l.amount),0) AS n FROM point_ledger l JOIN users u ON u.id=l.user_id WHERE u.store_id=? AND l.kind='GRANT' AND l.created_at >= ?", a.storeId, dayStart),
+      printersBusy: await n("SELECT COUNT(*) AS n FROM printers WHERE store_id=? AND status IN ('PRINTING','RESERVED','PAUSED')", a.storeId),
+      printersTotal: await n('SELECT COUNT(*) AS n FROM printers WHERE store_id=? AND maintenance=0', a.storeId),
+    },
+    gatewayOnline: await gatewayOnline(db, a.storeId),
+  });
+});
+
+// ---------- 打印 · 调度（A-06）----------
+admin.get('/dispatch', async (c) => {
+  const a = c.get('actor'); const db = c.env.DB;
+  const tab = c.req.query('tab') ?? 'ready';
+  const printers = await all<PrinterRow>(db, 'SELECT * FROM printers WHERE store_id=? ORDER BY name', a.storeId);
+  const online = await gatewayOnline(db, a.storeId);
+  const statuses: Record<string, string> = { ready: "'QUEUED','PREPARING','READY'", printing: "'STARTING','PRINTING','PAUSED'", done: "'COMPLETED'", all: "'PENDING_REVIEW','QUEUED','PREPARING','READY','STARTING','PRINTING','PAUSED','COMPLETED','PICKED_UP','EXCEPTION','CANCELLED','REJECTED','CLOSED'" };
+  let rows: (TaskRow & { student_name: string })[];
+  if (tab === 'problem') {
+    rows = await all(db, `SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id WHERE t.store_id=? AND (t.status='EXCEPTION'
+      OR (t.cancel_requested_at IS NOT NULL AND t.status IN ('STARTING','PRINTING','PAUSED')) OR t.id IN (SELECT task_id FROM issues WHERE status='OPEN')) ORDER BY t.status_changed_at DESC`, a.storeId);
+  } else {
+    rows = await all(db, `SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id WHERE t.store_id=? AND t.status IN (${statuses[tab] ?? statuses.ready})
+      ORDER BY t.queue_priority DESC, t.created_at ${tab === 'all' || tab === 'done' ? 'DESC' : 'ASC'} LIMIT 200`, a.storeId);
+  }
+  const items = [];
+  for (const t of rows) {
+    let suggestion = null;
+    if (t.status === 'READY') {
+      const s = await suggestPrinter(c.env, t, printers, online);
+      if (s) suggestion = { printerId: s.printer.id, printerName: s.printer.name, ok: s.checks.every((x) => x.ok), problem: s.checks.find((x) => !x.ok) ?? null };
+    }
+    const issues = tab === 'problem' ? await all(db, "SELECT i.id, i.type, i.description, u.display_name AS reporter, i.created_at AS createdAt FROM issues i JOIN users u ON u.id=i.reporter_id WHERE i.task_id=? AND i.status='OPEN'", t.id) : [];
+    items.push(presentTask(t, 'ADMIN', { studentName: t.student_name, suggestion, issues, failureText: t.failure_code ? humanFailure(t.failure_code) : null, adminStatus: ADMIN_STATUS_LABEL[t.status] }));
+  }
+  const counts = await one<any>(db, `SELECT SUM(status IN ('QUEUED','PREPARING','READY')) AS ready, SUM(status IN ('STARTING','PRINTING','PAUSED')) AS printing,
+     SUM(status='EXCEPTION' OR (cancel_requested_at IS NOT NULL AND status IN ('STARTING','PRINTING','PAUSED')) OR id IN (SELECT task_id FROM issues WHERE status='OPEN')) AS problem,
+     SUM(status='COMPLETED') AS done FROM print_tasks WHERE store_id=?`, a.storeId);
+  return c.json({ items, counts, gatewayOnline: online, printers: printers.map(presentPrinter) });
+});
+
+admin.post('/dispatch/check', async (c) => {
+  const a = c.get('actor');
+  const { taskId, printerId } = await c.req.json<{ taskId: string; printerId: string }>();
+  const t = await loadTask(c.env.DB, taskId);
+  const p = await one<PrinterRow>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', printerId, a.storeId);
+  if (!p) throw notFound();
+  return c.json(await startChecks(c.env, t, p, await gatewayOnline(c.env.DB, a.storeId)));
+});
+
+admin.post('/dispatch/start', async (c) => {
+  const a = c.get('actor');
+  const b = DispatchStartReq.parse(await c.req.json());
+  const r = await hubCall(c.env, a.storeId, '/start', { taskId: b.taskId, printerId: b.printerId, actorId: a.id });
+  const body = await r.json<any>();
+  if (!r.ok) throw new ApiError(r.status, body.code ?? 'START_FAILED', body.message ?? '没能开始', body.details);
+  return c.json(body);
+});
+
+admin.post('/tasks/:id/priority', async (c) => {
+  const { priority } = await c.req.json<{ priority: number }>();
+  await c.env.DB.batch([stmt(c.env.DB, 'UPDATE print_tasks SET queue_priority=?, updated_at=? WHERE id=?', Math.round(priority), now(), c.req.param('id')),
+    auditStmt(c.env.DB, c.get('actor').id, 'task.priority', 'print_task', c.req.param('id'), { priority })]);
+  return c.json({ ok: true });
+});
+
+admin.post('/tasks/:id/reprepare', async (c) => {
+  const a = c.get('actor');
+  const t = await loadTask(c.env.DB, c.req.param('id'));
+  if (t.status !== 'READY') throw conflict('只有待开始的打印可以重新准备');
+  const { preparePayload } = await import('../services/gateway');
+  await transition(c.env.DB, t, 'prepare', { type: 'USER', id: a.id }, { note: '重新准备打印文件', extra: [enqueueStmt(c.env.DB, 'task.prepare', await preparePayload(c.env, t), { taskId: t.id, dedupe: `prepare:${t.id}:${t.revision + 1}` })] });
+  kick(c.env, a.storeId, wu(c));
+  return c.json({ ok: true });
+});
+
+// ---------- 有问题（A-08）----------
+admin.post('/tasks/:id/resolve', async (c) => {
+  const a = c.get('actor'); const db = c.env.DB;
+  const b = ResolveReq.parse(await c.req.json());
+  const t = await loadTask(db, c.req.param('id'));
+  const openIssues = await all<{ id: string }>(db, "SELECT id FROM issues WHERE task_id=? AND status='OPEN'", t.id);
+  const closeIssues = openIssues.map((i) => stmt(db, "UPDATE issues SET status='RESOLVED', resolution_note=?, resolved_by=?, resolved_at=? WHERE id=?", `${b.action}${b.note ? `：${b.note}` : ''}`, a.id, now(), i.id));
+  const label = itemLabel(t);
+  const reprintStmts = () => {
+    const nid = id(), ts = now();
+    return [stmt(db, `INSERT INTO print_tasks (id, task_no, store_id, student_id, created_by, created_by_role, handle_model_id, handle_color, base_design_id, base_color, snapshot_json, quantity, handle_points, base_points, points_total, rule_version, status, reprint_of, queue_priority, status_changed_at, created_at, updated_at)
+      SELECT ?, task_no || '-R' || (SELECT COUNT(*) + 1 FROM print_tasks WHERE reprint_of = ?), store_id, student_id, ?, 'ADMIN', handle_model_id, handle_color, base_design_id, base_color, snapshot_json, quantity, 0, 0, 0, rule_version, 'QUEUED', id, 10, ?, ?, ? FROM print_tasks WHERE id=?`,
+      nid, t.id, a.id, ts, ts, ts, t.id),
+      stmt(db, 'INSERT INTO task_events (id, task_id, from_status, to_status, actor_type, actor_id, note, created_at) VALUES (?,?,?,?,?,?,?,?)', id(), nid, null, 'QUEUED', 'USER', a.id, `重新打印（${t.task_no}），不再扣分`, ts)];
+  };
+  const note = b.note ? `：${b.note}` : '';
+  if (t.status === 'EXCEPTION') {
+    let extra: D1PreparedStatement[] = []; let resolution = 'CLOSED'; let msg = '';
+    if (b.action === 'reprint') { extra = [...(t.captured ? [] : releaseStmts(db, t, a.id)), ...reprintStmts()]; resolution = 'REPRINTED'; msg = `重新给你打印：${label}`; }
+    else if (b.action === 'refund') { extra = t.captured ? ledgerStmts(db, t.student_id, 'REFUND', t.points_total, { taskId: t.id, actorId: a.id, reason: `退回：${label}`, key: `task:${t.id}:refund` }) : releaseStmts(db, t, a.id); resolution = 'REFUNDED'; msg = `${t.points_total} 分退回给你了：${label}`; }
+    else { if (!b.note) throw bad('写一句原因'); extra = t.captured ? [] : releaseStmts(db, t, a.id); msg = `${label} 已结束${note}`; }
+    await transition(db, t, 'resolve', { type: 'USER', id: a.id }, { set: { resolution }, note: `管理员处理：${{ reprint: '重新打印', refund: '退回积分', close: '就这样结束' }[b.action]}${note}`,
+      extra: [...extra, ...closeIssues, notifyStmt(db, t.student_id, 'task', msg, `/s/tasks/${t.id}`), auditStmt(db, a.id, `task.resolve.${b.action}`, 'print_task', t.id, b)] });
+  } else if (t.status === 'COMPLETED' || t.status === 'PICKED_UP') {
+    if (!openIssues.length) throw conflict('这个打印没有待处理的问题');
+    let extra: D1PreparedStatement[] = [];
+    if (b.action === 'reprint') extra = reprintStmts();
+    if (b.action === 'refund') { if (!t.captured) throw conflict('这个打印没有扣过分'); extra = ledgerStmts(db, t.student_id, 'REFUND', t.points_total, { taskId: t.id, actorId: a.id, reason: `退回：${label}`, key: `task:${t.id}:refund` }); }
+    if (b.action === 'close' && !b.note) throw bad('写一句原因');
+    await runBatch(db, [...extra, ...closeIssues, stmt(db, 'INSERT INTO task_events (id, task_id, from_status, to_status, actor_type, actor_id, note, created_at) VALUES (?,?,?,?,?,?,?,?)', id(), t.id, t.status, t.status, 'USER', a.id, `处理问题：${b.action}${note}`, now()),
+      notifyStmt(db, t.student_id, 'task', b.action === 'reprint' ? `重新给你打印：${label}` : b.action === 'refund' ? `${t.points_total} 分退回给你了` : `问题已处理${note}`, `/s/tasks/${t.id}`), auditStmt(db, a.id, `issue.resolve.${b.action}`, 'print_task', t.id, b)], { duplicate: '这个打印已经退过分了' });
+  } else throw conflict('现在不能这样处理');
+  invalidate(c.env, a.storeId, { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'wallet', 'dispatch', 'today'] }, wu(c));
+  if (b.action === 'reprint') kick(c.env, a.storeId, wu(c));
+  return c.json({ ok: true });
+});
+
+/** 打印中的取消申请：stop = 停止打印（之后在「有问题」里退分）；continue = 继续打印并告诉学生 */
+admin.post('/tasks/:id/cancel-request', async (c) => {
+  const a = c.get('actor'); const db = c.env.DB;
+  const { decision } = await c.req.json<{ decision: 'stop' | 'continue' }>();
+  const t = await loadTask(db, c.req.param('id'));
+  if (!t.cancel_requested_at) throw conflict('没有取消申请');
+  if (decision === 'continue') {
+    await db.batch([stmt(db, 'UPDATE print_tasks SET cancel_requested_at=NULL, updated_at=? WHERE id=?', now(), t.id),
+      notifyStmt(db, t.student_id, 'task', `已经在打印了，会继续打完：${itemLabel(t)}`, `/s/tasks/${t.id}`), auditStmt(db, a.id, 'task.cancel_request.continue', 'print_task', t.id)]);
+  } else {
+    if (!t.printer_id) throw conflict('找不到打印机');
+    await db.batch([enqueueStmt(db, 'printer.stop', { printerId: t.printer_id, taskId: t.id, code: 'STOPPED_BY_ADMIN' }, { taskId: t.id, printerId: t.printer_id, dedupe: `stop:${t.id}:${Date.now()}` }),
+      auditStmt(db, a.id, 'task.cancel_request.stop', 'print_task', t.id)]);
+    kick(c.env, a.storeId, wu(c));
+  }
+  invalidate(c.env, a.storeId, { users: [t.student_id], roles: ['ADMIN'], keys: ['tasks', 'dispatch'] }, wu(c));
+  return c.json({ ok: true });
+});
+
+// ---------- 打印机（A-07）----------
+function presentPrinter(p: PrinterRow) {
+  const tel = telemetryOf(p);
+  return { id: p.id, name: p.name, model: p.model, serial: p.serial, lanIp: p.lan_ip, driver: p.driver, status: p.status, maintenance: !!p.maintenance, maintenanceNote: p.maintenance_note,
+    needsBedClear: !!p.needs_bed_clear, currentTaskId: p.current_task_id, lastTelemetryAt: p.last_telemetry_at, hasAccessCode: !!p.access_code_enc,
+    telemetry: { progress: tel.progress, remainingMin: tel.remainingMin, nozzle: tel.nozzle, bed: tel.bed, ams: tel.ams ?? [], hms: tel.hms ?? [], gcodeState: tel.gcodeState, firmware: tel.firmware } };
+}
+admin.get('/printers', async (c) => {
+  const a = c.get('actor');
+  const ps = await all<PrinterRow & { task_label?: string }>(c.env.DB, 'SELECT * FROM printers WHERE store_id=? ORDER BY name', a.storeId);
+  const out = [];
+  for (const p of ps) {
+    let job = null;
+    if (p.current_task_id) { const t = await one<TaskRow & { student_name: string }>(c.env.DB, 'SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id WHERE t.id=?', p.current_task_id); if (t) job = { id: t.id, label: `${t.student_name}的${itemLabel(t)}`, progress: t.progress, remainingMin: t.remaining_min, status: t.status }; }
+    const last = p.needs_bed_clear ? await one<TaskRow>(c.env.DB, 'SELECT * FROM print_tasks WHERE printer_id=? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1', p.id) : null;
+    out.push({ ...presentPrinter(p), job, lastJobLabel: last ? itemLabel(last) : null });
+  }
+  return c.json({ items: out, gatewayOnline: await gatewayOnline(c.env.DB, a.storeId), gateways: await all(c.env.DB, 'SELECT id, name, version, last_seen_at AS lastSeenAt, revoked_at AS revokedAt FROM gateways WHERE store_id=?', a.storeId), colors: COLORS });
+});
+
+admin.post('/printers', async (c) => {
+  const a = c.get('actor');
+  const b = PrinterUpsertReq.parse(await c.req.json());
+  const pid = id();
+  try {
+    await c.env.DB.batch([stmt(c.env.DB, 'INSERT INTO printers (id, store_id, name, serial, lan_ip, access_code_enc, driver, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      pid, a.storeId, b.name, b.serial, b.lanIp, b.accessCode ? await encrypt(c.env.DATA_KEY, b.accessCode) : null, b.driver, now(), now()),
+      enqueueStmt(c.env.DB, 'config.reload', {}, { dedupe: `reload:${pid}` }), auditStmt(c.env.DB, a.id, 'printer.create', 'printer', pid, { ...b, accessCode: b.accessCode ? '***' : null })]);
+  } catch (e) { if (/UNIQUE/.test(String(e))) throw unprocessable('这个序列号已经加过了'); throw e; }
+  kick(c.env, a.storeId, wu(c));
+  return c.json({ id: pid });
+});
+
+admin.patch('/printers/:id', async (c) => {
+  const a = c.get('actor');
+  const b = PrinterUpsertReq.partial().parse(await c.req.json());
+  const p = await one<PrinterRow>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', c.req.param('id'), a.storeId);
+  if (!p) throw notFound();
+  await c.env.DB.batch([stmt(c.env.DB, 'UPDATE printers SET name=COALESCE(?,name), serial=COALESCE(?,serial), lan_ip=COALESCE(?,lan_ip), driver=COALESCE(?,driver), access_code_enc=COALESCE(?,access_code_enc), updated_at=? WHERE id=?',
+    b.name ?? null, b.serial ?? null, b.lanIp ?? null, b.driver ?? null, b.accessCode ? await encrypt(c.env.DATA_KEY, b.accessCode) : null, now(), p.id),
+    enqueueStmt(c.env.DB, 'config.reload', {}, { dedupe: `reload:${p.id}:${Date.now()}` }), auditStmt(c.env.DB, a.id, 'printer.update', 'printer', p.id, { ...b, accessCode: b.accessCode ? '***' : undefined })]);
+  kick(c.env, a.storeId, wu(c));
+  return c.json({ ok: true });
+});
+
+admin.post('/printers/:id/:action{maintenance|available|bed-clear|pause|resume|stop}', async (c) => {
+  const a = c.get('actor'); const db = c.env.DB;
+  const action = c.req.param('action');
+  const p = await one<PrinterRow>(db, 'SELECT * FROM printers WHERE id=? AND store_id=?', c.req.param('id'), a.storeId);
+  if (!p) throw notFound();
+  const stmts: D1PreparedStatement[] = [];
+  if (action === 'maintenance') {
+    if (p.current_task_id) throw conflict('正在打印，先停止或等打完');
+    const { note } = await c.req.json<{ note?: string }>().catch(() => ({ note: undefined }));
+    stmts.push(stmt(db, "UPDATE printers SET maintenance=1, maintenance_note=?, status='MAINTENANCE', updated_at=? WHERE id=?", note ?? null, now(), p.id));
+  } else if (action === 'available') {
+    stmts.push(stmt(db, "UPDATE printers SET maintenance=0, maintenance_note=NULL, status=CASE WHEN needs_bed_clear=1 THEN 'NEEDS_BED_CLEAR' ELSE 'IDLE' END, updated_at=? WHERE id=?", now(), p.id));
+  } else if (action === 'bed-clear') {
+    if (p.current_task_id) throw conflict('正在打印，不能清台');
+    stmts.push(stmt(db, "UPDATE printers SET needs_bed_clear=0, status=CASE WHEN maintenance=1 THEN 'MAINTENANCE' WHEN status IN ('NEEDS_BED_CLEAR','ERROR') THEN 'IDLE' ELSE status END, bed_clear_confirmed_at=?, bed_clear_confirmed_by=?, updated_at=? WHERE id=?", now(), a.id, now(), p.id));
+  } else {
+    if (!p.current_task_id) throw conflict('现在没有在打印');
+    stmts.push(enqueueStmt(db, `printer.${action}`, { printerId: p.id, taskId: p.current_task_id, code: action === 'stop' ? 'STOPPED_BY_ADMIN' : undefined }, { printerId: p.id, taskId: p.current_task_id, dedupe: `${action}:${p.id}:${Date.now()}` }));
+  }
+  stmts.push(auditStmt(db, a.id, `printer.${action}`, 'printer', p.id));
+  await db.batch(stmts);
+  kick(c.env, a.storeId, wu(c));
+  invalidate(c.env, a.storeId, { roles: ['ADMIN'], keys: ['printers', 'dispatch', 'today'] }, wu(c));
+  return c.json({ ok: true });
+});
+
+// ---------- 网关 ----------
+admin.post('/gateways', async (c) => {
+  const a = c.get('actor');
+  const { name } = await c.req.json<{ name: string }>();
+  const token = `tyg_${randomToken(32)}`;
+  const gid = id();
+  const signKey = await hmacHex(token, 'taiyue-cmd');
+  await c.env.DB.batch([stmt(c.env.DB, 'INSERT INTO gateways (id, store_id, name, token_hash, sign_key_enc, created_at) VALUES (?,?,?,?,?,?)', gid, a.storeId, name || '门店网关', await sha256Hex(token), await encrypt(c.env.DATA_KEY, signKey), now()),
+    auditStmt(c.env.DB, a.id, 'gateway.create', 'gateway', gid)]);
+  return c.json({ id: gid, token, note: '令牌只显示这一次，请写到网关的 /etc/taiyue-gateway/token' });
+});
+admin.post('/gateways/:id/revoke', async (c) => {
+  await c.env.DB.batch([stmt(c.env.DB, 'UPDATE gateways SET revoked_at=? WHERE id=?', now(), c.req.param('id')), auditStmt(c.env.DB, c.get('actor').id, 'gateway.revoke', 'gateway', c.req.param('id'))]);
+  return c.json({ ok: true });
+});
+
+// ---------- 设置 ----------
+admin.get('/settings', async (c) => c.json(await getSettings(c.env.DB)));
+admin.put('/settings', async (c) => {
+  const a = c.get('actor');
+  const b = SettingsReq.parse(await c.req.json());
+  const stmts = Object.entries(b).filter(([, v]) => v !== undefined).map(([k, v]) => stmt(c.env.DB, 'INSERT INTO settings (key, value_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at', k, JSON.stringify(v), a.id, now()));
+  stmts.push(auditStmt(c.env.DB, a.id, 'settings.update', 'settings', null, b));
+  await c.env.DB.batch(stmts);
+  return c.json(await getSettings(c.env.DB));
+});
+
+// ---------- 数据（A-10）----------
+function filters(q: Record<string, string>, storeId: string) {
+  const from = q.from ?? new Date(Date.now() - 30 * 86400_000).toISOString();
+  const to = q.to ?? new Date(Date.now() + 86400_000).toISOString();
+  let where = 't.store_id=? AND t.created_at >= ? AND t.created_at < ?'; const args: unknown[] = [storeId, from, to];
+  if (q.classId) { where += " AND t.student_id IN (SELECT user_id FROM class_members WHERE class_id=? AND member_role='STUDENT')"; args.push(q.classId); }
+  if (q.studentId) { where += ' AND t.student_id=?'; args.push(q.studentId); }
+  if (q.printerId) { where += ' AND t.printer_id=?'; args.push(q.printerId); }
+  return { where, args, from, to };
+}
+admin.get('/reports/summary', async (c) => {
+  const a = c.get('actor'); const db = c.env.DB; const q = c.req.query();
+  const f = filters(q, a.storeId);
+  const k = await one<any>(db, `SELECT COUNT(*) AS tasks, SUM(status IN ('COMPLETED','PICKED_UP')) AS finished, SUM(status='EXCEPTION' OR resolution IS NOT NULL) AS problems FROM print_tasks t WHERE ${f.where}`, ...f.args);
+  let lw = "u.store_id=? AND l.created_at >= ? AND l.created_at < ?"; const la: unknown[] = [a.storeId, f.from, f.to];
+  if (q.classId) { lw += " AND l.user_id IN (SELECT user_id FROM class_members WHERE class_id=? AND member_role='STUDENT')"; la.push(q.classId); }
+  if (q.studentId) { lw += ' AND l.user_id=?'; la.push(q.studentId); }
+  const pts = await one<any>(db, `SELECT COALESCE(SUM(CASE WHEN l.kind='GRANT' THEN l.amount END),0) AS granted, COALESCE(-SUM(CASE WHEN l.kind='CAPTURE' THEN l.amount END),0) - COALESCE(SUM(CASE WHEN l.kind='REFUND' THEN l.amount END),0) AS spent
+    FROM point_ledger l JOIN users u ON u.id=l.user_id WHERE ${lw}`, ...la);
+  const daily = await all(db, `SELECT substr(t.created_at,1,10) AS day, COUNT(*) AS n FROM print_tasks t WHERE ${f.where} GROUP BY day ORDER BY day`, ...f.args);
+  const hot = await all(db, `SELECT m.title, COUNT(*) AS n FROM print_tasks t JOIN models m ON m.id=t.handle_model_id WHERE ${f.where} GROUP BY m.id ORDER BY n DESC LIMIT 5`, ...f.args);
+  const util = await all(db, `SELECT p.name, COALESCE(SUM((julianday(COALESCE(t.finished_at, datetime('now'))) - julianday(t.started_at)) * 24), 0) AS hours FROM printers p
+    LEFT JOIN print_tasks t ON t.printer_id=p.id AND t.started_at IS NOT NULL AND t.started_at >= ? AND t.started_at < ? WHERE p.store_id=? GROUP BY p.id ORDER BY p.name`, f.from, f.to, a.storeId);
+  const days = Math.max(1, (Date.parse(f.to) - Date.parse(f.from)) / 86400_000);
+  return c.json({ kpi: { tasks: k?.tasks ?? 0, finished: k?.finished ?? 0, problems: k?.problems ?? 0, granted: pts?.granted ?? 0, spent: pts?.spent ?? 0 }, daily, hot,
+    utilization: util.map((u: any) => ({ name: u.name, hours: Math.round(u.hours * 10) / 10, pct: Math.min(100, Math.round((u.hours / (days * 11)) * 100)) })) });
+});
+admin.get('/reports/export', async (c) => {
+  const a = c.get('actor'); const f = filters(c.req.query(), a.storeId);
+  const rows = await all<any>(c.env.DB, `SELECT t.task_no, u.display_name, u.login, t.status, t.quantity, t.points_total, t.created_at, t.started_at, t.finished_at, t.picked_up_at, p.name AS printer, t.snapshot_json
+    FROM print_tasks t JOIN users u ON u.id=t.student_id LEFT JOIN printers p ON p.id=t.printer_id WHERE ${f.where} ORDER BY t.created_at`, ...f.args);
+  const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) || /^[=+\-@]/.test(s) ? `"${s.replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"` : s; };
+  const lines = ['任务号,学生,学号,状态,物品,套数,积分,提交时间,开始时间,完成时间,取件时间,打印机'];
+  for (const r of rows) { const s = JSON.parse(r.snapshot_json); lines.push([r.task_no, r.display_name, r.login, ADMIN_STATUS_LABEL[r.status as keyof typeof ADMIN_STATUS_LABEL], `${s.handle.title}${s.base ? '+底座' : ''}`, r.quantity, r.points_total, r.created_at, r.started_at, r.finished_at, r.picked_up_at, r.printer].map(esc).join(',')); }
+  return new Response('﻿' + lines.join('\n'), { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="taiyue-tasks.csv"` } });
+});
+
+admin.get('/audit', async (c) => c.json({ items: await all(c.env.DB, 'SELECT a.action, a.entity_type AS entityType, a.entity_id AS entityId, a.detail_json AS detail, a.created_at AS createdAt, u.display_name AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.created_at DESC LIMIT 200') }));
+
+export { presentPrinter };

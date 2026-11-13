@@ -1,0 +1,17 @@
+{
+  "name": "taiyue-yinfang",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev": "pnpm --filter @taiyue/web build && pnpm --filter @taiyue/api dev",
+    "dev:web": "pnpm --filter @taiyue/web dev",
+    "dev:api": "pnpm --filter @taiyue/api dev",
+    "build": "pnpm --filter @taiyue/web build",
+    "db:migrate:local": "pnpm --filter @taiyue/api exec wrangler d1 migrations apply DB --local",
+    "db:seed:local": "pnpm --filter @taiyue/api exec wrangler d1 execute DB --local --file=../../db/seed-staging.sql",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "deploy:staging": "pnpm build && pnpm --filter @taiyue/api exec wrangler deploy --env staging",
+    "deploy:production": "pnpm build && pnpm --filter @taiyue/api exec wrangler deploy --env production"
+  }
+}

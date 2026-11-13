@@ -1,0 +1,196 @@
+// 门店网关事件处理与指令构造（协议见 docs/10-STORE-GATEWAY.md）
+import { colorById, humanFailure, sealText } from '@taiyue/shared';
+import { Env, one, all, stmt, id, now, getSettings, auditStmt, notifyStmt } from '../lib/core';
+import { decrypt, hmacHex, sha256Hex } from '../lib/crypto';
+import { loadTask, transition, captureStmts, pickupCode, itemLabel, adminNotifyStmts, TaskRow } from './tasks';
+import { runBatch } from './ledger';
+import type { Telemetry } from './dispatch';
+
+export interface Command { id: string; type: string; payloadJson: string; expiresAt: string; sig?: string }
+
+export async function signCommand(env: Env, gatewayId: string, c: Command) {
+  const g = await one<{ sign_key_enc: string }>(env.DB, 'SELECT sign_key_enc FROM gateways WHERE id=?', gatewayId);
+  if (!g) throw new Error('gateway missing');
+  const key = await decrypt(env.DATA_KEY, g.sign_key_enc);
+  c.sig = await hmacHex(key, `${c.id}.${c.type}.${c.expiresAt}.${await sha256Hex(c.payloadJson)}`);
+  return c;
+}
+
+export const enqueueStmt = (db: D1Database, type: string, payload: unknown, keys: { taskId?: string; printerId?: string; modelId?: string; dedupe?: string }) =>
+  stmt(db, 'INSERT OR IGNORE INTO gateway_commands (id, type, payload_json, task_id, printer_id, model_id, dedupe_key, created_at) VALUES (?,?,?,?,?,?,?,?)',
+    id(), type, JSON.stringify(payload), keys.taskId ?? null, keys.printerId ?? null, keys.modelId ?? null, keys.dedupe ?? null, now());
+
+/** 网关一连上：打印机列表（含解密后的访问码，只发给网关） */
+export async function helloPayload(env: Env, storeId: string) {
+  const ps = await all<any>(env.DB, 'SELECT id, name, serial, lan_ip, access_code_enc, driver FROM printers WHERE store_id=?', storeId);
+  const s = await getSettings(env.DB);
+  return {
+    printers: await Promise.all(ps.map(async (p) => ({ id: p.id, name: p.name, serial: p.serial, lanIp: p.lan_ip, driver: p.driver, accessCode: p.access_code_enc ? await decrypt(env.DATA_KEY, p.access_code_enc) : null }))),
+    clearance: s.qd18Clearance,
+    colors: (await import('@taiyue/shared')).COLORS,
+  };
+}
+
+export async function preparePayload(env: Env, t: TaskRow) {
+  const snap = JSON.parse(t.snapshot_json);
+  const s = await getSettings(env.DB);
+  let fonts: any[] = [];
+  if (snap.base) {
+    const ids = [...new Set((snap.base.design.layers as any[]).map((l) => l.font_id))];
+    fonts = await all(env.DB, `SELECT id, file_key AS key, sha256 FROM fonts WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids);
+  }
+  return {
+    taskId: t.id, taskNo: t.task_no, quantity: t.quantity, clearance: s.qd18Clearance,
+    handle: { stlKey: snap.handle.stlKey, color: t.handle_color, hex: colorById(t.handle_color)?.hex, material: colorById(t.handle_color)?.material },
+    base: snap.base ? { design: snap.base.design, color: t.base_color, hex: colorById(t.base_color!)?.hex, material: colorById(t.base_color!)?.material, text: sealText(snap.base.design) } : null,
+    fonts, uploadPrefix: `tasks/${t.id}/`,
+  };
+}
+
+/** QUEUED → PREPARING 并入队准备指令（并发上限 2） */
+export async function claimPrepare(env: Env, storeId: string) {
+  const busy = (await one<{ n: number }>(env.DB, "SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status='PREPARING'", storeId))?.n ?? 0;
+  const free = Math.max(0, 2 - busy);
+  if (!free) return 0;
+  const rows = await all<TaskRow>(env.DB, "SELECT * FROM print_tasks WHERE store_id=? AND status='QUEUED' ORDER BY queue_priority DESC, created_at ASC LIMIT ?", storeId, free);
+  let n = 0;
+  for (const t of rows) {
+    const payload = await preparePayload(env, t);
+    try {
+      await transition(env.DB, t, 'prepare', { type: 'SYSTEM' }, { note: '开始生成模型并切片', extra: [enqueueStmt(env.DB, 'task.prepare', payload, { taskId: t.id, dedupe: `prepare:${t.id}:${t.revision + 1}` })] });
+      n++;
+    } catch { /* 被并发改动，跳过 */ }
+  }
+  return n;
+}
+
+// ---------- 事件 ----------
+export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: string, msg: any): Promise<{ invalidate: { users?: string[]; roles?: string[]; keys: string[] } | null; reply?: any }> {
+  const db = env.DB;
+  const p = msg.payload ?? {};
+  switch (msg.type) {
+    case 'telemetry': return onTelemetry(env, storeId, p);
+    case 'command.ack': {
+      await db.prepare("UPDATE gateway_commands SET status=?, acked_at=?, error=? WHERE id=?").bind(p.ok ? 'ACKED' : 'FAILED', now(), p.error ?? null, p.commandId).run();
+      if (!p.ok) {
+        const cmd = await one<any>(db, 'SELECT * FROM gateway_commands WHERE id=?', p.commandId);
+        if (cmd?.type === 'printer.start' && cmd.task_id) {
+          const t = await loadTask(db, cmd.task_id);
+          if (t.status === 'STARTING') {
+            await transition(db, t, 'start_failed', { type: 'GATEWAY', id: gatewayId }, {
+              set: { failure_code: 'START_REJECTED', failure_detail: String(p.error ?? '').slice(0, 300) }, note: `打印机没有开始：${p.error ?? ''}`,
+              extra: [stmt(db, "UPDATE printers SET status=CASE WHEN maintenance=1 THEN 'MAINTENANCE' ELSE 'IDLE' END, current_task_id=NULL, updated_at=? WHERE id=? AND current_task_id=?", now(), t.printer_id, t.id),
+                ...(await adminNotifyStmts(db, storeId, `${t.task_no} 没能开始打印`, '/a/print?tab=problem'))],
+            });
+          }
+        }
+      }
+      return { invalidate: { roles: ['ADMIN'], keys: ['dispatch', 'tasks', 'printers'] } };
+    }
+    case 'task.prepared': {
+      const t = await loadTask(db, p.taskId);
+      if (t.status !== 'PREPARING') return { invalidate: null };
+      await transition(db, t, 'prepared', { type: 'GATEWAY', id: gatewayId }, {
+        set: { artifact_key: p.artifactKey, artifact_sha256: p.artifactSha256 ?? null, proof_key: p.proofKey ?? null, base_stl_key: p.baseStlKey ?? null, est_seconds: p.seconds ?? null, est_grams: p.grams ?? null },
+        note: '模型和打印文件都准备好了',
+        extra: [stmt(db, "UPDATE gateway_commands SET status='DONE' WHERE task_id=? AND type='task.prepare'", t.id)],
+      });
+      return { invalidate: { users: [t.student_id], roles: ['ADMIN'], keys: ['tasks', 'dispatch'] } };
+    }
+    case 'task.prepare_failed': {
+      const t = await loadTask(db, p.taskId);
+      if (t.status !== 'PREPARING') return { invalidate: null };
+      await transition(db, t, 'prepare_failed', { type: 'GATEWAY', id: gatewayId }, {
+        set: { failure_code: p.code ?? 'PREPARE_FAILED', failure_detail: String(p.detail ?? '').slice(0, 500) }, note: humanFailure(p.code ?? 'PREPARE_FAILED'),
+        extra: [stmt(db, "UPDATE gateway_commands SET status='FAILED', error=? WHERE task_id=? AND type='task.prepare'", String(p.detail ?? '').slice(0, 300), t.id),
+          ...(await adminNotifyStmts(db, storeId, `${t.task_no} 准备失败：${humanFailure(p.code)}`, '/a/print?tab=problem'))],
+      });
+      return { invalidate: { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'dispatch'] } };
+    }
+    case 'task.started': {
+      const t = await loadTask(db, p.taskId);
+      if (t.status !== 'STARTING') return { invalidate: null };
+      await transition(db, t, 'started', { type: 'GATEWAY', id: gatewayId }, {
+        set: { started_at: now(), captured: t.points_total > 0 ? 1 : 0 }, note: '打印机开始打印了',
+        extra: [...captureStmts(db, t), stmt(db, "UPDATE printers SET status='PRINTING', updated_at=? WHERE id=?", now(), t.printer_id),
+          stmt(db, "UPDATE gateway_commands SET status='DONE' WHERE task_id=? AND type='printer.start'", t.id),
+          notifyStmt(db, t.student_id, 'task', `开始打印：${itemLabel(t)}`, `/s/tasks/${t.id}`)],
+      });
+      return { invalidate: { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'wallet', 'dispatch', 'printers'] } };
+    }
+    case 'task.progress': {
+      const t = await one<TaskRow>(db, 'SELECT * FROM print_tasks WHERE id=?', p.taskId);
+      if (!t || !['PRINTING', 'PAUSED'].includes(t.status)) return { invalidate: null };
+      let st = t.status;
+      if (p.paused === true && t.status === 'PRINTING') st = await transition(db, t, 'pause', { type: 'GATEWAY', id: gatewayId }, { note: '暂停了' });
+      else if (p.paused === false && t.status === 'PAUSED') st = await transition(db, t, 'resume', { type: 'GATEWAY', id: gatewayId }, { note: '继续打印' });
+      await db.prepare('UPDATE print_tasks SET progress=?, remaining_min=?, updated_at=? WHERE id=?').bind(Math.max(0, Math.min(100, Math.round(p.progress ?? 0))), p.remainingMin ?? null, now(), t.id).run();
+      return { invalidate: { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: [`task:${t.id}`, ...(st !== t.status ? ['tasks'] : [])] } };
+    }
+    case 'task.finished': {
+      const t = await loadTask(db, p.taskId);
+      if (!['PRINTING', 'PAUSED'].includes(t.status)) return { invalidate: null };
+      const t2 = t.status === 'PAUSED' ? await loadTask(db, t.id).then(async (x) => { await transition(db, x, 'resume', { type: 'GATEWAY', id: gatewayId }); return loadTask(db, t.id); }) : t;
+      for (let i = 0; i < 5; i++) {
+        try {
+          await transition(db, t2, 'finish', { type: 'GATEWAY', id: gatewayId }, {
+            set: { finished_at: now(), progress: 100, remaining_min: 0, pickup_code: pickupCode() }, note: '打印完成，可以取了',
+            extra: [stmt(db, "UPDATE printers SET status=CASE WHEN maintenance=1 THEN 'MAINTENANCE' ELSE 'NEEDS_BED_CLEAR' END, needs_bed_clear=1, current_task_id=NULL, updated_at=? WHERE id=?", now(), t.printer_id),
+              notifyStmt(db, t.student_id, 'ready', `可以取了：${itemLabel(t)}`, `/s/tasks/${t.id}`),
+              ...(t.created_by !== t.student_id ? [notifyStmt(db, t.created_by, 'ready', `${itemLabel(t)} 打好了，可以发给学生`, '/t/handout')] : [])],
+          });
+          break;
+        } catch (e) { if (!/pickup_code|UNIQUE/.test(String((e as any)?.message))) throw e; }
+      }
+      return { invalidate: { users: [t.student_id, t.created_by], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'dispatch', 'printers', 'pickup'] } };
+    }
+    case 'task.failed': {
+      const t = await loadTask(db, p.taskId);
+      if (!['PRINTING', 'PAUSED'].includes(t.status)) return { invalidate: null };
+      await transition(db, t, 'fail', { type: 'GATEWAY', id: gatewayId }, {
+        set: { failure_code: p.code ?? 'PRINT_FAILED', failure_detail: String(p.detail ?? '').slice(0, 500) }, note: humanFailure(p.code ?? 'PRINT_FAILED'),
+        extra: [stmt(db, "UPDATE printers SET status=CASE WHEN maintenance=1 THEN 'MAINTENANCE' ELSE 'NEEDS_BED_CLEAR' END, needs_bed_clear=1, current_task_id=NULL, updated_at=? WHERE id=?", now(), t.printer_id),
+          ...(await adminNotifyStmts(db, storeId, `${t.task_no} 打印失败：${humanFailure(p.code)}`, '/a/print?tab=problem'))],
+      });
+      return { invalidate: { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'dispatch', 'printers'] } };
+    }
+    case 'model.validated': {
+      const m = await one<any>(db, 'SELECT id, status FROM models WHERE id=?', p.modelId);
+      if (!m || m.status !== 'VALIDATING') return { invalidate: null };
+      if (p.ok) {
+        await db.batch([stmt(db, "UPDATE models SET status='READY', handle_stl_key=?, size_x_mm=?, size_y_mm=?, size_z_mm=?, est_grams=?, est_seconds=?, adapter_version=?, invalid_reason=NULL, updated_at=? WHERE id=? AND status='VALIDATING'",
+          p.handleStlKey, p.size?.[0] ?? null, p.size?.[1] ?? null, p.size?.[2] ?? null, p.grams ?? null, p.seconds ?? null, p.adapterVersion ?? 'qd18-v1', now(), m.id),
+          stmt(db, "UPDATE gateway_commands SET status='DONE' WHERE model_id=? AND type='model.validate'", m.id)]);
+      } else {
+        await db.batch([stmt(db, "UPDATE models SET status='INVALID', invalid_reason=?, updated_at=? WHERE id=?", String(p.error ?? '').slice(0, 300), now(), m.id),
+          stmt(db, "UPDATE gateway_commands SET status='FAILED', error=? WHERE model_id=? AND type='model.validate'", String(p.error ?? '').slice(0, 300), m.id)]);
+      }
+      return { invalidate: { roles: ['ADMIN'], keys: ['models'] } };
+    }
+    case 'printer.test_result': return { invalidate: null, reply: null };
+    default: return { invalidate: null };
+  }
+}
+
+async function onTelemetry(env: Env, storeId: string, p: { printerId: string } & Telemetry & { online?: boolean }) {
+  const db = env.DB;
+  const pr = await one<any>(db, 'SELECT id, status, maintenance, needs_bed_clear, current_task_id FROM printers WHERE id=? AND store_id=?', p.printerId, storeId);
+  if (!pr) return { invalidate: null };
+  const severe = (p.hms ?? []).some((h) => h.severity === 'fatal' || h.severity === 'serious');
+  let status: string;
+  const gs = (p.gcodeState ?? '').toUpperCase();
+  if (p.online === false) status = 'OFFLINE';
+  else if (pr.maintenance) status = 'MAINTENANCE';
+  else if (severe) status = 'ERROR';
+  else if (gs === 'RUNNING' || gs === 'PREPARE') status = 'PRINTING';
+  else if (gs === 'PAUSE') status = 'PAUSED';
+  else if (pr.status === 'RESERVED') status = 'RESERVED';
+  else if (pr.needs_bed_clear) status = 'NEEDS_BED_CLEAR';
+  else if (pr.status === 'ERROR' && pr.current_task_id == null && !severe && ['IDLE', 'FINISH', 'FAILED', ''].includes(gs)) status = pr.needs_bed_clear ? 'NEEDS_BED_CLEAR' : 'IDLE';
+  else status = 'IDLE';
+  const { printerId, online, ...tel } = p;
+  await db.prepare('UPDATE printers SET status=?, telemetry_json=?, last_telemetry_at=?, updated_at=? WHERE id=?').bind(status, JSON.stringify(tel), now(), now(), pr.id).run();
+  return { invalidate: status !== pr.status ? { roles: ['ADMIN'], keys: ['printers', 'dispatch'] } : { roles: ['ADMIN'], keys: [`printer:${pr.id}`] } };
+}
+
+export { auditStmt, runBatch };
