@@ -220,7 +220,12 @@ try:
     rep = adm.ok('GET', '/admin/reports/summary')
     check(rep['kpi']['tasks'] >= 3 and rep['kpi']['granted'] >= 200, '数据看板来自真实数据')
     csv = adm.r('GET', '/admin/reports/export'); check(csv.status_code == 200 and '任务号' in csv.text, '导出表格')
+    adm.ok('POST', f'/admin/printers/{p1}/bed-clear')
+    (ROOT / '.e2e-accounts.json').write_text(json.dumps({'teacher': t['login'], 'teacherPwd': 'teacher-pass-1', 'student': f'S{suffix}1', 'studentPwd': 'student-pass-1',
+        'student2': f'S{suffix}2', 'studentPwd2': 'student-pass-2', 'handle': mid, 'p1': p1, 'p2': p2}, ensure_ascii=False))
     print(f'\n全部通过：{OK} 项')
 finally:
-    if not args.keep_gateway:
-        gwp.terminate()
+    gwp.terminate(); gwp.wait(10)
+    if args.keep_gateway:   # 给浏览器测试留一个正常的网关（不注入故障）
+        env.pop('TAIYUE_SIM_FAIL_AT', None)
+        subprocess.Popen([sys.executable, '-m', 'taiyue_gateway', 'run'], env=env, cwd=str(ROOT / 'gateway'), stdout=open('/tmp/taiyue-gateway.log', 'a'), stderr=subprocess.STDOUT, start_new_session=True)

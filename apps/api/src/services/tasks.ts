@@ -43,9 +43,9 @@ export async function transition(db: D1Database, t: TaskRow, ev: TaskEvent, acto
 }
 
 export const releaseStmts = (db: D1Database, t: TaskRow, actorId: string | null) =>
-  t.points_total > 0 ? ledgerStmts(db, t.student_id, 'RELEASE', t.points_total, { taskId: t.id, actorId, reason: `取消打印 ${t.task_no}`, key: `task:${t.id}:release` }) : [];
+  t.points_total > 0 ? ledgerStmts(db, t.student_id, 'RELEASE', t.points_total, { taskId: t.id, actorId, reason: `退回预留：${itemLabel(t)}`, key: `task:${t.id}:release` }) : [];
 export const captureStmts = (db: D1Database, t: TaskRow) =>
-  t.points_total > 0 ? ledgerStmts(db, t.student_id, 'CAPTURE', t.points_total, { taskId: t.id, reason: `打印 ${t.task_no}`, key: `task:${t.id}:capture` }) : [];
+  t.points_total > 0 ? ledgerStmts(db, t.student_id, 'CAPTURE', t.points_total, { taskId: t.id, reason: `打印${itemLabel(t)}`, key: `task:${t.id}:capture` }) : [];
 
 // ---------- 报价 ----------
 export interface PriceInput { handleModelId: string; baseDesignId?: string | null; quantity: number; studentId: string }
