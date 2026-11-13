@@ -17,3 +17,4 @@ __pycache__/
 apps/web/dist/
 .dev.vars
 gateway/var/
+.e2e-admin-totp
