@@ -1,0 +1,95 @@
+# 10 · 门店网关（Store Gateway）
+
+## 1. 职责
+
+| 职责 | 说明 |
+|---|---|
+| 连接云端 | 主动出站 WSS 连接门店 StoreHub；门店无需公网 IP 或端口映射 |
+| 印章生成 | 运行印章工坊引擎：校验设计、生成镜像 STL、校样 PNG、快接把手 |
+| 切片 | Bambu Studio CLI 生成 `.gcode.3mf`，回报克重与时长 |
+| 模型校验 | 新上传模型：读取尺寸、封闭性、试切片、推算单盘最大数量 |
+| 打印机控制 | P2S 局域网 MQTT 订阅状态、FTPS 上传文件、下发打印/暂停/继续/停止 |
+| 遥测上报 | 状态、进度、层数、剩余时间、温度、AMS 料盘、HMS 故障码 |
+
+网关**不做业务决策**：是否允许启动、扣不扣分都由 Worker 决定；网关只执行带签名指令并如实回报。
+
+## 2. 运行环境
+
+- 硬件：x86-64 迷你主机（≥ 4 核、8 GB 内存、128 GB SSD），有线接入与打印机同一局域网；UPS 推荐。
+- 系统：Ubuntu 24.04 LTS；网关以 systemd 服务 `taiyue-gateway` 运行，专用低权限用户。
+- 依赖：Python 3.13 虚拟环境（Pillow、numpy、shapely≥2、trimesh、mapbox-earcut、manifold3d、paho-mqtt、websockets、httpx）；Bambu Studio（固定版本 AppImage，headless 运行）。
+- 本地数据：`/var/lib/taiyue-gateway/`（SQLite 发件箱、字体缓存、切片配置、产物缓存，按 LRU 清理至 20 GB）。
+- 更新：网关启动时上报版本；新版本以签名包发布到 R2，管理员在后台点击「更新网关」后网关下载、校验签名、重启；失败自动回滚。
+
+## 3. 与云端的协议
+
+WebSocket 文本帧，JSON；每条消息带 `id`（ULID）、`type`、`ts`。云端指令另带 `commandId` 与 HMAC 签名（网关令牌派生密钥），网关拒绝签名不符或过期（> 60 s）指令。
+
+### 云 → 网关
+
+| type | 内容 | 网关动作 |
+|---|---|---|
+| `hello.ok` | 门店配置、打印机列表（含解密后的访问码）、切片配置版本 | 建立打印机连接 |
+| `task.prepare` | taskId、快照、字体 ID 列表、产物上传 URL | 生成/切片后上传，回 `task.prepared` 或 `task.prepare_failed` |
+| `model.validate` | modelId、源文件下载 URL、产物上传 URL | 回 `model.validated` |
+| `printer.start` | commandId、printerId、taskId、产物 URL、sha256、AMS 映射 | 下载校验 → FTPS 上传 → MQTT 打印 → 回 `command.ack`，运行后回 `task.started` |
+| `printer.pause` / `resume` / `stop` | commandId、printerId | 执行并回 `command.ack` |
+| `printer.test` | printerId 或临时连接参数 | 回型号、固件、在线状态 |
+| `gateway.update` | 版本、包 URL、签名 | 自更新 |
+
+### 网关 → 云
+
+| type | 内容 |
+|---|---|
+| `hello` | gatewayId、版本、各打印机连接状态、发件箱未送达数 |
+| `telemetry` | printerId、状态、gcode_state、进度、层、剩余分钟、温度、AMS、HMS、任务名；变化时立即发，空闲时每 10 s 心跳 |
+| `task.started` / `task.progress` / `task.finished` / `task.failed` | taskId、commandId、打印机原始状态摘要 |
+| `command.ack` | commandId、结果、错误 |
+
+所有网关 → 云事件先写本地 SQLite 发件箱，云端确认（`ack`）后删除；断线重连后按顺序补发。云端按 `id` 去重。
+
+## 4. 印章引擎移植（来自「印章工坊 · 篆书快接版」）
+
+保留：`core.py`（`validate`、`masks`、`impression`、`stamp_mesh`）、`templates.py`、`quickconnect.py`、`QD18-v1.scad`、接口说明与全部测试。删除：`web_app.py`（pywebview 桌面壳）、`ui.html`、Mac 构建脚本。
+
+需要的改造（只做这些）：
+
+1. **字体**：设计 JSON 的 `layers[].font` 从本机路径改为 `font_id`；新增 `resolve_font(font_id)` 从本地缓存取文件（缺失时用预签名 URL 下载并校验 SHA-256）。`validate` 中的 `Path(a['font']).is_file()` 改为字体 ID 存在性检查；删除系统字体扫描。
+2. **缺字检测**：新增 `missing_glyphs(design)`，用 fontTools 读取 cmap，返回缺字列表；`validate` 遇缺字报错「字体缺少：X」。
+3. **白文**：新增 `engraving: 'yang' | 'yin'`（默认 yang 兼容旧设计）。白文时印面浮雕 = 外形内缩边框后的区域 − 文字，即对 `ink` 在印面区域内反相，再走同样的镜像与挤出流程。
+4. **尺寸收窄**：产品层校验 20～60 mm（引擎保留 15～100 的硬限制）。
+5. **同盘把手**：任务含把手时，`for_print(handle(style))` 与印章 STL 作为同一 3MF 的两个对象交给切片器自动排布。
+6. **版本号**：引擎输出带 `engine_version`，写入任务快照，保证重打时可复现。
+7. **测试**：保留原 `test_core.py`、`test_templates.py`、`test_quickconnect.py`；新增白文、缺字、字体 ID、尺寸边界、同盘把手测试；黄金样例（固定设计 → STL 体积与包围盒、校样感知哈希）防回归。
+
+QD18-v1 接口尺寸不可缩放；三档配合偏置在门店实机试印后，把选定值写入 `settings.qd18_default_clearance`。
+
+## 5. 切片
+
+- 配置：P2S 机器配置、工艺配置（印章：0.12 mm 层高、细节优先；模型：0.2 mm 标准）、耗材配置（PLA、PETG，按颜色映射 AMS），存 R2 并版本化，网关缓存。
+- 命令：`bambu-studio --slice 0 --load-settings "machine.json;process.json" --load-filaments "filament.json" --allow-newer-file --export-3mf out.gcode.3mf in.3mf`，超时 10 分钟，单并发。
+- 校验：输出存在、可解压、含 `Metadata/plate_1.gcode`；读取克重与时长写回。
+- 失败：保存 Studio 日志到 R2，任务异常 `SLICE_FAILED`，便于排查。
+
+## 6. P2S 局域网驱动
+
+前置：打印机屏幕「设置 → 网络」开启 LAN Only Mode，重启后开启 Developer Mode；记录 IP（路由器保留）、序列号、8 位访问码。
+
+| 通道 | 参数 |
+|---|---|
+| MQTT | `mqtts://<ip>:8883`，用户名 `bblp`，密码 = 访问码；订阅 `device/<序列号>/report`，指令发 `device/<序列号>/request`；连接后发 `pushall` 拉全量状态 |
+| FTPS | 隐式 TLS，端口 990，用户 `bblp` / 访问码；上传到打印机存储根目录，文件名 `TY-<taskNo>.gcode.3mf` |
+| 证书 | 打印机为自签名证书：首次连接记录指纹（TOFU）并固定，指纹变化时拒绝连接并告警 |
+
+打印指令使用 `print.project_file`（指定 plate 1 的 gcode、文件 URL、`use_ams` 与 `ams_mapping`、校平开关），具体字段以选定固件版本**实机抓包验证**为准，写入驱动测试夹具。暂停/继续/停止分别为 `print.pause` / `print.resume` / `print.stop`。
+
+状态映射（以 `gcode_state` 为主）：`IDLE`→IDLE；`PREPARE`/`RUNNING`→PRINTING（准备期计入启动中）；`PAUSE`→PAUSED；`FINISH`→完成事件；`FAILED`→失败事件；HMS 严重级→ERROR。
+
+驱动接口 `PrinterDriver`：`connect / status / upload / start / pause / resume / stop / close`；另有 `SimulatedP2S` 实现供 CI 与 staging 使用。
+
+## 7. 安全
+
+- 网关令牌在后台生成、只显示一次，安装时写入 `/etc/taiyue-gateway/token`（权限 600）；可随时在后台轮换或吊销。
+- 只出站：WSS 443 到 Cloudflare，HTTPS 到 R2 预签名地址；局域网到打印机 8883/990。主机防火墙拒绝所有入站。
+- 访问码只在内存与加密本地配置中；日志脱敏。
+- 指令签名 + 过期时间 + `commandId` 去重，防止重放。

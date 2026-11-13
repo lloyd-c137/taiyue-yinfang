@@ -1,92 +1,43 @@
 {
-  "version": "0.1",
-  "mode": "mock-only",
-  "generated_date": "2026-11-05",
-  "timezone": "Asia/Shanghai",
-  "accounts": {
-    "admin": 1,
-    "teachers": 2,
-    "students": 12,
-    "classes": 2,
-    "demoAccounts": [
-      "admin@demo.local",
-      "teacher@demo.local",
-      "student@demo.local"
-    ]
-  },
-  "printers": [
-    {
-      "id": "P2S-01",
-      "model": "Bambu Lab P2S",
-      "kind": "mock",
-      "online": true,
-      "state": "IDLE",
-      "requiresBedClearancePerJob": true
-    }
-  ],
-  "catalog": {
-    "models": 12,
-    "categories": [
-      "印章",
-      "笔架",
-      "文房配件"
-    ],
-    "examplePricePoints": {
-      "template-seal": 120,
-      "calligraphy-rest": 80,
-      "decorative-box": 200
-    }
-  },
-  "seal": {
-    "shapes": [
-      "square",
-      "circle",
-      "ellipse"
-    ],
-    "supportedCharactersMin": 1,
-    "supportedCharactersMax": 4,
-    "sizesMm": [
-      20,
-      30,
-      40
-    ],
-    "engraving": [
-      "yang",
-      "yin"
-    ],
-    "exampleText": "山高水长",
-    "defaultQuotePoints": 120,
-    "shapeParameters": {
-      "squareCornerRadiusMm": {
-        "min": 0,
-        "max": 8
-      },
-      "ellipseWidthHeightRatio": {
-        "min": 0.5,
-        "max": 2
-      }
-    }
-  },
-  "studentWalletExample": {
-    "studentId": "demo-student-01",
-    "available": 260,
-    "held": 0
-  },
-  "mockScenarios": [
-    "print-complete",
-    "blocked-bed-not-cleared",
-    "blocked-offline",
-    "failed-after-start",
-    "cancel-before-start",
-    "bulk-pricing",
-    "grant-then-redeem"
-  ],
-  "reset": {
-    "deterministic": true,
-    "adminOnly": true
-  },
+  "version": "1.0",
+  "environment": "staging-only",
   "notes": [
-    "This file specifies demo seed requirements, not actual student data.",
-    "All sample users and print events must be fictional and generated in database migrations/seeds."
+    "只用于 dev / staging；生产环境禁止加载（迁移脚本检查环境变量后拒绝执行）。",
+    "全部人员与事件均为虚构。"
+  ],
+  "accounts": {
+    "admins": 2,
+    "teachers": 3,
+    "students": 30,
+    "classes": [
+      { "name": "周六篆刻班", "teacher": "teacher01", "students": 12 },
+      { "name": "周日楷书班", "teacher": "teacher02", "students": 10 },
+      { "name": "少儿启蒙班", "teacher": "teacher03", "students": 8 }
+    ],
+    "loginPattern": { "admin": "admin01", "teacher": "teacher01", "student": "S2026001" }
+  },
+  "wallets": { "studentInitialRange": [0, 600], "exampleStudent": { "login": "S2026001", "balance": 260, "held": 0 } },
+  "models": 12,
+  "fonts": ["演示用开源楷体（OFL）", "演示用开源宋体（OFL）"],
+  "printers": [
+    { "name": "P2S-SIM-01", "driver": "SimulatedP2S", "speedMultiplier": 60 },
+    { "name": "P2S-TEST", "driver": "LAN", "note": "staging 实机，可选" }
+  ],
+  "history": { "tasks": 40, "ledgerEntries": 200, "days": 30 },
+  "scenarios": [
+    "grant-then-submit",
+    "review-reject",
+    "seal-design-to-print",
+    "teacher-creates-task",
+    "start-blocked-bed-not-cleared",
+    "start-blocked-ams-mismatch",
+    "start-timeout",
+    "print-failed-reprint",
+    "print-failed-refund",
+    "cancel-before-start",
+    "cancel-request-while-printing",
+    "pickup-by-code",
+    "batch-pickup-by-teacher",
+    "bulk-price-change"
   ]
 }
