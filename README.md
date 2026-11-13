@@ -41,7 +41,8 @@ Cloudflare Workers ── D1 (业务数据) ── R2 (模型/字体/STL/封面)
 | 09 | [决策、开放问题与风险](docs/09-DECISIONS.md) | D-001～D-024、待定问题、风险矩阵 |
 | 10 | [门店网关](docs/10-STORE-GATEWAY.md) | 网关职责、协议、印章引擎移植、P2S 直连 |
 | 11 | [部署与运维](docs/11-OPERATIONS.md) | 环境、发布、备份、监控、安全与隐私 |
-| — | [页面设计稿（画布）](https://claude.ai/artifact/1wwxFq2GzT5ZK17a7zFrDt) | 设计语言 + 学生 8 页 + 老师 6 页 + 管理员 8 页 + 5 个可交互动效原型 |
+| 12 | [易用性审计](docs/12-UX-AUDIT.md) | 零学习成本标准 U1–U10、逐页问题与修正 |
+| — | [页面设计稿（画布）](https://claude.ai/artifact/1wwxFq2GzT5ZK17a7zFrDt) | V1.1 零学习成本版：原则 + 设计语言 + 学生 10 页 + 老师 5 页 + 管理员 10 页 + 5 个可交互动效原型（生成器源码在 `design/canvas-generator/`） |
 | — | [上线初始配置](data/initial-config.json) | 门店、打印机、价格规则、取件设置的初始值 |
 | — | [预发环境演示数据](data/demo-seed-spec.json) | 仅 staging 使用的虚构数据规格 |
 
