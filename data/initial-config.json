@@ -1,0 +1,123 @@
+{
+  "version": "1.0",
+  "purpose": "生产环境上线时写入 settings / pricing_rules / stores / reason_templates 的初始值；上线前由门店确认并修改。",
+  "store": {
+    "name": "太悦书法",
+    "timezone": "Asia/Shanghai",
+    "pickupLocation": "前台取件柜",
+    "pickupHours": "周二至周日 09:00–20:00",
+    "printStartWindow": {
+      "from": "09:00",
+      "to": "20:00"
+    }
+  },
+  "settings": {
+    "reviewMode": "THRESHOLD",
+    "reviewThresholdPoints": 300,
+    "teacherCreatedTasksSkipReview": true,
+    "teacherDailyGrantLimit": 2000,
+    "teacherSingleGrantMax": 500,
+    "maxQuantityPerTask": 8,
+    "pickupReminderDays": 14,
+    "startTimeoutSeconds": 120,
+    "prepareTimeoutMinutes": 15,
+    "telemetryFreshSeconds": 10,
+    "gatewayOfflineAlertSeconds": 120,
+    "qd18DefaultClearanceMm": 0.3,
+    "allowBaseOnlyTasks": false
+  },
+  "pricingRule": {
+    "version": 1,
+    "handle": {
+      "basePoints": 10,
+      "note": "每个把手模型可单独设积分；未设置时 = basePoints + 克重 × 材料单价"
+    },
+    "base": {
+      "basePoints": 20,
+      "sizeSurcharge": [
+        {
+          "maxSideMm": 45,
+          "points": 0
+        },
+        {
+          "maxSideMm": 60,
+          "points": 20
+        }
+      ]
+    },
+    "materialPointsPerGram": {
+      "PLA": 2,
+      "PETG": 3
+    },
+    "rounding": "ceil",
+    "formula": "(把手积分 + 底座积分[如有]) × 套数；底座积分 = ceil(base.basePoints + 克重 × 材料单价 + 尺寸附加)"
+  },
+  "printers": [
+    {
+      "name": "P2S-01",
+      "model": "Bambu Lab P2S",
+      "connection": "LAN_DEVELOPER_MODE",
+      "lanIp": "待填写（路由器 DHCP 保留）",
+      "serial": "待填写",
+      "accessCode": "在后台录入，加密存储，不写入本文件"
+    }
+  ],
+  "materials": [
+    {
+      "material": "PLA",
+      "colors": [
+        "朱红",
+        "墨黑",
+        "象牙白",
+        "竹青"
+      ]
+    },
+    {
+      "material": "PETG",
+      "colors": [
+        "墨黑",
+        "透明"
+      ]
+    }
+  ],
+  "reasonTemplates": {
+    "ADD": [
+      {
+        "label": "课堂表现好",
+        "defaultAmount": 10
+      },
+      {
+        "label": "作业完成",
+        "defaultAmount": 5
+      },
+      {
+        "label": "书写进步",
+        "defaultAmount": 20
+      },
+      {
+        "label": "作品获奖",
+        "defaultAmount": 50
+      }
+    ],
+    "DEDUCT": [
+      {
+        "label": "未完成作业",
+        "defaultAmount": 5
+      },
+      {
+        "label": "课堂纪律",
+        "defaultAmount": 5
+      }
+    ]
+  },
+  "modelCategories": [
+    "动物",
+    "交通",
+    "经典"
+  ],
+  "presetHandles": [
+    "圆柱把手（经典）",
+    "方柱把手（经典）",
+    "蘑菇把手（经典）"
+  ]
+}
