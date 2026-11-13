@@ -43,7 +43,7 @@ Cloudflare Workers ── D1 (业务数据) ── R2 (模型/字体/STL/封面)
 | 11 | [部署与运维](docs/11-OPERATIONS.md) | 环境、发布、备份、监控、安全与隐私 |
 | 12 | [易用性审计](docs/12-UX-AUDIT.md) | 零学习成本标准 U1–U10、逐页问题与修正 |
 | 13 | [产品结构](docs/13-PRODUCT-STRUCTURE.md) | 玩具把手（必选）+ 印章底座（可选），卡槽互换、制造与定价 |
-| — | [页面设计稿（画布）](https://claude.ai/artifact/1wwxFq2GzT5ZK17a7zFrDt) | V1.1 零学习成本版：原则 + 设计语言 + 学生 10 页 + 老师 5 页 + 管理员 10 页 + 5 个可交互动效原型（生成器源码在 `design/canvas-generator/`） |
+| — | [页面设计稿（画布）](https://claude.ai/artifact/1wwxFq2GzT5ZK17a7zFrDt) | V1.2：原则 + 产品结构图 + 设计语言 + 学生 10 页 + 老师 5 页 + 管理员 10 页 + 5 个可交互动效原型（生成器源码在 `design/canvas-generator/`） |
 | — | [上线初始配置](data/initial-config.json) | 门店、打印机、价格规则、取件设置的初始值 |
 | — | [预发环境演示数据](data/demo-seed-spec.json) | 仅 staging 使用的虚构数据规格 |
 
