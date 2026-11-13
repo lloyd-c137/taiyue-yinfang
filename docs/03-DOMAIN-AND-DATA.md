@@ -50,7 +50,7 @@
 
 | 表 | 关键字段 |
 |---|---|
-| `models` | id, title, category, description, status(`DRAFT`/`VALIDATING`/`READY`/`LISTED`/`UNLISTED`/`INVALID`), source_r2_key, source_sha256, cover_r2_keys(JSON), size_x/y/z_mm, est_grams, est_seconds, max_per_plate, base_points(可空=按规则算), license_note, created_by, version |
+| `models` | id, kind(`HANDLE`), title, category, description, adapter_version, adapter_applied_at, status(`DRAFT`/`VALIDATING`/`READY`/`LISTED`/`UNLISTED`/`INVALID`), source_r2_key, source_sha256, cover_r2_keys(JSON), size_x/y/z_mm, est_grams, est_seconds, max_per_plate, base_points(可空=按规则算), license_note, created_by, version |
 | `model_profiles` | id, model_id, material(`PLA`/`PETG`), colors_allowed(JSON), sliced_r2_key, est_grams, est_seconds, printer_model | 每个模型的可选打印方案，上传后由网关试切片生成 |
 | `pricing_rules` | id, version, rules_json, active_from, created_by | 只增不改；当前生效 = 最大 version |
 | `model_price_changes` | id, model_id, from_points, to_points, rule_version, actor_id, batch_id, created_at | 价格审计 |
@@ -61,7 +61,7 @@
 
 | 表 | 关键字段 | 约束 |
 |---|---|---|
-| `print_tasks` | id, task_no, store_id, student_id, created_by, created_by_role, item_type(`MODEL`/`SEAL`), model_id, model_profile_id, seal_design_id, snapshot_json(物品+参数+设计快照), material, color, with_handle, quantity, points_total, rule_version, status, review_required, reviewed_by, reviewed_at, reject_reason, queue_priority, printer_id, artifact_r2_key(切片产物), proof_r2_key(校样), est_seconds, progress, started_at, finished_at, picked_up_at, picked_up_by, pickup_code, cancel_requested_at, cancel_reason, failure_code, failure_detail, resolution(`REPRINTED`/`REFUNDED`/`CLOSED`), reprint_of, revision, created_at, updated_at | `CHECK(quantity BETWEEN 1 AND 8)`；`UNIQUE(store_id, pickup_code) WHERE status='COMPLETED'`（部分索引） |
+| `print_tasks` | id, task_no, store_id, student_id, created_by, created_by_role, handle_model_id(非空), handle_color, base_design_id(可空), base_color, snapshot_json(把手版本+底座设计快照), quantity(套数), handle_points, base_points, points_total, rule_version, status, review_required, reviewed_by, reviewed_at, reject_reason, queue_priority, printer_id, artifact_r2_key(切片产物), proof_r2_key(校样), est_seconds, progress, started_at, finished_at, picked_up_at, picked_up_by, pickup_code, cancel_requested_at, cancel_reason, failure_code, failure_detail, resolution(`REPRINTED`/`REFUNDED`/`CLOSED`), reprint_of, revision, created_at, updated_at | `CHECK(quantity BETWEEN 1 AND 8)`；`CHECK((base_design_id IS NULL) = (base_color IS NULL))`（结构见 13）；`UNIQUE(store_id, pickup_code) WHERE status='COMPLETED'`（部分索引） |
 | `task_events` | id, task_id, from_status, to_status, actor_type(`USER`/`GATEWAY`/`SYSTEM`), actor_id, note, payload_json, created_at | 时间线来源，只插入 |
 | `issues` | id, task_id, reporter_id, type, description, photo_r2_keys, status(`OPEN`/`RESOLVED`), resolution_note, resolved_by, created_at | |
 | `printers` | id, store_id, gateway_id, name, model, serial, lan_ip, access_code_enc, status, maintenance, current_task_id, ams_json, telemetry_json, last_telemetry_at, bed_clear_confirmed_at, bed_clear_confirmed_by | `UNIQUE(serial)`；`UNIQUE(current_task_id)` |

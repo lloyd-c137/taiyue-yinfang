@@ -6,7 +6,10 @@
     "timezone": "Asia/Shanghai",
     "pickupLocation": "前台取件柜",
     "pickupHours": "周二至周日 09:00–20:00",
-    "printStartWindow": { "from": "09:00", "to": "20:00" }
+    "printStartWindow": {
+      "from": "09:00",
+      "to": "20:00"
+    }
   },
   "settings": {
     "reviewMode": "THRESHOLD",
@@ -20,20 +23,34 @@
     "prepareTimeoutMinutes": 15,
     "telemetryFreshSeconds": 10,
     "gatewayOfflineAlertSeconds": 120,
-    "qd18DefaultClearanceMm": 0.3
+    "qd18DefaultClearanceMm": 0.3,
+    "allowBaseOnlyTasks": false
   },
   "pricingRule": {
     "version": 1,
-    "basePoints": 20,
-    "materialPointsPerGram": { "PLA": 2, "PETG": 3 },
-    "handlePoints": { "round": 30, "square": 30, "mushroom": 40 },
-    "sealSizeSurcharge": [
-      { "maxSideMm": 30, "points": 0 },
-      { "maxSideMm": 45, "points": 20 },
-      { "maxSideMm": 60, "points": 40 }
-    ],
+    "handle": {
+      "basePoints": 10,
+      "note": "每个把手模型可单独设积分；未设置时 = basePoints + 克重 × 材料单价"
+    },
+    "base": {
+      "basePoints": 20,
+      "sizeSurcharge": [
+        {
+          "maxSideMm": 45,
+          "points": 0
+        },
+        {
+          "maxSideMm": 60,
+          "points": 20
+        }
+      ]
+    },
+    "materialPointsPerGram": {
+      "PLA": 2,
+      "PETG": 3
+    },
     "rounding": "ceil",
-    "formula": "ceil(basePoints + grams * materialPointsPerGram[material] + handle + sizeSurcharge) * quantity；模型若设置了 base_points 则以其替换 basePoints + 材料部分"
+    "formula": "(把手积分 + 底座积分[如有]) × 套数；底座积分 = ceil(base.basePoints + 克重 × 材料单价 + 尺寸附加)"
   },
   "printers": [
     {
@@ -46,20 +63,61 @@
     }
   ],
   "materials": [
-    { "material": "PLA", "colors": ["朱红", "墨黑", "象牙白", "竹青"] },
-    { "material": "PETG", "colors": ["墨黑", "透明"] }
+    {
+      "material": "PLA",
+      "colors": [
+        "朱红",
+        "墨黑",
+        "象牙白",
+        "竹青"
+      ]
+    },
+    {
+      "material": "PETG",
+      "colors": [
+        "墨黑",
+        "透明"
+      ]
+    }
   ],
   "reasonTemplates": {
     "ADD": [
-      { "label": "课堂表现好", "defaultAmount": 10 },
-      { "label": "作业完成", "defaultAmount": 5 },
-      { "label": "书写进步", "defaultAmount": 20 },
-      { "label": "作品获奖", "defaultAmount": 50 }
+      {
+        "label": "课堂表现好",
+        "defaultAmount": 10
+      },
+      {
+        "label": "作业完成",
+        "defaultAmount": 5
+      },
+      {
+        "label": "书写进步",
+        "defaultAmount": 20
+      },
+      {
+        "label": "作品获奖",
+        "defaultAmount": 50
+      }
     ],
     "DEDUCT": [
-      { "label": "未完成作业", "defaultAmount": 5 },
-      { "label": "课堂纪律", "defaultAmount": 5 }
+      {
+        "label": "未完成作业",
+        "defaultAmount": 5
+      },
+      {
+        "label": "课堂纪律",
+        "defaultAmount": 5
+      }
     ]
   },
-  "modelCategories": ["印章", "印章把手", "笔架", "镇纸", "文房配件"]
+  "modelCategories": [
+    "动物",
+    "交通",
+    "经典"
+  ],
+  "presetHandles": [
+    "圆柱把手（经典）",
+    "方柱把手（经典）",
+    "蘑菇把手（经典）"
+  ]
 }

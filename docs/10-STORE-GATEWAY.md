@@ -31,7 +31,7 @@ WebSocket 文本帧，JSON；每条消息带 `id`（ULID）、`type`、`ts`。�
 |---|---|---|
 | `hello.ok` | 门店配置、打印机列表（含解密后的访问码）、切片配置版本 | 建立打印机连接 |
 | `task.prepare` | taskId、快照、字体 ID 列表、产物上传 URL | 生成/切片后上传，回 `task.prepared` 或 `task.prepare_failed` |
-| `model.validate` | modelId、源文件下载 URL、产物上传 URL | 回 `model.validated` |
+| `model.validate` | modelId、源文件下载 URL、产物上传 URL | 加装卡扣 → 校验 → 试切片，回 `model.validated`（含加装后 STL） |
 | `printer.start` | commandId、printerId、taskId、产物 URL、sha256、AMS 映射 | 下载校验 → FTPS 上传 → MQTT 打印 → 回 `command.ack`，运行后回 `task.started` |
 | `printer.pause` / `resume` / `stop` | commandId、printerId | 执行并回 `command.ack` |
 | `printer.test` | printerId 或临时连接参数 | 回型号、固件、在线状态 |
@@ -58,7 +58,7 @@ WebSocket 文本帧，JSON；每条消息带 `id`（ULID）、`type`、`ts`。�
 2. **缺字检测**：新增 `missing_glyphs(design)`，用 fontTools 读取 cmap，返回缺字列表；`validate` 遇缺字报错「字体缺少：X」。
 3. **白文**：新增 `engraving: 'yang' | 'yin'`（默认 yang 兼容旧设计）。白文时印面浮雕 = 外形内缩边框后的区域 − 文字，即对 `ink` 在印面区域内反相，再走同样的镜像与挤出流程。
 4. **尺寸收窄**：产品层校验 20～60 mm（引擎保留 15～100 的硬限制）。
-5. **同盘把手**：任务含把手时，`for_print(handle(style))` 与印章 STL 作为同一 3MF 的两个对象交给切片器自动排布。
+5. **玩具把手加装卡扣**：新增 `attach_adapter(body_mesh)`：识别造型底部平面，将 `adapter()` 安装面中心对准，向造型内重叠 0.20 mm 后实体并集；校验单一实体、封闭、接口保留区未被占用、底面覆盖安装面。把手与底座作为同一 3MF 的两个对象交给切片器排布并各自绑定料槽（见 13 §4）。原圆柱/方柱/蘑菇三款作为基础把手预置进把手库。
 6. **版本号**：引擎输出带 `engine_version`，写入任务快照，保证重打时可复现。
 7. **测试**：保留原 `test_core.py`、`test_templates.py`、`test_quickconnect.py`；新增白文、缺字、字体 ID、尺寸边界、同盘把手测试；黄金样例（固定设计 → STL 体积与包围盒、校样感知哈希）防回归。
 
