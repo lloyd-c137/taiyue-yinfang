@@ -211,43 +211,10 @@ function Glance({ label, value, icon }: { label: string; value: any; icon: strin
 function AddPrinter() {
   const { t } = useTranslation('tech');
   const navigate = useNavigate();
-  const { data: gateways, reload: reloadGateways } = useLoad<any>('/gateways');
-  const [form, setForm] = useState({ name: 'P2S-01', gatewayId: '', lanIp: '172.10.19.69', serial: '22E8BJ680702271', accessCode: '' });
-  const [pairingCode, setPairingCode] = useState(''), [pairingExpiresAt, setPairingExpiresAt] = useState('');
+  const [form, setForm] = useState({ lanIp: '172.10.19.69', serial: '22E8BJ680702271', accessCode: '' });
   const [printerId, setPrinterId] = useState(''), [test, setTest] = useState<any>(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
-  const activeGateway = gateways?.items?.find((gateway: any) => gateway.online && gateway.nodeCompatible) ?? null;
-  useEffect(() => { if (activeGateway?.id && form.gatewayId !== activeGateway.id) setForm((x) => ({ ...x, gatewayId: activeGateway.id })); }, [activeGateway?.id, form.gatewayId]);
-  useEffect(() => {
-    if (!pairingCode || activeGateway) return;
-    const timer = window.setInterval(() => void reloadGateways(), 2000);
-    return () => clearInterval(timer);
-  }, [pairingCode, activeGateway, reloadGateways]);
-  useEffect(() => {
-    if (!pairingExpiresAt) return;
-    const timer = window.setTimeout(() => { setPairingCode(''); setPairingExpiresAt(''); }, Math.max(0, Date.parse(pairingExpiresAt) - Date.now()));
-    return () => clearTimeout(timer);
-  }, [pairingExpiresAt]);
-  useEffect(() => { if (activeGateway && pairingCode) { setPairingCode(''); setPairingExpiresAt(''); setNotice(t('gatewayOnline')); } }, [activeGateway, pairingCode, t]);
-  async function createPairing() {
-    setBusy(true); setError(''); setNotice('');
-    try {
-      const result = await request<any>('/gateway-pairings', { method: 'POST', body: JSON.stringify({}) });
-      setPairingCode(result.code); setPairingExpiresAt(result.expiresAt);
-    } catch (e) { setError(e instanceof Error ? e.message : t('testFailed')); }
-    finally { setBusy(false); }
-  }
-  async function save(): Promise<string> {
-    setBusy(true); setError(''); setNotice('');
-    try {
-      const result = await request<any>('/devices', { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: JSON.stringify({ ...form, model: 'Bambu Lab P2S' }) });
-      setPrinterId(result.id); setForm((x) => ({ ...x, accessCode: '' })); setNotice(t('configSaved')); return result.id;
-    } catch (e) { setError(e instanceof Error ? e.message : t('testFailed')); }
-    finally { setBusy(false); }
-    return '';
-  }
-  async function runTest(idToTest = printerId) {
+  async function runTest(idToTest: string) {
     if (!idToTest) return false;
-    setBusy(true); setError(''); setNotice('');
     let passed = false;
     try {
       const started = await request<any>(`/devices/${encodeURIComponent(idToTest)}/test-connection`, { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: '{}' });
@@ -263,49 +230,54 @@ function AddPrinter() {
         }
       }
     } catch (e) { setError(e instanceof Error ? e.message : t('testFailed')); }
-    finally { setBusy(false); }
     return passed;
   }
-  async function activate(idToActivate = printerId) {
-    if (!idToActivate) return false;
-    setBusy(true); setError('');
-    try { await request(`/devices/${encodeURIComponent(idToActivate)}/activate`, { method: 'POST', body: '{}' }); setNotice(t('activationConnected')); return true; }
-    catch (e) { setError(e instanceof Error ? e.message : t('testFailed')); }
-    finally { setBusy(false); }
-    return false;
-  }
   async function connectPrinter() {
-    if (!activeGateway) { setError(t('gatewayRequired')); return; }
-    const idToTest = printerId || await save();
-    if (!idToTest) return;
-    if (await runTest(idToTest)) {
-      if (await activate(idToTest)) navigate(`/tech/devices/${encodeURIComponent(idToTest)}`);
-    }
+    if (busy) return;
+    setBusy(true); setError(''); setNotice(''); setTest(null);
+    try {
+      let local: any;
+      try {
+        const response = await fetch('http://localhost:8788/bootstrap', { headers: { 'x-taiyue-bootstrap': '1' }, cache: 'no-store', signal: AbortSignal.timeout(2500) });
+        if (!response.ok) throw new Error();
+        local = await response.json();
+      } catch { throw new Error(t('connectorUnavailable')); }
+      const created = await request<any>('/devices/connect', { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: JSON.stringify({ ...form, ...local, ...(printerId ? { printerId } : {}) }) });
+      const activePrinterId = created.printerId, activeGatewayId = created.gatewayId;
+      setPrinterId(activePrinterId);
+      const delivered = await fetch('http://localhost:8788/bootstrap/complete', { method: 'POST', headers: { 'content-type': 'application/json', 'x-taiyue-bootstrap': '1' }, body: JSON.stringify({ challenge: local.challenge, credentialEnvelope: created.credentialEnvelope }), cache: 'no-store', signal: AbortSignal.timeout(5000) });
+      if (!delivered.ok) throw new Error(t('connectorBootstrapFailed'));
+      setNotice(t('connectingPrinter'));
+      const deadline = Date.now() + 25_000;
+      let gatewayReady = false;
+      while (Date.now() < deadline) {
+        const gateways = await request<any>('/gateways');
+        gatewayReady = gateways.items?.some((g: any) => g.id === activeGatewayId && g.online && g.nodeCompatible);
+        if (gatewayReady) break;
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      }
+      if (!gatewayReady) throw new Error(t('gatewayConnectionTimeout'));
+      if (!await runTest(activePrinterId)) return;
+      await request(`/devices/${encodeURIComponent(activePrinterId)}/activate`, { method: 'POST', body: '{}' });
+      setNotice(t('activationConnected'));
+      setForm((x) => ({ ...x, accessCode: '' }));
+      navigate(`/tech/devices/${encodeURIComponent(activePrinterId)}`);
+    } catch (e) { setError(e instanceof Error ? e.message : t('testFailed')); }
+    finally { setBusy(false); }
   }
   const diagnostic = (key: string) => test?.[key] ?? 'NOT TESTED';
-  const connectorCommand = 'TAIYUE_API_URL=http://localhost:8787 TAIYUE_P2S_ALLOWED_IPS=172.10.19.69 npm --prefix tools/p2s-connection run gateway-node';
   return <>
     <PageTitle title={t('addPrinter')} subtitle={t('p2sOnly')} />
     <Panel title={t('configuration')} subtitle={t('serialHelp')} className="tc-add-printer">
-      {!activeGateway && <div className="tc-inline-alert">
-        <b>{t('gatewayRequired')}</b><p>{t('gatewayPairHelp')}</p>
-        {pairingCode ? <div className="tc-pairing-code"><span>{t('pairingCode')}</span><code>{pairingCode}</code><small>{t('pairingExpires')}: {fmtDate(pairingExpiresAt)}</small><pre>{connectorCommand}</pre></div> : <button className="tc-button" disabled={busy} onClick={() => void createPairing()}>{t('createPairing')}</button>}
-      </div>}
-      {activeGateway && <div className="tc-success-line">{t('gatewayOnline')}: {activeGateway.name} · {fmtDate(activeGateway.last_seen_at)}</div>}
       <div className="tc-printer-form">
-        <label>{t('name')}<input value={form.name} placeholder={t('enterName')} onChange={(e) => setForm({ ...form, name: e.target.value })} disabled={!!printerId} /></label>
-        <label>{t('model')}<input value="Bambu Lab P2S" readOnly /></label>
-        <label>{t('store')}<input value="main" readOnly /></label>
-        <label>{t('gateway')}<input value={activeGateway?.name ?? t('noGateway')} readOnly /></label>
-        <label>{t('lanIp')}<input inputMode="decimal" value={form.lanIp} placeholder="192.168.1.20" onChange={(e) => setForm({ ...form, lanIp: e.target.value })} disabled={!!printerId} /></label>
-        <label>{t('serial')}<input autoCapitalize="characters" value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} disabled={!!printerId} /></label>
-        <label className="tc-form-wide">{t('accessCode')}<input type="password" autoComplete="new-password" value={form.accessCode} onChange={(e) => setForm({ ...form, accessCode: e.target.value })} disabled={!!printerId} /></label>
+        <label>{t('lanIp')}<input inputMode="decimal" value={form.lanIp} placeholder="192.168.1.20" onChange={(e) => setForm({ ...form, lanIp: e.target.value })} disabled={busy} /></label>
+        <label>{t('serial')}<input autoCapitalize="characters" value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} disabled={busy} /></label>
+        <label className="tc-form-wide">{t('accessCode')}<input type="password" autoComplete="new-password" value={form.accessCode} onChange={(e) => setForm({ ...form, accessCode: e.target.value })} disabled={busy} /></label>
         <small className="tc-form-wide">{t('accessCodeHint')}</small>
       </div>
       {error && <div className="tc-error-line" role="alert">{error}</div>}{notice && <div className="tc-success-line" role="status">{notice}</div>}
       <div className="tc-command-buttons">
-        <button className="tc-button primary" disabled={busy || !activeGateway || !form.name || !form.lanIp || !form.serial || (!printerId && !form.accessCode)} onClick={() => void connectPrinter()}>{printerId ? t('testConnection') : t('connectPrinter')}</button>
-        <Link className="tc-button" to="/tech/devices">{t('cancel')}</Link>
+        <button className="tc-button primary" disabled={busy || !form.lanIp || !form.serial || !form.accessCode} onClick={() => void connectPrinter()}>{busy ? t('connectingPrinter') : t('connectPrinter')}</button>
       </div>
       {(printerId || test) && <div className="tc-probe-results"><b>{test?.status ?? t('notTested')}</b><div className="tc-probe-grid">{[['network_result', t('network')], ['tls_result', t('tlsIdentity')], ['identity_result', t('serial')], ['mqtt_auth_result', t('mqttAuth')], ['subscribe_result', t('subscribe')], ['telemetry_result', t('status')]].map(([key, label]) => <span key={key}>{label}<b>{diagnostic(key)}</b></span>)}</div>{test?.error_code && <code>{test.error_code}</code>}</div>}
     </Panel>

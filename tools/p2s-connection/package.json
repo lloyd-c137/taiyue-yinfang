@@ -1,12 +1,12 @@
 {
-  "name": "p2s-connection-test",
+  "name": "@taiyue/p2s-connection",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "node index.mjs",
     "gateway": "node gateway.mjs",
     "gateway-node": "node node-gateway.mjs",
-    "check": "node --check index.mjs && node --check config.mjs && node --check client.mjs && node --check gateway.mjs && node --check node-gateway.mjs"
+    "check": "node --check index.mjs && node --check config.mjs && node --check client.mjs && node --check gateway.mjs && node --check node-gateway.mjs && node --check dev-lan.mjs"
   },
   "dependencies": {
     "mqtt": "^5.14.1",

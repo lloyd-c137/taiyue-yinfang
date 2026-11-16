@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { Env, ApiError, all, auditStmt, id, now, one, stmt, sameOriginRequest } from '../lib/core';
-import { randomToken, sha256Hex, verifyPassword, encrypt } from '../lib/crypto';
+import { b64, randomToken, sha256Hex, verifyPassword, encrypt, hmacHex, unb64 } from '../lib/crypto';
 import { hubCall, kick } from '../lib/hub';
 
 type H = { Bindings: Env; Variables: { techOwner: { id: string; login: string; displayName: string; sessionId: string } } };
@@ -102,6 +102,15 @@ tech.post('/auth/logout', async (c) => {
   return c.json({ ok: true });
 });
 tech.use('*', requireTech);
+
+async function sealGatewayCredential(publicKeyB64Url: string, bundle: unknown) {
+  if (!/^[A-Za-z0-9_-]{300,1000}$/.test(publicKeyB64Url)) throw new ApiError(400, 'CONNECTOR_KEY_INVALID', '本机 Connector 密钥无效');
+  const standard = publicKeyB64Url.replace(/-/g, '+').replace(/_/g, '/');
+  const spki = unb64(standard + '='.repeat((4 - standard.length % 4) % 4));
+  const key = await crypto.subtle.importKey('spki', spki, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
+  const sealed = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, key, new TextEncoder().encode(JSON.stringify(bundle)));
+  return b64(sealed);
+}
 
 tech.put('/auth/locale', async (c) => {
   if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
@@ -209,8 +218,7 @@ function validP2SIp(ip: unknown, allowedPublic: string | undefined): ip is strin
   if (typeof ip !== 'string') return false;
   const a = ip.split('.').map(Number);
   if (a.length !== 4 || a.some((n, i) => !/^\d{1,3}$/.test(ip.split('.')[i]) || n < 0 || n > 255)) return false;
-  const privateV4 = a[0] === 10 || a[0] === 192 && a[1] === 168 || a[0] === 172 && a[1] >= 16 && a[1] <= 31;
-  return privateV4 || (allowedPublic ?? '').split(',').map((x) => x.trim()).includes(ip);
+  return (allowedPublic ?? '').split(',').map((x) => x.trim()).includes(ip);
 }
 async function assignedGatewayOnline(db: D1Database, gatewayId: string | null | undefined) {
   if (!gatewayId) return false;
@@ -228,30 +236,51 @@ tech.get('/gateways', async (c) => {
   return c.json({ items: items.map((item) => ({ ...item, nodeCompatible: String(item.version ?? '').startsWith('node-p2s-connector/'), online: !!item.last_seen_at && Date.now() - Date.parse(item.last_seen_at) < 30_000 })) });
 });
 
-tech.post('/gateway-pairings', async (c) => {
+tech.post('/devices/connect', async (c) => {
   if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
-  const body = await c.req.json<any>().catch(() => null);
-  if (!body || Object.keys(body).some((key) => key !== 'name') || (body.name !== undefined && (typeof body.name !== 'string' || body.name.length > 80))) {
-    return jsonError(400, 'INVALID_GATEWAY_CONFIG', '网关名称格式不正确');
+  const b = await c.req.json<any>().catch(() => null);
+  const fields = ['lanIp', 'serial', 'accessCode', 'connectorId', 'connectorChallenge', 'connectorPublicKey'];
+  const allowedFields = [...fields, 'printerId'];
+  if (!b || Object.keys(b).some((key) => !allowedFields.includes(key)) || fields.some((key) => typeof b[key] !== 'string') ||
+      !/^[A-Za-z0-9]{10,32}$/.test(b.serial) || !validP2SIp(b.lanIp, c.env.P2S_ALLOWED_PUBLIC_IPS) ||
+      !b.accessCode || b.accessCode.length > 64 || !/^[0-9a-f-]{36}$/i.test(b.connectorId) || !/^[A-Za-z0-9_-]{32,64}$/.test(b.connectorChallenge)) {
+    return jsonError(400, 'INVALID_PRINTER_CONFIG', 'P2S 地址、序列号或访问码格式不正确；目标 IP 必须在服务端允许列表中');
   }
-  const storeId = c.env.STORE_ID;
-  const online = await one<any>(c.env.DB, "SELECT id,name FROM gateways WHERE store_id=? AND revoked_at IS NULL AND last_seen_at>? ORDER BY last_seen_at DESC LIMIT 1", storeId, new Date(Date.now() - 30_000).toISOString());
-  if (online) return c.json({ code: 'GATEWAY_ALREADY_ONLINE', gateway: online }, 409);
-  await c.env.DB.prepare('DELETE FROM gateway_pairings WHERE store_id=? AND used_at IS NULL AND expires_at<=?').bind(storeId, now()).run();
-  const pending = await one<any>(c.env.DB, 'SELECT id,expires_at FROM gateway_pairings WHERE store_id=? AND used_at IS NULL AND expires_at>? LIMIT 1', storeId, now());
-  if (pending) return jsonError(409, 'GATEWAY_PAIRING_PENDING', '已有一个有效配对码；等待其过期后可重新创建');
-  const pairingId = id(), code = randomToken(24), timestamp = now(), expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
-  try {
-    await c.env.DB.batch([
-      c.env.DB.prepare('INSERT INTO gateway_pairings(id,store_id,code_hash,name,created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?)')
-        .bind(pairingId, storeId, await sha256Hex(code), body?.name?.trim() || 'Mac LAN Connector', `tech:${c.get('techOwner').id}`, timestamp, expiresAt),
-      auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'gateway.pairing.created', 'gateway_pairing', pairingId, { expiresAt }),
-    ]);
-  } catch (error) {
-    if (/UNIQUE/i.test(String((error as any)?.message))) return jsonError(409, 'GATEWAY_PAIRING_PENDING', '已有一个有效配对码');
-    throw error;
+  if (b.printerId !== undefined && (typeof b.printerId !== 'string' || b.printerId.length > 80)) {
+    return jsonError(400, 'INVALID_PRINTER_CONFIG', 'P2S 配置格式不正确');
   }
-  return c.json({ pairingId, code, expiresAt }, 201);
+  const owner = c.get('techOwner'), timestamp = now();
+  const existing = b.printerId
+    ? await one<any>(c.env.DB, 'SELECT p.id,p.serial,g.connector_id FROM printers p LEFT JOIN gateways g ON g.id=p.gateway_id WHERE p.id=? AND p.store_id=?', b.printerId, c.env.STORE_ID)
+    : await one<any>(c.env.DB, 'SELECT p.id,p.serial,g.connector_id FROM printers p LEFT JOIN gateways g ON g.id=p.gateway_id WHERE p.serial=? AND p.store_id=?', b.serial.trim(), c.env.STORE_ID);
+  if (b.printerId && (!existing || existing.serial !== b.serial.trim())) return jsonError(404, 'PRINTER_NOT_FOUND', '待连接设备不存在或序列号已变化');
+  if (existing && existing.connector_id !== b.connectorId) return jsonError(409, 'PRINTER_EXISTS', '该序列号已关联到其他网关');
+  const printerId = existing?.id ?? id();
+  const duplicate = await one<any>(c.env.DB, 'SELECT id FROM printers WHERE serial=? AND id<>?', b.serial.trim(), printerId);
+  if (duplicate) return jsonError(409, 'PRINTER_EXISTS', '该序列号已登记');
+  const gatewayId = await one<{ id: string }>(c.env.DB, 'SELECT id FROM gateways WHERE store_id=? AND connector_id=? AND revoked_at IS NULL LIMIT 1', c.env.STORE_ID, b.connectorId).then((x) => x?.id ?? id());
+  const token = `tyg_${randomToken(32)}`;
+  const signKey = await hmacHex(token, 'taiyue-cmd');
+  const [accessCodeEnc, signKeyEnc, credentialEnvelope] = await Promise.all([
+    encrypt(c.env.DATA_KEY, b.accessCode), encrypt(c.env.DATA_KEY, signKey),
+    sealGatewayCredential(b.connectorPublicKey, { challenge: b.connectorChallenge, gatewayId, token }),
+  ]);
+  const isNewGateway = !(await one(c.env.DB, 'SELECT id FROM gateways WHERE id=?', gatewayId));
+  const generatedName = `P2S-${b.serial.trim().slice(-6)}`;
+  await c.env.DB.batch([
+    isNewGateway
+      ? c.env.DB.prepare('INSERT INTO gateways(id,store_id,name,token_hash,sign_key_enc,connector_id,created_at) VALUES(?,?,?,?,?,?,?)').bind(gatewayId, c.env.STORE_ID, 'Local Node P2S Connector', await sha256Hex(token), signKeyEnc, b.connectorId, timestamp)
+      : c.env.DB.prepare('UPDATE gateways SET token_hash=?,sign_key_enc=?,last_seen_at=NULL WHERE id=? AND store_id=? AND connector_id=? AND revoked_at IS NULL').bind(await sha256Hex(token), signKeyEnc, gatewayId, c.env.STORE_ID, b.connectorId),
+    existing
+      ? c.env.DB.prepare(`UPDATE printers SET name=?,model='Bambu Lab P2S',serial=?,lan_ip=?,access_code_enc=?,driver='LAN',status='OFFLINE',gateway_id=?,connection_status='NOT_TESTED',activation_level='UNVERIFIED',updated_at=? WHERE id=? AND store_id=?`)
+        .bind(generatedName, b.serial.trim(), b.lanIp, accessCodeEnc, gatewayId, timestamp, printerId, c.env.STORE_ID)
+      : c.env.DB.prepare(`INSERT INTO printers(id,store_id,name,model,serial,lan_ip,access_code_enc,driver,status,gateway_id,connection_status,activation_level,created_at,updated_at)
+        VALUES(?,?,?,'Bambu Lab P2S',?,?,?,'LAN','OFFLINE',?,'NOT_TESTED','UNVERIFIED',?,?)`)
+        .bind(printerId, c.env.STORE_ID, generatedName, b.serial.trim(), b.lanIp, accessCodeEnc, gatewayId, timestamp, timestamp),
+    auditStmt(c.env.DB, `tech:${owner.id}`, existing ? 'printer.connection.bootstrap_renewed' : 'printer.config.created', 'printer', printerId, { model: 'Bambu Lab P2S', serial: b.serial.trim(), gatewayId }),
+    auditStmt(c.env.DB, `tech:${owner.id}`, 'gateway.local_bootstrap', 'gateway', gatewayId, { connectorId: b.connectorId }),
+  ]);
+  return c.json({ printerId, gatewayId, generatedName, credentialEnvelope }, 201);
 });
 
 tech.post('/devices', async (c) => {

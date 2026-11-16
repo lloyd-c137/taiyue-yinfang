@@ -1,9 +1,9 @@
-import { createHmac, createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, createHash, randomUUID, randomBytes, generateKeyPairSync, privateDecrypt, constants, timingSafeEqual } from 'node:crypto';
+import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile, chmod } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline/promises';
-import { stdin, stdout } from 'node:process';
+import { stdout } from 'node:process';
 import WebSocket from 'ws';
 import { P2SClient, probeTcp, verifyTls } from './client.mjs';
 
@@ -11,56 +11,88 @@ const api = new URL(process.env.TAIYUE_API_URL || 'http://localhost:8787');
 if (!['http:', 'https:'].includes(api.protocol) || api.username || api.password || api.search || api.hash) throw new Error('TAIYUE_API_URL must be a plain HTTP(S) origin.');
 const isLoopback = ['localhost', '127.0.0.1', '::1'].includes(api.hostname);
 if (!isLoopback && api.protocol !== 'https:') throw new Error('Non-local Gateway API connections require HTTPS.');
-const tokenFile = path.resolve(process.env.TAIYUE_GATEWAY_TOKEN_FILE || path.join(homedir(), '.config/taiyue-p2s/gateway-token'));
+const connectorDirectory = path.resolve(path.join(homedir(), '.config/taiyue-p2s'));
+const connectorIdFile = path.join(connectorDirectory, 'connector-id');
+const connectorPort = Number(process.env.TAIYUE_LOCAL_CONNECTOR_PORT || 8788);
+const consoleOrigin = process.env.TAIYUE_CONSOLE_ORIGIN || 'http://localhost:5174';
 const allowed = new Set((process.env.TAIYUE_P2S_ALLOWED_IPS || '').split(',').map((x) => x.trim()).filter(Boolean));
 const devices = new Map();
 let token;
+let connectorId;
 let socket;
 let stopping = false;
 let retry = 1000;
+const pendingBootstraps = new Map();
+let localServer;
 
-function hidden(prompt) {
-  if (!stdin.isTTY || typeof stdin.setRawMode !== 'function') throw new Error('Run this command in a local terminal to enter the pairing code securely.');
-  return new Promise((resolve, reject) => {
-    stdout.write(prompt); stdin.setRawMode(true); stdin.resume(); let value = '';
-    const onData = (chunk) => {
-      for (const char of chunk.toString()) {
-        if (char === '\r' || char === '\n') { stdin.off('data', onData); stdin.setRawMode(false); stdout.write('\n'); resolve(value); return; }
-        if (char === '\u0003') { stdin.off('data', onData); stdin.setRawMode(false); stdout.write('\n'); reject(new Error('Input cancelled.')); return; }
-        if (char === '\u007f' || char === '\b') value = value.slice(0, -1);
-        else if (char >= ' ' && char <= '~') value += char;
-      }
-    };
-    stdin.on('data', onData);
-  });
+async function ensureCredentialDirectory() {
+  await mkdir(connectorDirectory, { recursive: true, mode: 0o700 });
+  await chmod(connectorDirectory, 0o700);
 }
 
-async function loadToken() {
-  try { token = (await readFile(tokenFile, 'utf8')).trim(); if (token) { await chmod(path.dirname(tokenFile), 0o700); await chmod(tokenFile, 0o600); return; } } catch {}
-  const code = (await hidden('One-time Gateway pairing code (hidden): ')).trim();
-  if (!/^[A-Za-z0-9_-]{32}$/.test(code)) throw new Error('Invalid pairing code format.');
-  const response = await fetch(new URL('/gateway/pair', api), {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }),
-    redirect: 'error', signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) throw new Error(`Gateway pairing failed (HTTP ${response.status}). Create a fresh code in Tech Console.`);
-  const result = await response.json();
-  if (typeof result.token !== 'string' || typeof result.gatewayId !== 'string') throw new Error('Gateway pairing response was invalid.');
-  token = result.token;
-  await mkdir(path.dirname(tokenFile), { recursive: true, mode: 0o700 });
-  await writeFile(tokenFile, `${token}\n`, { mode: 0o600, flag: 'wx' }).catch(async (error) => {
-    if (error.code !== 'EEXIST') throw error;
-    token = (await readFile(tokenFile, 'utf8')).trim();
-  });
-  await chmod(tokenFile, 0o600);
-  stdout.write('Gateway paired; credential stored in the user config directory.\n');
+async function loadIdentity() {
+  await ensureCredentialDirectory();
+  try {
+    connectorId = (await readFile(connectorIdFile, 'utf8')).trim();
+    if (/^[0-9a-f-]{36}$/i.test(connectorId)) { await chmod(connectorIdFile, 0o600); return; }
+  } catch {}
+  connectorId = randomUUID();
+  await writeFile(connectorIdFile, `${connectorId}\n`, { mode: 0o600 });
+  await chmod(connectorIdFile, 0o600);
 }
+
+function localResponse(req, res, status, body) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+    'access-control-allow-origin': consoleOrigin, vary: 'Origin' });
+  res.end(JSON.stringify(body));
+}
+
+async function startLocalBootstrap() {
+  const allowedOrigin = new URL(consoleOrigin);
+  if (!['http:', 'https:'].includes(allowedOrigin.protocol) || allowedOrigin.hostname !== 'localhost' || allowedOrigin.origin !== consoleOrigin || allowedOrigin.pathname !== '/') throw new Error('TAIYUE_CONSOLE_ORIGIN must be an exact localhost origin.');
+  localServer = createServer(async (req, res) => {
+    const origin = req.headers.origin;
+    if (origin !== consoleOrigin || req.headers.host !== `localhost:${connectorPort}`) return localResponse(req, res, 403, { code: 'LOCAL_ORIGIN_REJECTED' });
+    const cors = { 'access-control-allow-origin': consoleOrigin, 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': 'content-type,x-taiyue-bootstrap', 'access-control-max-age': '60', 'access-control-allow-private-network': 'true', vary: 'Origin' };
+    if (req.method === 'OPTIONS') { res.writeHead(204, cors); res.end(); return; }
+    if (req.headers['x-taiyue-bootstrap'] !== '1') return localResponse(req, res, 403, { code: 'LOCAL_REQUEST_REJECTED' });
+    if (req.method === 'GET' && req.url === '/health') return localResponse(req, res, 200, { ok: true, registered: Boolean(token), gatewayOnline: socket?.readyState === WebSocket.OPEN });
+    if (req.method === 'GET' && req.url === '/bootstrap') {
+      for (const [id, pending] of pendingBootstraps) if (pending.expiresAt <= Date.now()) pendingBootstraps.delete(id);
+      if (pendingBootstraps.size >= 8) return localResponse(req, res, 429, { code: 'BOOTSTRAP_RATE_LIMITED' });
+      const challenge = randomBytes(24).toString('base64url');
+      const pair = generateKeyPairSync('rsa', { modulusLength: 2048, publicExponent: 0x10001 });
+      pendingBootstraps.set(challenge, { privateKey: pair.privateKey, expiresAt: Date.now() + 60_000 });
+      return localResponse(req, res, 200, { connectorId, challenge, publicKey: pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'), expiresIn: 60_000 });
+    }
+    if (req.method === 'POST' && req.url === '/bootstrap/complete') {
+      let raw = '';
+      req.setEncoding('utf8');
+      for await (const chunk of req) { raw += chunk; if (raw.length > 8192) return localResponse(req, res, 413, { code: 'BOOTSTRAP_TOO_LARGE' }); }
+      let body; try { body = JSON.parse(raw); } catch { return localResponse(req, res, 400, { code: 'BAD_BOOTSTRAP' }); }
+      const pending = pendingBootstraps.get(body?.challenge);
+      if (!pending || pending.expiresAt <= Date.now() || typeof body?.credentialEnvelope !== 'string' || !/^[A-Za-z0-9+/=]{100,2048}$/.test(body.credentialEnvelope)) return localResponse(req, res, 401, { code: 'BOOTSTRAP_EXPIRED' });
+      let bundle;
+      try { bundle = JSON.parse(privateDecrypt({ key: pending.privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, Buffer.from(body.credentialEnvelope, 'base64')).toString('utf8')); }
+      catch { return localResponse(req, res, 401, { code: 'BOOTSTRAP_DECRYPT_FAILED' }); }
+      if (bundle?.challenge !== body.challenge || typeof bundle.gatewayId !== 'string' || typeof bundle.token !== 'string' || !/^tyg_[A-Za-z0-9_-]{43}$/.test(bundle.token)) return localResponse(req, res, 400, { code: 'BOOTSTRAP_INVALID_CREDENTIAL' });
+      pendingBootstraps.delete(body.challenge);
+      token = bundle.token;
+      if (socket) { const previous = socket; socket = null; previous.close(4001, 'credential refreshed'); }
+      void connect();
+      stdout.write('Local Gateway identity established through the authenticated Tech Console.\n');
+      return localResponse(req, res, 200, { ok: true, gatewayId: bundle.gatewayId });
+    }
+    return localResponse(req, res, 404, { code: 'NOT_FOUND' });
+  });
+  await new Promise((resolve, reject) => { localServer.once('error', reject); localServer.listen(connectorPort, '127.0.0.1', resolve); });
+}
+
 
 function isAllowedPrinterIp(ip) {
   const parts = ip.split('.').map(Number);
   if (parts.length !== 4 || parts.some((part, i) => !/^\d{1,3}$/.test(ip.split('.')[i]) || part < 0 || part > 255)) return false;
-  const privateIp = parts[0] === 10 || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) || (parts[0] === 192 && parts[1] === 168);
-  return privateIp || allowed.has(ip);
+  return allowed.has(ip);
 }
 
 function send(type, payload = {}) {
@@ -189,28 +221,29 @@ async function lightCommand(command, payload) {
 }
 
 async function connect() {
-  if (stopping) return;
+  if (stopping || !token) return;
   const url = new URL('/gateway/connect', api); url.protocol = api.protocol === 'https:' ? 'wss:' : 'ws:';
-  socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` }, maxPayload: 8 * 1024 * 1024 });
-  socket.on('open', () => { retry = 1000; send('hello', { version: 'node-p2s-connector/0.1.0', printers: {} }); console.log('Cloud Gateway link connected.'); });
-  socket.on('message', (raw) => {
+  const current = new WebSocket(url, { headers: { authorization: `Bearer ${token}` }, maxPayload: 8 * 1024 * 1024 });
+  socket = current;
+  current.on('open', () => { if (socket !== current) return; retry = 1000; current.send(JSON.stringify({ id: randomUUID(), type: 'hello', payload: { version: 'node-p2s-connector/0.1.0', printers: {} } })); console.log('Cloud Gateway link connected.'); });
+  current.on('message', (raw) => {
     let message; try { message = JSON.parse(raw.toString()); } catch { return; }
     if (message.kind === 'hello.ok') void configure(message.payload?.printers || []);
     else if (message.kind === 'command') void handleCommand(message);
     else if (message.kind === 'ack' || message.kind === 'nack') { /* event acknowledgement */ }
   });
-  socket.on('close', () => { socket = null; if (!stopping) setTimeout(connect, retry).unref(); retry = Math.min(30_000, retry * 2); });
-  socket.on('error', () => {});
+  current.on('close', () => { if (socket === current) socket = null; if (!stopping && token && !socket) setTimeout(connect, retry).unref(); retry = Math.min(30_000, retry * 2); });
+  current.on('error', () => {});
 }
 
-await loadToken();
-console.log('Starting local Node P2S Gateway (Ctrl+C to stop).');
+await loadIdentity();
+await startLocalBootstrap();
+console.log('Local Node P2S Connector ready at http://localhost:8788. Start connection from the authenticated Tech Console (Ctrl+C to stop).');
 const timers = [setInterval(() => { send('heartbeat', {}); for (const d of devices.values()) send('telemetry', telemetryPayload(d)); }, 5000)];
 process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
-await connect();
 
 async function shutdown() {
   if (stopping) return; stopping = true; for (const timer of timers) clearInterval(timer);
-  socket?.close(); for (const d of devices.values()) await d.client.disconnect();
+  socket?.close(); localServer?.close(); for (const d of devices.values()) await d.client.disconnect();
   process.exit(0);
 }
