@@ -403,8 +403,7 @@ function DeviceDetail() {
 
     {tab === 'control' && <div className="tc-control-layout">
       <div className="tc-control-primary">
-        <Panel title={tx('camera')} className="tc-console-panel camera-status-panel"><div className="tc-camera-status-layout">
-          <div className="tc-camera-frame" aria-label={tx('cameraNotConnected')}><div className="tc-camera-empty"><Icon name="camera" size={32} /><b>{tx('cameraNotConnected')}</b><span>{tx('cameraUnavailable')}</span></div><button className="tc-camera-fullscreen" type="button" disabled aria-label={tx('cameraUnavailable')} title={tx('cameraUnavailable')}><Icon name="expand" size={19} /></button></div>
+        <Panel title={tx('control')} className="tc-console-panel tc-printer-control-panel">
           <div className="tc-core-controls">
             <div className={cls('tc-printer-state-banner', stateIsReady && 'ready', stateIsFailed && 'failed', !live && (d.stale ? 'is-stale' : 'is-offline'))} aria-label={`${tx('printerState')}: ${live ? printerState : tx('unknown')}`}><Icon name={stateIsFailed ? 'warning' : stateIsReady ? 'check' : 'pulse'} size={31} /><div><b>{live ? printerState : tx('unknown')}</b><span>{live ? tx('connectionLive') : d.stale ? tx('stale') : tx('offline')}</span></div></div>
             <div className="tc-temperature-row"><div><span><Icon name="thermometer" />{tx('nozzleTemp')}</span><b>{typeof t?.nozzle === 'number' ? <>{fmtNumber(t.nozzle)}<small> °C</small></> : '—'}</b></div><div><span><Icon name="thermometer" />{tx('bedTemp')}</span><b>{typeof t?.bed === 'number' ? <>{fmtNumber(t.bed)}<small> °C</small></> : '—'}</b></div></div>
@@ -418,7 +417,7 @@ function DeviceDetail() {
             {commandError && <div className="tc-control-error" role="alert">{commandError}</div>}
             {command && <div className={cls('tc-command-feedback', command.telemetryConfirmed && 'confirmed', command.status === 'FAILED' && 'failed')} role="status"><span className="tc-live-indicator" /><b>{command.telemetryConfirmed ? tx('commandConfirmed') : command.status === 'FAILED' ? tx('commandFailed') : command.confirmationTimedOut ? tx('resultUnconfirmed') : pending ? tx('commandPending') : tx('resultUnconfirmed')}</b><small>{command.id} · ACK {command.acked_at ? tx('received') : tx('pending')} · {tx('telemetry')} {command.telemetryConfirmed ? tx('verified') : tx('pending')}</small></div>}
           </div>
-        </div></Panel>
+        </Panel>
         <CurrentPrintTask active={taskActive} live={live} telemetry={t} occupied={!!d.taskOccupied} tx={tx} />
       </div>
       <div className="tc-control-secondary">
