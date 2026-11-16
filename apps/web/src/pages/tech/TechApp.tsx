@@ -242,7 +242,13 @@ function AddPrinter() {
         if (!response.ok) throw new Error();
         local = await response.json();
       } catch { throw new Error(t('connectorUnavailable')); }
-      const created = await request<any>('/devices/connect', { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: JSON.stringify({ ...form, ...local, ...(printerId ? { printerId } : {}) }) });
+      const created = await request<any>('/devices/connect', { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: JSON.stringify({
+        ...form,
+        connectorId: local.connectorId,
+        connectorChallenge: local.challenge,
+        connectorPublicKey: local.publicKey,
+        ...(printerId ? { printerId } : {}),
+      }) });
       const activePrinterId = created.printerId, activeGatewayId = created.gatewayId;
       setPrinterId(activePrinterId);
       const delivered = await fetch('http://localhost:8788/bootstrap/complete', { method: 'POST', headers: { 'content-type': 'application/json', 'x-taiyue-bootstrap': '1' }, body: JSON.stringify({ challenge: local.challenge, credentialEnvelope: created.credentialEnvelope }), cache: 'no-store', signal: AbortSignal.timeout(5000) });
