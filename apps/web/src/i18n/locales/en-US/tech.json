@@ -94,6 +94,7 @@
   "connectorUnavailable": "The local LAN Connector is not running. Start pnpm dev:lan from the project root and retry.",
   "connectorBootstrapFailed": "Secure local Gateway registration failed. Restart pnpm dev:lan and retry.",
   "gatewayConnectionTimeout": "The local Gateway did not connect to the service. Check the development API and retry.",
+  "telemetryTimeout": "The Gateway connected, but no fresh printer telemetry arrived. Check the printer network and retry.",
   "connectionFailed": "The connection did not complete.",
   "apiError": "Request failed: {{message}}",
   "cancel": "Cancel",

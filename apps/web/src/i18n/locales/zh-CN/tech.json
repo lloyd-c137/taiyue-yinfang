@@ -94,6 +94,7 @@
   "connectorUnavailable": "本机 LAN Connector 未运行。请从项目根目录运行 pnpm dev:lan 后重试。",
   "connectorBootstrapFailed": "本机 Gateway 安全注册失败，请重启 pnpm dev:lan 后重试。",
   "gatewayConnectionTimeout": "本机 Gateway 未能连接到服务端，请检查开发 API 后重试。",
+  "telemetryTimeout": "Gateway 已连接，但暂未收到新的打印机遥测。请检查打印机网络后重试。",
   "connectionFailed": "连接未完成。",
   "apiError": "请求失败：{{message}}",
   "cancel": "取消",

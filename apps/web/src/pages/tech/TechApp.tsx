@@ -255,14 +255,19 @@ function AddPrinter() {
       if (!delivered.ok) throw new Error(t('connectorBootstrapFailed'));
       setNotice(t('connectingPrinter'));
       const deadline = Date.now() + 25_000;
-      let gatewayReady = false;
+      let gatewayReady = false, telemetryReady = false;
       while (Date.now() < deadline) {
-        const gateways = await request<any>('/gateways');
+        const [gateways, live] = await Promise.all([
+          request<any>('/gateways'),
+          request<any>(`/devices/${encodeURIComponent(activePrinterId)}/telemetry`),
+        ]);
         gatewayReady = gateways.items?.some((g: any) => g.id === activeGatewayId && g.online && g.nodeCompatible);
-        if (gatewayReady) break;
+        telemetryReady = live.online === true && live.stale === false && !!live.lastSeenAt && Date.now() - Date.parse(live.lastSeenAt) <= 15_000;
+        if (gatewayReady && telemetryReady) break;
         await new Promise((resolve) => setTimeout(resolve, 700));
       }
       if (!gatewayReady) throw new Error(t('gatewayConnectionTimeout'));
+      if (!telemetryReady) throw new Error(t('telemetryTimeout'));
       if (!await runTest(activePrinterId)) return;
       await request(`/devices/${encodeURIComponent(activePrinterId)}/activate`, { method: 'POST', body: '{}' });
       setNotice(t('activationConnected'));
