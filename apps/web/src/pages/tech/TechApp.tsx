@@ -372,6 +372,20 @@ function DeviceDetail() {
   ];
   const taskStates = ['RUNNING', 'PREPARE', 'PAUSE', 'PRINTING', 'PAUSED', 'STARTING'];
   const taskActive = live && (d.taskOccupied || taskStates.includes(deviceState));
+  const printerState = (() => {
+    switch (deviceState) {
+      case 'IDLE': return tx('deviceIdle');
+      case 'FINISH': return tx('deviceFinished');
+      case 'FAILED': return tx('stateFailed');
+      case 'PRINTING': case 'RUNNING': return tx('statePrinting');
+      case 'PAUSE': case 'PAUSED': return tx('statePaused');
+      case 'PREPARE': return tx('statePreparing');
+      case 'STARTING': return tx('stateStarting');
+      default: return deviceState || tx('unknown');
+    }
+  })();
+  const stateIsFailed = live && deviceState === 'FAILED';
+  const stateIsReady = idle;
   const modelName = isReal ? 'Bambu Lab P2S' : d.model;
 
   return <>
@@ -392,12 +406,12 @@ function DeviceDetail() {
         <Panel title={tx('camera')} className="tc-console-panel camera-status-panel"><div className="tc-camera-status-layout">
           <div className="tc-camera-frame" aria-label={tx('cameraNotConnected')}><div className="tc-camera-empty"><Icon name="camera" size={32} /><b>{tx('cameraNotConnected')}</b><span>{tx('cameraUnavailable')}</span></div><button className="tc-camera-fullscreen" type="button" disabled aria-label={tx('cameraUnavailable')} title={tx('cameraUnavailable')}><Icon name="expand" size={19} /></button></div>
           <div className="tc-core-controls">
-            <div className={cls('tc-printer-state-banner', live && ['IDLE','FINISH'].includes(deviceState) && 'ready')}><Icon name="check" size={31} /><div><b>{live ? (['IDLE','FINISH'].includes(deviceState) ? tx('deviceIdle') : (t?.deviceState ?? tx('unknown'))) : tx('unknown')}</b><span>{live ? (['IDLE','FINISH'].includes(deviceState) ? tx('deviceReady') : tx('telemetry') + ' · ' + tx('realtime')) : d.stale ? tx('stale') : tx('offline')}</span></div></div>
+            <div className={cls('tc-printer-state-banner', stateIsReady && 'ready', stateIsFailed && 'failed', !live && (d.stale ? 'is-stale' : 'is-offline'))} aria-label={`${tx('printerState')}: ${live ? printerState : tx('unknown')}`}><Icon name={stateIsFailed ? 'warning' : stateIsReady ? 'check' : 'pulse'} size={31} /><div><b>{live ? printerState : tx('unknown')}</b><span>{live ? tx('connectionLive') : d.stale ? tx('stale') : tx('offline')}</span></div></div>
             <div className="tc-temperature-row"><div><span><Icon name="thermometer" />{tx('nozzleTemp')}</span><b>{typeof t?.nozzle === 'number' ? <>{fmtNumber(t.nozzle)}<small> °C</small></> : '—'}</b></div><div><span><Icon name="thermometer" />{tx('bedTemp')}</span><b>{typeof t?.bed === 'number' ? <>{fmtNumber(t.bed)}<small> °C</small></> : '—'}</b></div></div>
             <div className="tc-switch-row">
-              <ControlSwitch label={tx('chamberLight')} icon="lamp" checked={t?.chamberLight === 'on'} known={knownLight} disabled={!idle || pending} pending={pending} onChange={(checked) => void setLight(checked ? 'on' : 'off')} />
-              <ControlSwitch label={tx('partFan')} icon="fan" disabled known={false} />
-              <ControlSwitch label={tx('auxiliaryFan')} icon="fan" disabled known={false} />
+              <ControlSwitch label={tx('chamberLight')} icon="lamp" checked={t?.chamberLight === 'on'} known={knownLight} disabled={!idle || pending} pending={pending} tx={tx} onChange={(checked) => void setLight(checked ? 'on' : 'off')} />
+              <ControlSwitch label={tx('partFan')} icon="fan" disabled known={false} tx={tx} />
+              <ControlSwitch label={tx('auxiliaryFan')} icon="fan" disabled known={false} tx={tx} />
             </div>
             {!idle && <p className="tc-control-hint">{tx('controlRequiresFreshIdle')}</p>}
             {idle && !knownLight && <p className="tc-control-hint">{tx('lightUnknown')}</p>}
@@ -419,8 +433,9 @@ function DeviceDetail() {
   </>;
 }
 
-function ControlSwitch({ label, icon, checked = false, known = false, disabled = false, pending = false, onChange }: { label: string; icon: string; checked?: boolean; known?: boolean; disabled?: boolean; pending?: boolean; onChange?: (checked: boolean) => void }) {
-  return <label className={cls('tc-control-switch', checked && 'is-on', disabled && 'is-disabled')}><span className="tc-control-icon"><Icon name={icon} size={20} /></span><span className="tc-control-label">{label}<small>{known ? (checked ? 'ON' : 'OFF') : 'UNAVAILABLE'}</small></span><input type="checkbox" role="switch" checked={checked} disabled={disabled || !known || pending} onChange={(event) => onChange?.(event.target.checked)} aria-label={label} />{pending && <span className="tc-switch-pending" aria-hidden="true" />}</label>;
+function ControlSwitch({ label, icon, checked = false, known = false, disabled = false, pending = false, tx, onChange }: { label: string; icon: string; checked?: boolean; known?: boolean; disabled?: boolean; pending?: boolean; tx: TFunction<'tech'>; onChange?: (checked: boolean) => void }) {
+  const stateLabel = known ? (checked ? tx('on') : tx('off')) : tx('unavailable');
+  return <label className={cls('tc-control-switch', checked && 'is-on', disabled && 'is-disabled', pending && 'is-pending')}><span className="tc-control-icon"><Icon name={icon} size={20} /></span><span className="tc-control-label">{label}<small>{stateLabel}</small></span><input type="checkbox" role="switch" checked={checked} disabled={disabled || !known || pending} onChange={(event) => onChange?.(event.target.checked)} aria-label={`${label} · ${stateLabel}`} aria-busy={pending} />{pending && <span className="tc-switch-pending" aria-hidden="true" />}</label>;
 }
 
 function CurrentPrintTask({ active, live, telemetry, occupied, tx, expanded = false }: { active: boolean; live: boolean; telemetry: any; occupied: boolean; tx: TFunction<'tech'>; expanded?: boolean }) {
@@ -452,7 +467,7 @@ function ConnectionStatus({ live, gatewayOnline, stale, lastSeen, diagnostics, t
 
 function PrinterIllustration() { return <img src="/assets/p2s-product.png" alt="Bambu Lab P2S printer product illustration" />; }
 function DeviceStat({ label, value, icon, badge, progress }: { label: string; value: string; icon?: string; badge?: boolean; progress?: number }) { return <div className="tc-device-stat"><span>{icon && <Icon name={icon} size={14} />}{label}</span>{badge ? <Badge tone="green">{value}</Badge> : <b>{value}</b>}{progress != null && <div className="tc-progress"><i style={{ width: `${Math.max(0, Math.min(100, progress))}%` }} /></div>}{!badge && progress == null && <Spark values={[]} />}</div>; }
-function Meta({ label, value, mono, status }: { label: string; value?: string | null; mono?: boolean; status?: boolean }) { return <div className="tc-meta"><span>{label}</span><b className={cls(mono && 'mono', status !== undefined && (status ? 'good-text' : 'muted-text'))}>{value || 'UNAVAILABLE'}</b></div>; }
+function Meta({ label, value, mono, status }: { label: string; value?: string | null; mono?: boolean; status?: boolean }) { return <div className="tc-meta"><span>{label}</span><b className={cls(mono && 'mono', status !== undefined && (status ? 'good-text' : 'muted-text'))}>{value || i18n.t('unavailable', { ns: 'common' })}</b></div>; }
 function DeviceCommandTable({ commands }: { commands?: any[] }) { return <div className="tc-table-scroll"><table className="tc-table"><thead><tr><th>Created</th><th>Type</th><th>Status</th><th>Result</th></tr></thead><tbody>{commands?.map((c) => <tr key={c.id}><td className="mono">{fmtDate(c.created_at)}</td><td>{c.type}</td><td><Badge tone={c.status === 'ACKED' ? 'green' : c.status === 'FAILED' ? 'red' : 'amber'}>{c.status}</Badge></td><td>{c.error || c.id}</td></tr>)}</tbody></table>{!commands?.length && <div className="tc-empty-small">No command records available.</div>}</div>; }
 
 const statusValues: Record<string, string[]> = {
