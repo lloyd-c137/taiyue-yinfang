@@ -9,12 +9,14 @@ import { MakeRoot, PickHandle, WantBase, WriteText, PickStyle, ConfirmMake } fro
 import { TaskDetail } from './pages/shared/TaskDetail';
 import { TeacherHome, TeacherPoints, TeacherPrint, Handout, Reviews, TeacherTasks } from './pages/teacher';
 import { AdminShell, Today, Data, Print, Pickup, Points, Catalog, Printers, Accounts } from './pages/admin';
+import { TechApp } from './pages/tech/TechApp';
 
 export function App() {
   const { me, loading } = useAuth();
   const loc = useLocation();
-  useEffect(() => { if (me && !me.mfa && !me.mustChangePassword) return connectRealtime(); }, [me?.id, me?.mfa, me?.mustChangePassword]);
+  useEffect(() => { if (!loc.pathname.startsWith('/tech') && me && !me.mfa && !me.mustChangePassword) return connectRealtime(); }, [me?.id, me?.mfa, me?.mustChangePassword, loc.pathname]);
   useEffect(() => { window.scrollTo(0, 0); }, [loc.pathname]);
+  if (loc.pathname.startsWith('/tech')) return <TechApp />;
   if (loading) return <div className="ty phone"><Loading /></div>;
   if (!me) return <Login />;
   if (me.mfa) return <Mfa mode={me.mfa} />;

@@ -76,8 +76,8 @@ export class StoreHub extends DurableObject<Env> {
     await claimPrepare(this.env, this.storeId);
     const cmds = await all<any>(this.env.DB, "SELECT * FROM gateway_commands WHERE status IN ('PENDING') OR (status='SENT' AND sent_at < ?) ORDER BY created_at LIMIT 20", new Date(Date.now() - 60_000).toISOString());
     for (const c of cmds) {
-      if (c.type === 'printer.start' && c.status === 'SENT') {
-        // 启动指令绝不自动重发（状态未知时可能二次开打）——交给超时巡检转人工
+      if (['printer.start', 'printer.light'].includes(c.type) && c.status === 'SENT') {
+        // 设备写入指令状态未知时不自动重发；避免重复执行真实硬件操作。
         continue;
       }
       const cmd = await signCommand(this.env, gw.gid, { id: c.id, type: c.type, payloadJson: c.payload_json, expiresAt: new Date(Date.now() + 60_000).toISOString() });

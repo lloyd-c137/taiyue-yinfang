@@ -11,6 +11,7 @@ export interface Telemetry {
   gcodeState?: string; progress?: number; remainingMin?: number; layer?: number; totalLayers?: number; nozzle?: number; bed?: number;
   ams?: { slot: number; hex: string; material: string; remain?: number }[]; hms?: { code: string; severity: 'fatal' | 'serious' | 'common' | 'info'; text?: string }[];
   jobName?: string; firmware?: string;
+  chamberLight?: 'on' | 'off';
 }
 export const telemetryOf = (p: PrinterRow): Telemetry => (p.telemetry_json ? JSON.parse(p.telemetry_json) : {});
 

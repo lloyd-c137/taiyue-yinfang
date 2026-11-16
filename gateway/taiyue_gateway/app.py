@@ -206,7 +206,19 @@ class Gateway:
         drv = self.printers.get(p['printerId'])
         if not drv:
             raise RuntimeError('网关上没有这台打印机')
-        if typ == 'printer.start':
+        if typ == 'printer.light':
+            mode = p.get('value')
+            if mode not in ('on', 'off') or set(p) != {'printerId', 'value'}:
+                raise RuntimeError('灯光指令参数不受支持')
+            if not drv.t.online or time.monotonic() - getattr(drv, 'last_report_at', 0.0) > 20:
+                raise RuntimeError('打印机遥测离线或已过期')
+            if drv.t.gcodeState not in ('IDLE', 'FINISH') or self.store.x('SELECT 1 FROM jobs WHERE printer_id=?', drv.id):
+                raise RuntimeError('打印机正在执行任务，已拒绝灯光指令')
+            light = getattr(drv, 'light', None)
+            if not callable(light):
+                raise RuntimeError('当前打印机驱动不支持灯光控制')
+            light(mode)
+        elif typ == 'printer.start':
             sliced = p['artifactKey'].endswith('.gcode.3mf')
             local = self.fetch(p['artifactKey'])
             if p.get('artifactSha256') and hashlib.sha256(local.read_bytes()).hexdigest() != p['artifactSha256']:

@@ -190,6 +190,16 @@ async function onTelemetry(env: Env, storeId: string, p: { printerId: string } &
   else status = 'IDLE';
   const { printerId, online, ...tel } = p;
   await db.prepare('UPDATE printers SET status=?, telemetry_json=?, last_telemetry_at=?, updated_at=? WHERE id=?').bind(status, JSON.stringify(tel), now(), now(), pr.id).run();
+  if (p.chamberLight === 'on' || p.chamberLight === 'off') {
+    const lampCommands = await all<any>(db, "SELECT id,payload_json FROM gateway_commands WHERE printer_id=? AND type='printer.light' AND status='ACKED'", pr.id);
+    for (const command of lampCommands) {
+      try {
+        if (JSON.parse(command.payload_json).value === p.chamberLight) {
+          await db.prepare("UPDATE gateway_commands SET status='DONE' WHERE id=? AND status='ACKED'").bind(command.id).run();
+        }
+      } catch { /* ignore malformed historical command rows */ }
+    }
+  }
   return { invalidate: status !== pr.status ? { roles: ['ADMIN'], keys: ['printers', 'dispatch'] } : { roles: ['ADMIN'], keys: [`printer:${pr.id}`] } };
 }
 

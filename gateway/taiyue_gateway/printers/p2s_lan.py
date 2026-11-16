@@ -57,6 +57,7 @@ class P2SLan(PrinterDriver):
         self.client: mqtt.Client | None = None
         self.seq = 0
         self._lock = threading.Lock()
+        self.last_report_at = 0.0
 
     # ---- 证书指纹固定 ----
     def _check_fp(self, der: bytes):
@@ -118,6 +119,14 @@ class P2SLan(PrinterDriver):
         p = data.get('print')
         if not isinstance(p, dict):
             return
+        lights = p.get('lights_report')
+        if isinstance(lights, list):
+            for light in lights:
+                if isinstance(light, dict) and light.get('node') == 'chamber_light':
+                    mode = str(light.get('mode', '')).lower()
+                    if mode in ('on', 'off'):
+                        self.t.chamberLight = mode
+                    break
         t = self.t
         if 'gcode_state' in p: t.gcodeState = str(p['gcode_state']).upper()
         if 'mc_percent' in p: t.progress = int(p['mc_percent'])
@@ -139,6 +148,7 @@ class P2SLan(PrinterDriver):
                         trays.append({'slot': slot, 'hex': '#' + tray['tray_color'][:6], 'material': str(tray.get('tray_type', '')).upper(), 'remain': tray.get('remain', -1)})
             t.ams = trays
         t.online = True
+        self.last_report_at = time.monotonic()
         self.on_change(self)
 
     def upload(self, local_path, remote_name):
@@ -167,6 +177,11 @@ class P2SLan(PrinterDriver):
 
     def _cmd(self, name):
         self._publish({'print': {'sequence_id': self._seq(), 'command': name, 'param': ''}})
+
+    def light(self, mode: str):
+        if mode not in ('on', 'off'):
+            raise ValueError('invalid chamber light mode')
+        self._publish({'system': {'sequence_id': self._seq(), 'command': 'ledctrl', 'led_node': 'chamber_light', 'led_mode': mode}})
 
     def pause(self): self._cmd('pause')
     def resume(self): self._cmd('resume')

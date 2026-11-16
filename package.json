@@ -9,6 +9,7 @@
     "build": "pnpm --filter @taiyue/web build",
     "db:migrate:local": "pnpm --filter @taiyue/api exec wrangler d1 migrations apply DB --local",
     "db:seed:local": "pnpm --filter @taiyue/api exec wrangler d1 execute DB --local --file=../../db/seed-staging.sql",
+    "tech:owner": "node tools/tech-console/bootstrap-owner.mjs",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "deploy:staging": "pnpm build && pnpm --filter @taiyue/api exec wrangler deploy --env staging",
