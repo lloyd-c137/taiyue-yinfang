@@ -21,8 +21,9 @@ export const enqueueStmt = (db: D1Database, type: string, payload: unknown, keys
     id(), type, JSON.stringify(payload), keys.taskId ?? null, keys.printerId ?? null, keys.modelId ?? null, keys.dedupe ?? null, now());
 
 /** 网关一连上：打印机列表（含解密后的访问码，只发给网关） */
-export async function helloPayload(env: Env, storeId: string) {
-  const ps = await all<any>(env.DB, 'SELECT id, name, serial, lan_ip, access_code_enc, driver FROM printers WHERE store_id=?', storeId);
+export async function helloPayload(env: Env, storeId: string, gatewayId?: string) {
+  const ps = await all<any>(env.DB, `SELECT id, name, serial, lan_ip, access_code_enc, driver FROM printers
+    WHERE store_id=? AND gateway_id=?`, storeId, gatewayId ?? '');
   const s = await getSettings(env.DB);
   return {
     printers: await Promise.all(ps.map(async (p) => ({ id: p.id, name: p.name, serial: p.serial, lanIp: p.lan_ip, driver: p.driver, accessCode: p.access_code_enc ? await decrypt(env.DATA_KEY, p.access_code_enc) : null }))),
@@ -70,6 +71,30 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
   const p = msg.payload ?? {};
   switch (msg.type) {
     case 'telemetry': return onTelemetry(env, storeId, p);
+    case 'printer.test_result': {
+      const test = await one<any>(db, 'SELECT id, printer_id, gateway_id, status, expires_at FROM printer_connection_tests WHERE id=?', p.testId);
+      if (!test || test.gateway_id !== gatewayId || p.printerId !== test.printer_id || !['QUEUED', 'RUNNING'].includes(test.status) || Date.parse(test.expires_at) <= Date.now()) return { invalidate: null };
+      const fields = ['network', 'tls', 'identity', 'mqttAuth', 'subscribe', 'telemetry', 'ftps'];
+      const safe = Object.fromEntries(fields.map((key) => [key, ['PASS', 'FAIL', 'NOT_TESTED'].includes(p[key]) ? p[key] : 'NOT_TESTED']));
+      const requiredPass = ['network', 'tls', 'identity', 'mqttAuth', 'subscribe', 'telemetry'].every((key) => safe[key] === 'PASS');
+      const probePass = requiredPass;
+      const detail = JSON.stringify({ firmware: typeof p.firmware === 'string' ? p.firmware.slice(0, 80) : null,
+        mqttSession: p.mqttSession === 'REUSED_LIVE_SESSION' ? 'REUSED_LIVE_SESSION' : 'UNKNOWN' });
+      await db.batch([
+        stmt(db, `UPDATE printer_connection_tests SET status=?, network_result=?,tls_result=?,identity_result=?,mqtt_auth_result=?,subscribe_result=?,telemetry_result=?,ftps_result=?,error_code=?,sanitized_details=?,completed_at=?
+          WHERE id=? AND status IN ('QUEUED','RUNNING')`, probePass ? 'PASS' : 'FAIL', safe.network, safe.tls, safe.identity, safe.mqttAuth, safe.subscribe, safe.telemetry, safe.ftps,
+          typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : null, detail, now(), test.id),
+        stmt(db, `UPDATE printers SET connection_status=?, activation_level=CASE WHEN ?='PASS' THEN activation_level ELSE 'UNVERIFIED' END,
+          last_connection_test_at=?, last_connection_error=?, certificate_fingerprint=?, firmware_version=? WHERE id=? AND gateway_id=?`,
+          requiredPass ? 'CONNECTED' : 'FAILED', requiredPass ? 'PASS' : 'FAIL', now(), typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : null,
+          typeof p.fingerprint === 'string' && /^[A-F0-9:]{64,95}$/i.test(p.fingerprint) ? p.fingerprint : null,
+          typeof p.firmware === 'string' ? p.firmware.slice(0, 80) : null, test.printer_id, gatewayId),
+        stmt(db, `UPDATE gateway_commands SET status=?, acked_at=?, error=? WHERE id=? AND type='printer.probe'`, probePass ? 'DONE' : 'FAILED', now(),
+          typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : null, test.id),
+        auditStmt(db, `gateway:${gatewayId}`, 'printer.connection_test.completed', 'printer', test.printer_id, { testId: test.id, status: probePass ? 'PASS' : 'FAIL', ...safe }),
+      ]);
+      return { invalidate: { roles: ['ADMIN'], keys: [`printer:${test.printer_id}`, 'printers'] } };
+    }
     case 'command.ack': {
       await db.prepare("UPDATE gateway_commands SET status=?, acked_at=?, error=? WHERE id=?").bind(p.ok ? 'ACKED' : 'FAILED', now(), p.error ?? null, p.commandId).run();
       if (!p.ok) {
@@ -167,12 +192,11 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       }
       return { invalidate: { roles: ['ADMIN'], keys: ['models'] } };
     }
-    case 'printer.test_result': return { invalidate: null, reply: null };
     default: return { invalidate: null };
   }
 }
 
-async function onTelemetry(env: Env, storeId: string, p: { printerId: string } & Telemetry & { online?: boolean }) {
+async function onTelemetry(env: Env, storeId: string, p: { printerId: string; reportedAt?: string | null } & Telemetry & { online?: boolean }) {
   const db = env.DB;
   const pr = await one<any>(db, 'SELECT id, status, maintenance, needs_bed_clear, current_task_id FROM printers WHERE id=? AND store_id=?', p.printerId, storeId);
   if (!pr) return { invalidate: null };
@@ -189,7 +213,11 @@ async function onTelemetry(env: Env, storeId: string, p: { printerId: string } &
   else if (pr.status === 'ERROR' && pr.current_task_id == null && !severe && ['IDLE', 'FINISH', 'FAILED', ''].includes(gs)) status = pr.needs_bed_clear ? 'NEEDS_BED_CLEAR' : 'IDLE';
   else status = 'IDLE';
   const { printerId, online, ...tel } = p;
-  await db.prepare('UPDATE printers SET status=?, telemetry_json=?, last_telemetry_at=?, updated_at=? WHERE id=?').bind(status, JSON.stringify(tel), now(), now(), pr.id).run();
+  const parsedReportAt = typeof p.reportedAt === 'string' ? Date.parse(p.reportedAt) : NaN;
+  const hasReportTimestamp = Object.prototype.hasOwnProperty.call(p, 'reportedAt');
+  const reportAt = Number.isFinite(parsedReportAt) ? new Date(parsedReportAt).toISOString() : hasReportTimestamp || p.online === false ? null : now();
+  await db.prepare('UPDATE printers SET status=?, telemetry_json=?, last_telemetry_at=COALESCE(?,last_telemetry_at), updated_at=? WHERE id=?')
+    .bind(status, JSON.stringify(tel), reportAt, now(), pr.id).run();
   if (p.chamberLight === 'on' || p.chamberLight === 'off') {
     const lampCommands = await all<any>(db, "SELECT id,payload_json FROM gateway_commands WHERE printer_id=? AND type='printer.light' AND status='ACKED'", pr.id);
     for (const command of lampCommands) {

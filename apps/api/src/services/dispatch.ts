@@ -60,6 +60,7 @@ export async function startChecks(env: Env, t: TaskRow, p: PrinterRow, gwOnline:
     { id: 'colors', label: '料对得上', ok: hs != null && (!t.base_color || bs != null),
       detail: hs == null ? `打印机里没有${hc}料` : t.base_color && bs == null ? `打印机里没有${bc}料` : undefined, fix: '换好料了，再看一下' },
     { id: 'file', label: '打印文件准备好了', ok: !!t.artifact_key, fix: '等一下，系统正在准备' },
+    ...(p.driver === 'LAN' && p.model === 'Bambu Lab P2S' ? [{ id: 'print-ready', label: '设备已通过 PRINT_READY 验收', ok: (p as any).activation_level === 'PRINT_READY', detail: '当前 P2S 仅完成 CONNECTED 接入；现场打印验收尚未完成', fix: '完成 P2S PRINT_READY 安全验收后再试' }] : []),
     { id: 'window', label: '在允许打印的时间', ok: inWindow, detail: inWindow ? undefined : `允许时间 ${s.printStartFrom}–${s.printStartTo}`, fix: '营业时间内有人看着再开始' },
   ];
   return { checks, slots: { handle: hs, base: bs } };

@@ -106,9 +106,16 @@ auth.get('/me', async (c) => {
   const classes = await all(db, 'SELECT c.id, c.name, m.member_role AS role FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.user_id=?', s.user_id);
   const w = await one<{ balance: number; held: number }>(db, 'SELECT balance, held FROM wallets WHERE user_id=?', s.user_id);
   const unread = await one<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND read_at IS NULL', s.user_id);
-  const u = await one<any>(db, 'SELECT login, totp_secret_enc FROM users WHERE id=?', s.user_id);
+  const u = await one<any>(db, 'SELECT login, totp_secret_enc, preferred_locale FROM users WHERE id=?', s.user_id);
   return c.json({ user: { id: s.user_id, login: u.login, role: s.role, displayName: s.display_name, mustChangePassword: !!s.must_change_password,
-    mfa: s.mfa_pending ? (u.totp_secret_enc ? 'verify' : 'setup') : null, classes, wallet: w ? { balance: w.balance, held: w.held, available: w.balance - w.held } : null, unread: unread?.n ?? 0 } });
+    preferredLocale: u.preferred_locale, mfa: s.mfa_pending ? (u.totp_secret_enc ? 'verify' : 'setup') : null, classes, wallet: w ? { balance: w.balance, held: w.held, available: w.balance - w.held } : null, unread: unread?.n ?? 0 } });
+});
+
+auth.put('/locale', requireAuth({ allowMfaPending: true, allowMustChange: true }), async (c) => {
+  const body = await c.req.json<any>().catch(() => null);
+  if (!body || !['zh-CN', 'en-US'].includes(body.locale ?? '')) throw bad('Unsupported locale', 'INVALID_LOCALE');
+  await c.env.DB.prepare('UPDATE users SET preferred_locale=?, updated_at=? WHERE id=?').bind(body.locale, now(), c.get('actor').id).run();
+  return c.json({ locale: body.locale });
 });
 
 auth.get('/notifications', requireAuth(), async (c) => {

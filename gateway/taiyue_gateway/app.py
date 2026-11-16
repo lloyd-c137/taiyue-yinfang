@@ -166,7 +166,10 @@ class Gateway:
             self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self.send_telemetry(drv)))
 
     async def send_telemetry(self, drv: PrinterDriver):
-        await self.send_now('telemetry', {'printerId': drv.id, **drv.telemetry()})
+        payload = {'printerId': drv.id, **drv.telemetry()}
+        if isinstance(drv, P2SLan):
+            payload['reportedAt'] = drv.last_report_at_iso
+        await self.send_now('telemetry', payload)
 
     # ---------- 指令 ----------
     def verify(self, c: dict) -> bool:
@@ -192,6 +195,16 @@ class Gateway:
         if typ in ('task.prepare', 'model.validate'):
             self.emit('command.ack', {'commandId': c['id'], 'ok': True})
             asyncio.ensure_future(self.run_heavy(typ, p))
+            return
+        if typ == 'printer.probe':
+            try:
+                if set(p) != {'testId', 'printerId'} or p.get('testId') != c['id']:
+                    raise RuntimeError('P2S_PROTOCOL_ERROR')
+                result = await asyncio.to_thread(self.printer_probe, p['printerId'], p['testId'])
+            except Exception as e:  # noqa: BLE001
+                result = {'network': 'NOT_TESTED', 'tls': 'NOT_TESTED', 'identity': 'NOT_TESTED', 'mqttAuth': 'NOT_TESTED',
+                          'subscribe': 'NOT_TESTED', 'telemetry': 'FAIL', 'ftps': 'NOT_TESTED', 'error': self.safe_probe_error(e)}
+            self.emit('printer.test_result', {'testId': c['id'], 'printerId': p.get('printerId'), **result})
             return
         try:
             await asyncio.to_thread(self.printer_command, typ, p)
@@ -237,6 +250,22 @@ class Gateway:
             drv.stop()
         else:
             raise RuntimeError(f'不认识的指令 {typ}')
+
+    @staticmethod
+    def safe_probe_error(error: Exception) -> str:
+        code = str(error).split(':', 1)[0].strip()
+        allowed = {'P2S_TARGET_NOT_ALLOWLISTED', 'P2S_TARGET_INVALID', 'P2S_TLS_UNTRUSTED', 'P2S_SERIAL_MISMATCH',
+                   'P2S_AUTH_FAILED', 'P2S_SUBSCRIBE_FAILED', 'P2S_TELEMETRY_TIMEOUT', 'P2S_FTPS_AUTH_FAILED',
+                   'P2S_NETWORK_UNREACHABLE', 'P2S_MQTT_DISCONNECTED'}
+        return code if code in allowed else 'P2S_PROTOCOL_ERROR'
+
+    def printer_probe(self, printer_id: str, test_id: str) -> dict:
+        drv = self.printers.get(printer_id)
+        if not isinstance(drv, P2SLan):
+            raise RuntimeError('P2S_PROTOCOL_ERROR')
+        result = drv.probe(test_id)
+        result['error'] = result.get('error') or None
+        return result
 
     async def run_heavy(self, typ: str, p: dict):
         async with self.pool:

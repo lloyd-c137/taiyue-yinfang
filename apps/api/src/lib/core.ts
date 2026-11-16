@@ -11,6 +11,7 @@ export interface Env {
   STORE_ID: string;
   DATA_KEY: string;
   SETUP_TOKEN?: string;
+  P2S_ALLOWED_PUBLIC_IPS?: string;
 }
 
 export interface Actor { id: string; role: Role; displayName: string; storeId: string; mustChangePassword: boolean; sessionId: string }

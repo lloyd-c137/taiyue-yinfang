@@ -1,8 +1,11 @@
 import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { useAuth } from '../lib/auth';
+import { LanguageSwitcher } from './LanguageSwitcher';
 import { COLORS, FRIENDLY_LABEL, FriendlyStatus, SealDesign, ADMIN_STATUS_LABEL, TaskStatus } from '@taiyue/shared';
 import { Icon } from './icons';
 import { fileUrl } from '../lib/api';
+import i18n from '../i18n';
 
 export { Icon };
 
@@ -93,20 +96,22 @@ export function Steps({ names, cur }: { names: string[]; cur: number }) {
 
 export function Topbar({ title, back = true, right, onBack }: { title: ReactNode; back?: boolean | 'close'; right?: ReactNode; onBack?: () => void }) {
   const nav = useNavigate();
+  const { me } = useAuth();
   return (
     <header className="topbar">
       {back ? <button className="iconbtn" aria-label={back === 'close' ? '关闭' : '返回'} onClick={() => (onBack ? onBack() : nav(-1))}><Icon n={back === 'close' ? 'x' : 'back'} s={26} /></button> : <span style={{ width: 44 }} />}
       <h1 style={{ fontSize: 19, fontWeight: 900 }}>{title}</h1>
-      <div style={{ minWidth: 44, display: 'flex', justifyContent: 'flex-end' }}>{right}</div>
+      <div style={{ minWidth: 44, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8 }}><LanguageSwitcher account={me ? 'user' : undefined} />{right}</div>
     </header>
   );
 }
 
 export function BrandBar({ right }: { right?: ReactNode }) {
+  const { me } = useAuth();
   return (
     <header className="topbar">
       <Link to="/" className="row" style={{ textDecoration: 'none', gap: 10 }}><Mascot s={34} /><span style={{ fontSize: 18, fontWeight: 900, color: '#D23B32' }}>太悦印坊</span></Link>
-      {right}
+      <div className="brandbar-actions"><LanguageSwitcher account={me ? 'user' : undefined} />{right}</div>
     </header>
   );
 }
@@ -227,11 +232,11 @@ export function Toast({ msg, ok = true, onDone }: { msg: string; ok?: boolean; o
 export const timeAgo = (iso?: string | null) => {
   if (!iso) return '';
   const d = new Date(iso), diff = (Date.now() - d.getTime()) / 1000;
-  if (diff < 60) return '刚刚';
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-  const today = new Date(); const y = new Date(Date.now() - 86400_000);
-  const hm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-  if (d.toDateString() === today.toDateString()) return `今天 ${hm}`;
-  if (d.toDateString() === y.toDateString()) return `昨天 ${hm}`;
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  const relative = new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto' });
+  if (diff < 60) return i18n.t('justNow', { ns: 'common' });
+  if (diff < 3600) return relative.format(-Math.floor(diff / 60), 'minute');
+  const today = new Date(), yesterday = new Date(Date.now() - 86400_000);
+  const hm = new Intl.DateTimeFormat(i18n.language, { hour: '2-digit', minute: '2-digit' }).format(d);
+  if (d.toDateString() === today.toDateString() || d.toDateString() === yesterday.toDateString()) return `${relative.format(d.toDateString() === today.toDateString() ? 0 : -1, 'day')} ${hm}`;
+  return new Intl.DateTimeFormat(i18n.language, { month: 'short', day: 'numeric' }).format(d);
 };

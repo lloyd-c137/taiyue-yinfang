@@ -61,10 +61,10 @@ app.route('/api/v1', tasks);
 app.route('/gateway', gateway);
 
 app.onError((e, c) => {
-  if (e instanceof ApiError) return c.json({ code: e.code, message: e.message, details: e.details }, e.status as any);
-  if (e instanceof ZodError) return c.json({ code: 'VALIDATION', message: '填写的内容不对，请检查一下', details: e.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 400);
+  if (e instanceof ApiError) return c.json({ code: e.code, messageKey: `errors.${e.code}`, message: e.message, requestId: c.get('requestId'), details: e.details }, e.status as any);
+  if (e instanceof ZodError) return c.json({ code: 'VALIDATION', messageKey: 'errors.VALIDATION', message: '填写的内容不对，请检查一下', requestId: c.get('requestId'), details: e.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 400);
   console.error('unhandled', c.get('requestId'), e);
-  return c.json({ code: 'INTERNAL', message: '服务出了点问题，请稍后再试', requestId: c.get('requestId') }, 500);
+  return c.json({ code: 'INTERNAL', messageKey: 'errors.INTERNAL', message: '服务出了点问题，请稍后再试', requestId: c.get('requestId') }, 500);
 });
 app.notFound((c) => c.req.path.startsWith('/api/') ? c.json({ code: 'NOT_FOUND', message: '找不到' }, 404) : (c.env.ASSETS ? c.env.ASSETS.fetch(c.req.raw) : c.text('not found', 404)));
 

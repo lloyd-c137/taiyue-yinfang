@@ -79,7 +79,11 @@ QD18-v1 接口尺寸不可缩放；三档配合偏置在门店实机试印后，
 |---|---|
 | MQTT | `mqtts://<ip>:8883`，用户名 `bblp`，密码 = 访问码；订阅 `device/<序列号>/report`，指令发 `device/<序列号>/request`；连接后发 `pushall` 拉全量状态 |
 | FTPS | 隐式 TLS，端口 990，用户 `bblp` / 访问码；上传到打印机存储根目录，文件名 `TY-<taskNo>.gcode.3mf` |
-| 证书 | 打印机为自签名证书：首次连接记录指纹（TOFU）并固定，指纹变化时拒绝连接并告警 |
+| 证书 | 使用随 Gateway 发布的 Bambu CA 验证证书链；TLS SNI 使用设备序列号，并在 CA 验证成功后校验证书 CN/SAN 与序列号一致。再固定证书 SHA-256 指纹；指纹变化时拒绝连接。MQTTs 与 FTPS 均保持证书链校验开启。 |
+
+正式 P2S 只允许 RFC1918 地址，或操作者明确加入的单 IP allowlist。`172.10.19.69` 不属于 RFC1918，不能直接登记：只有在现场确认该地址确为目标打印机并完成网络路由核验后，才可在 API 环境将 `P2S_ALLOWED_PUBLIC_IPS` 精确设为该 IP，并在 Gateway 主机 `/etc/taiyue-gateway/p2s.env` 设置 `TAIYUE_P2S_ALLOWED_IPS=172.10.19.69`。该文件只存 IP allowlist，不存访问码；访问码继续由 API 加密保存并仅下发给分配的 Gateway。修改后执行 `sudo systemctl daemon-reload && sudo systemctl restart taiyue-gateway`。不允许使用网段或通配符。
+
+Tech Console 的「Add Printer → Test Connection」通过已分配的 Gateway 执行诊断，要求本轮实际的网络/TLS 设备身份/MQTT 认证/订阅/新 `pushall` 遥测结果。诊断复用 Gateway 当前在线 MQTT 会话，结果中会标记 `REUSED_LIVE_SESSION`；不会把旧遥测冒充本轮遥测。FTPS 仅登录并执行 `PWD`，不上传、下载或列目录。Gateway 重启后由 `hello.ok` 重新配置设备并自动连接；遥测时效基于最后一条真实打印机报告时间，断线事件不会刷新旧数据时间戳。
 
 打印指令使用 `print.project_file`（指定 plate 1 的 gcode、文件 URL、`use_ams` 与 `ams_mapping`、校平开关），具体字段以选定固件版本**实机抓包验证**为准，写入驱动测试夹具。暂停/继续/停止分别为 `print.pause` / `print.resume` / `print.stop`。
 

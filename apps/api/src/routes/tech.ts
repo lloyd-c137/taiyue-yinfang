@@ -1,12 +1,11 @@
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { Env, ApiError, all, auditStmt, id, now, one } from '../lib/core';
-import { randomToken, sha256Hex, verifyPassword } from '../lib/crypto';
-import { gatewayOnline } from '../services/dispatch';
+import { Env, ApiError, all, auditStmt, id, now, one, stmt } from '../lib/core';
+import { randomToken, sha256Hex, verifyPassword, encrypt } from '../lib/crypto';
 import { hubCall, kick } from '../lib/hub';
 
 type H = { Bindings: Env; Variables: { techOwner: { id: string; login: string; displayName: string; sessionId: string } } };
-type TechSessionRow = { id: string; tech_owner_id: string; login: string; display_name: string; last_seen_at: string; expires_at: string; status: string };
+type TechSessionRow = { id: string; tech_owner_id: string; login: string; display_name: string; preferred_locale: string; last_seen_at: string; expires_at: string; status: string };
 const COOKIE = '__Host-ty_tech_sid';
 const SESSION_MS = 12 * 60 * 60_000;
 const MAX_AGE_MS = 20_000;
@@ -23,14 +22,14 @@ const tableSpec: Record<string, { label: string; columns: string[]; search: stri
   files: { label: 'files', columns: ['key', 'kind', 'content_type', 'size', 'sha256', 'created_at'], search: ['key', 'kind', 'content_type', 'sha256'], order: ['created_at', 'size', 'kind'], pk: 'key' },
 };
 
-function jsonError(status: number, code: string, message: string) { return new Response(JSON.stringify({ code, message }), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } }); }
+function jsonError(status: number, code: string, message: string) { return new Response(JSON.stringify({ code, messageKey: `errors.${code}`, message }), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } }); }
 function sameOrigin(c: any) { const origin = c.req.header('origin'); return !!origin && new URL(origin).origin === new URL(c.req.url).origin; }
 
 async function currentSession(c: any): Promise<TechSessionRow | null> {
   const token = getCookie(c, COOKIE);
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   const session = await one<TechSessionRow>(c.env.DB, `SELECT s.id, s.tech_owner_id, s.last_seen_at, s.expires_at,
-    o.login, o.display_name, o.status FROM tech_sessions s JOIN tech_owners o ON o.id=s.tech_owner_id
+    o.login, o.display_name, o.preferred_locale, o.status FROM tech_sessions s JOIN tech_owners o ON o.id=s.tech_owner_id
     WHERE s.id=? AND s.revoked_at IS NULL`, await sha256Hex(token));
   if (!session || session.status !== 'ACTIVE' || Date.parse(session.expires_at) <= Date.now()) return null;
   if (Date.now() - Date.parse(session.last_seen_at) > 60_000) await c.env.DB.prepare('UPDATE tech_sessions SET last_seen_at=? WHERE id=?').bind(now(), session.id).run();
@@ -50,7 +49,7 @@ export const tech = new Hono<H>();
 tech.get('/auth/me', async (c) => {
   try {
     const session = await currentSession(c);
-    return c.json({ user: session ? { id: session.tech_owner_id, login: session.login, displayName: session.display_name, role: 'TECH_OWNER', expiresAt: session.expires_at } : null });
+    return c.json({ user: session ? { id: session.tech_owner_id, login: session.login, displayName: session.display_name, role: 'TECH_OWNER', preferredLocale: session.preferred_locale, expiresAt: session.expires_at } : null });
   } catch { return jsonError(503, 'AUTH_STORE_UNAVAILABLE', '身份验证暂时不可用'); }
 });
 tech.post('/auth/login', async (c) => {
@@ -92,7 +91,7 @@ tech.post('/auth/login', async (c) => {
     ]);
   } catch { return jsonError(503, 'AUTH_STORE_UNAVAILABLE', '身份验证暂时不可用'); }
   setCookie(c, COOKIE, token, { httpOnly: true, secure: true, sameSite: 'Strict', path: '/', maxAge: SESSION_MS / 1000 });
-  return c.json({ user: { id: owner.id, login: owner.login, displayName: owner.display_name, role: 'TECH_OWNER', expiresAt } });
+  return c.json({ user: { id: owner.id, login: owner.login, displayName: owner.display_name, role: 'TECH_OWNER', preferredLocale: owner.preferred_locale ?? 'zh-CN', expiresAt } });
 });
 tech.post('/auth/logout', async (c) => {
   if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
@@ -104,6 +103,14 @@ tech.post('/auth/logout', async (c) => {
 });
 tech.use('*', requireTech);
 
+tech.put('/auth/locale', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const body = await c.req.json<any>().catch(() => null);
+  if (!body || Object.keys(body).length !== 1 || !['zh-CN', 'en-US'].includes(body.locale)) return jsonError(400, 'INVALID_LOCALE', '语言设置不正确');
+  await c.env.DB.prepare('UPDATE tech_owners SET preferred_locale=?, updated_at=? WHERE id=?').bind(body.locale, now(), c.get('techOwner').id).run();
+  return c.json({ locale: body.locale });
+});
+
 tech.get('/overview', async (c) => {
   const db = c.env.DB, started = performance.now(), timestamp = now();
   const period = ['24h', '7d', '30d'].includes(c.req.query('period') ?? '') ? c.req.query('period')! : '24h';
@@ -114,7 +121,7 @@ tech.get('/overview', async (c) => {
   const [printers, users, jobs, queue, events, failures, glance] = await Promise.all([
     one<{ total: number; online: number }>(db, `SELECT COUNT(*) AS total, SUM(CASE WHEN p.driver='LAN' AND p.last_telemetry_at >= ? AND EXISTS
       (SELECT 1 FROM gateways g WHERE g.store_id=p.store_id AND g.revoked_at IS NULL AND g.last_seen_at >= ?) THEN 1 ELSE 0 END) AS online
-      FROM printers p WHERE p.maintenance=0`, new Date(Date.now() - MAX_AGE_MS).toISOString(), new Date(Date.now() - 30_000).toISOString()),
+      FROM printers p WHERE p.maintenance=0 AND p.status <> 'OFFLINE'`, new Date(Date.now() - MAX_AGE_MS).toISOString(), new Date(Date.now() - 30_000).toISOString()),
     one<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM users'),
     one<{ n: number; completed: number }>(db, "SELECT SUM(status IN ('STARTING','PRINTING','PAUSED')) AS n, SUM(status='COMPLETED') AS completed FROM print_tasks"),
     one<{ n: number; failed: number }>(db, "SELECT SUM(status IN ('PENDING','SENT','ACKED')) AS n, SUM(status='FAILED') AS failed FROM gateway_commands"),
@@ -187,44 +194,214 @@ function printerView(row: any, gateway: boolean) {
   const fresh = age <= MAX_AGE_MS;
   return {
     id: row.id, name: row.name, model: row.model, serial: row.serial, lanIp: row.lan_ip, driver: row.driver,
-    status: row.driver === 'LAN' ? (fresh && gateway ? row.status : 'OFFLINE') : 'SIMULATED', connection: row.driver === 'LAN' && fresh && gateway ? 'ONLINE' : 'OFFLINE', stale: !fresh,
+    status: row.driver === 'LAN' ? (fresh && gateway && row.status !== 'OFFLINE' ? row.status : 'OFFLINE') : 'SIMULATED', connection: row.driver === 'LAN' && fresh && gateway && row.status !== 'OFFLINE' ? 'ONLINE' : 'OFFLINE', stale: !fresh,
     lastTelemetryAt: row.last_telemetry_at, gatewayOnline: gateway, taskOccupied: !!row.current_task_id,
+    gatewayId: row.gateway_id, connectionStatus: row.connection_status ?? 'NOT_TESTED', activationLevel: row.activation_level ?? 'UNVERIFIED',
+    lastConnectionTestAt: row.last_connection_test_at, lastConnectionError: row.last_connection_error,
     telemetry: fresh ? { deviceState: telemetry.gcodeState ?? null, progress: telemetry.progress ?? null, nozzle: telemetry.nozzle ?? null,
       bed: telemetry.bed ?? null, remainingMin: telemetry.remainingMin ?? null, firmware: telemetry.firmware ?? null,
       chamberLight: telemetry.chamberLight ?? null, hms: telemetry.hms ?? [] } : null,
   };
 }
 
+function validP2SIp(ip: unknown, allowedPublic: string | undefined): ip is string {
+  if (typeof ip !== 'string') return false;
+  const a = ip.split('.').map(Number);
+  if (a.length !== 4 || a.some((n, i) => !/^\d{1,3}$/.test(ip.split('.')[i]) || n < 0 || n > 255)) return false;
+  const privateV4 = a[0] === 10 || a[0] === 192 && a[1] === 168 || a[0] === 172 && a[1] >= 16 && a[1] <= 31;
+  return privateV4 || (allowedPublic ?? '').split(',').map((x) => x.trim()).includes(ip);
+}
+async function assignedGatewayOnline(db: D1Database, gatewayId: string | null | undefined) {
+  if (!gatewayId) return false;
+  const gateway = await one<{ last_seen_at: string | null }>(db, 'SELECT last_seen_at FROM gateways WHERE id=? AND revoked_at IS NULL', gatewayId);
+  return !!gateway?.last_seen_at && Date.now() - Date.parse(gateway.last_seen_at) < 30_000;
+}
+const gatewayReloadStmt = (db: D1Database, printerId: string) => {
+  const commandId = id();
+  return stmt(db, "INSERT OR IGNORE INTO gateway_commands(id,type,payload_json,dedupe_key,created_at) VALUES(?,'config.reload','{}',?,?)",
+    commandId, `printer-config:${printerId}:${commandId}`, now());
+};
+
+tech.get('/gateways', async (c) => c.json({ items: await all<any>(c.env.DB,
+  "SELECT id,name,store_id,last_seen_at FROM gateways WHERE store_id=? AND revoked_at IS NULL ORDER BY created_at", c.env.STORE_ID) }));
+
+tech.post('/devices', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const b = await c.req.json<any>().catch(() => null);
+  const fields = ['name', 'model', 'gatewayId', 'lanIp', 'serial', 'accessCode'];
+  if (!b || Object.keys(b).some((key) => !fields.includes(key)) || fields.some((key) => typeof b[key] !== 'string') ||
+      !b.name.trim() || b.name.length > 80 || b.model !== 'Bambu Lab P2S' || !/^[A-Za-z0-9]{10,32}$/.test(b.serial) ||
+      !validP2SIp(b.lanIp, c.env.P2S_ALLOWED_PUBLIC_IPS) || b.accessCode.length < 1 || b.accessCode.length > 64) {
+    return jsonError(400, 'INVALID_PRINTER_CONFIG', '仅支持有效的 Bambu Lab P2S 配置；非私有 IP 必须由服务端显式加入允许列表');
+  }
+  const key = c.req.header('idempotency-key') ?? '';
+  if (!/^[0-9A-Za-z_-]{16,80}$/.test(key)) return jsonError(400, 'IDEMPOTENCY_REQUIRED', '缺少有效的请求去重键');
+  const gateway = await one<any>(c.env.DB, "SELECT id FROM gateways WHERE id=? AND store_id=? AND revoked_at IS NULL", b.gatewayId, c.env.STORE_ID);
+  if (!gateway) return jsonError(400, 'GATEWAY_NOT_FOUND', '请选择当前门店的有效 Gateway');
+  const saved = await one<any>(c.env.DB, 'SELECT body,status FROM idempotency WHERE user_id=? AND key=?', `tech:${c.get('techOwner').id}`, key);
+  if (saved) return new Response(saved.body, { status: saved.status, headers: { 'content-type': 'application/json' } });
+  const prior = await one<any>(c.env.DB, 'SELECT id FROM printers WHERE serial=?', b.serial.trim());
+  if (prior) return jsonError(409, 'PRINTER_EXISTS', '该序列号已登记，请在设备详情中修改配置');
+  const printerId = id(), timestamp = now();
+  const encrypted = await encrypt(c.env.DATA_KEY, b.accessCode);
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(`INSERT INTO printers(id,store_id,name,model,serial,lan_ip,access_code_enc,driver,status,gateway_id,connection_status,activation_level,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,'LAN','OFFLINE',?,'NOT_TESTED','UNVERIFIED',?,?)`).bind(printerId, c.env.STORE_ID, b.name.trim(), b.model, b.serial.trim(), b.lanIp, encrypted, gateway.id, timestamp, timestamp),
+      auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'printer.config.created', 'printer', printerId, { model: b.model, serial: b.serial.trim(), gatewayId: gateway.id }),
+      gatewayReloadStmt(c.env.DB, printerId),
+      c.env.DB.prepare('INSERT INTO idempotency(user_id,key,status,body,created_at) VALUES(?,?,?,?,?)').bind(`tech:${c.get('techOwner').id}`, key, 201, JSON.stringify({ id: printerId, connectionStatus: 'NOT_TESTED', activationLevel: 'UNVERIFIED' }), timestamp),
+    ]);
+  } catch (e) {
+    if (/UNIQUE/i.test(String((e as any)?.message))) return jsonError(409, 'PRINTER_EXISTS', '该序列号已登记');
+    throw e;
+  }
+  c.executionCtx.waitUntil(kick(c.env, c.env.STORE_ID));
+  return c.json({ id: printerId, connectionStatus: 'NOT_TESTED', activationLevel: 'UNVERIFIED' }, 201);
+});
+
+tech.patch('/devices/:id', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const b = await c.req.json<any>().catch(() => null), id_ = c.req.param('id');
+  const fields = ['name', 'lanIp', 'serial', 'gatewayId'];
+  if (!b || Object.keys(b).length === 0 || Object.keys(b).some((key) => !fields.includes(key))) return jsonError(400, 'INVALID_PRINTER_CONFIG', '设备配置格式不正确');
+  const row = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', id_, c.env.STORE_ID);
+  if (!row) return jsonError(404, 'NOT_FOUND', '找不到这台打印机');
+  const name = b.name ?? row.name, ip = b.lanIp ?? row.lan_ip, serial = b.serial ?? row.serial, gatewayId = b.gatewayId ?? row.gateway_id;
+  if (typeof name !== 'string' || !name.trim() || name.length > 80 || !/^[A-Za-z0-9]{10,32}$/.test(serial) || !validP2SIp(ip, c.env.P2S_ALLOWED_PUBLIC_IPS)) return jsonError(400, 'INVALID_PRINTER_CONFIG', '设备名称、序列号或 IP 不合法');
+  const gateway = await one<any>(c.env.DB, "SELECT id FROM gateways WHERE id=? AND store_id=? AND revoked_at IS NULL", gatewayId, c.env.STORE_ID);
+  if (!gateway) return jsonError(400, 'GATEWAY_NOT_FOUND', '请选择当前门店的有效 Gateway');
+  const identityChanged = ip !== row.lan_ip || serial !== row.serial || gatewayId !== row.gateway_id;
+  await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE printers SET name=?,lan_ip=?,serial=?,gateway_id=?,
+      connection_status=CASE WHEN ? THEN 'NOT_TESTED' ELSE connection_status END,
+      activation_level=CASE WHEN ? THEN 'UNVERIFIED' ELSE activation_level END,
+      last_connection_test_at=CASE WHEN ? THEN NULL ELSE last_connection_test_at END,
+      last_connection_error=CASE WHEN ? THEN NULL ELSE last_connection_error END,updated_at=? WHERE id=?`)
+      .bind(name.trim(), ip, serial, gatewayId, identityChanged ? 1 : 0, identityChanged ? 1 : 0, identityChanged ? 1 : 0, identityChanged ? 1 : 0, now(), id_),
+    auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'printer.config.updated', 'printer', id_, { identityChanged }),
+    ...(identityChanged ? [gatewayReloadStmt(c.env.DB, id_)] : []),
+  ]);
+  if (identityChanged) c.executionCtx.waitUntil(kick(c.env, c.env.STORE_ID));
+  return c.json({ id: id_, identityRevalidationRequired: identityChanged });
+});
+
+tech.put('/devices/:id/credentials', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const b = await c.req.json<any>().catch(() => null), id_ = c.req.param('id');
+  if (!b || Object.keys(b).length !== 1 || typeof b.accessCode !== 'string' || b.accessCode.length < 1 || b.accessCode.length > 64) return jsonError(400, 'INVALID_CREDENTIAL', '访问码格式不正确');
+  const row = await one<any>(c.env.DB, 'SELECT id FROM printers WHERE id=? AND store_id=?', id_, c.env.STORE_ID);
+  if (!row) return jsonError(404, 'NOT_FOUND', '找不到这台打印机');
+  const encrypted = await encrypt(c.env.DATA_KEY, b.accessCode);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE printers SET access_code_enc=?,connection_status='NOT_TESTED',activation_level='UNVERIFIED',last_connection_test_at=NULL,last_connection_error=NULL,updated_at=? WHERE id=?").bind(encrypted, now(), id_),
+    auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'printer.credentials.replaced', 'printer', id_),
+    gatewayReloadStmt(c.env.DB, id_),
+  ]);
+  c.executionCtx.waitUntil(kick(c.env, c.env.STORE_ID));
+  return c.json({ id: id_, credentialStored: true, requiresConnectionTest: true });
+});
+
+tech.post('/devices/:id/test-connection', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const id_ = c.req.param('id'), key = c.req.header('idempotency-key') ?? '';
+  if (!/^[0-9A-Za-z_-]{16,80}$/.test(key)) return jsonError(400, 'IDEMPOTENCY_REQUIRED', '缺少有效的请求去重键');
+  const row = await one<any>(c.env.DB, 'SELECT id,store_id,gateway_id,driver,access_code_enc FROM printers WHERE id=? AND store_id=?', id_, c.env.STORE_ID);
+  if (!row) return jsonError(404, 'NOT_FOUND', '找不到这台打印机');
+  if (row.driver !== 'LAN' || !row.access_code_enc || !row.gateway_id) return jsonError(409, 'PRINTER_NOT_CONFIGURED', '请先保存 P2S 凭据并分配 Gateway');
+  const online = await assignedGatewayOnline(c.env.DB, row.gateway_id);
+  if (!online) return jsonError(409, 'GATEWAY_OFFLINE', '分配的 Gateway 当前离线');
+  const dedupe = `printer-probe:${c.get('techOwner').id}:${key}`;
+  const existing = await one<any>(c.env.DB, 'SELECT id,status FROM gateway_commands WHERE dedupe_key=?', dedupe);
+  if (existing) return c.json({ id: existing.id, status: existing.status, duplicate: true });
+  const testId = id(), timestamp = now(), expires = new Date(Date.now() + 60_000).toISOString();
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(`INSERT INTO printer_connection_tests(id,printer_id,gateway_id,status,requested_by,started_at,expires_at) VALUES(?,?,?,'QUEUED',?,?,?)`).bind(testId, row.id, row.gateway_id, c.get('techOwner').id, timestamp, expires),
+      c.env.DB.prepare("INSERT INTO gateway_commands(id,type,payload_json,printer_id,dedupe_key,created_at) VALUES(?,'printer.probe',?,?,?,?)").bind(testId, JSON.stringify({ testId, printerId: row.id }), row.id, dedupe, timestamp),
+      auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'printer.connection_test.requested', 'printer', row.id, { testId }),
+    ]);
+  } catch (e) {
+    if (/UNIQUE/i.test(String((e as any)?.message))) return jsonError(409, 'CONNECTION_TEST_ACTIVE', '该设备已有连接测试正在执行');
+    throw e;
+  }
+  c.executionCtx.waitUntil(kick(c.env, row.store_id));
+  return c.json({ id: testId, status: 'QUEUED', expiresAt: expires }, 202);
+});
+
+tech.get('/connection-tests/:testId', async (c) => {
+  const test = await one<any>(c.env.DB, `SELECT t.* FROM printer_connection_tests t JOIN printers p ON p.id=t.printer_id
+    WHERE t.id=? AND p.store_id=?`, c.req.param('testId'), c.env.STORE_ID);
+  if (!test) return jsonError(404, 'NOT_FOUND', '找不到连接测试记录');
+  if (['QUEUED', 'RUNNING'].includes(test.status) && Date.parse(test.expires_at) <= Date.now()) {
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE printer_connection_tests SET status='TIMEOUT',completed_at=?,error_code='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND status IN ('QUEUED','RUNNING')").bind(now(), test.id),
+      c.env.DB.prepare("UPDATE gateway_commands SET status='EXPIRED',error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND type='printer.probe' AND status='PENDING'").bind(test.id),
+      c.env.DB.prepare("UPDATE printers SET connection_status='FAILED',last_connection_error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND connection_status='NOT_TESTED'").bind(test.printer_id),
+    ]);
+    test.status = 'TIMEOUT'; test.error_code = 'P2S_TELEMETRY_TIMEOUT';
+  }
+  return c.json(test);
+});
+
+tech.get('/devices/:id/telemetry', async (c) => {
+  const row = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', c.req.param('id'), c.env.STORE_ID);
+  if (!row) return jsonError(404, 'NOT_FOUND', '找不到这台打印机');
+  const gateway = await assignedGatewayOnline(c.env.DB, row.gateway_id), device = printerView(row, gateway);
+  return c.json({ printerId: row.id, online: device.connection === 'ONLINE', stale: device.stale, lastSeenAt: row.last_telemetry_at,
+    telemetry: device.telemetry ?? { deviceState: null, progress: null, nozzle: null, bed: null, remainingMin: null, firmware: null, chamberLight: null } });
+});
+
+tech.post('/devices/:id/activate', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const row = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', c.req.param('id'), c.env.STORE_ID);
+  if (!row) return jsonError(404, 'NOT_FOUND', '找不到这台打印机');
+  const test = await one<any>(c.env.DB, `SELECT * FROM printer_connection_tests WHERE printer_id=? AND status='PASS' ORDER BY completed_at DESC LIMIT 1`, row.id);
+  const required = test && Date.now() - Date.parse(test.completed_at ?? '') <= 60_000 &&
+    ['network_result','tls_result','identity_result','mqtt_auth_result','subscribe_result','telemetry_result'].every((key) => test[key] === 'PASS');
+  const live = row.status !== 'OFFLINE' && await assignedGatewayOnline(c.env.DB, row.gateway_id) && !!row.last_telemetry_at && Date.now() - Date.parse(row.last_telemetry_at) <= MAX_AGE_MS;
+  if (!required || !live || test.gateway_id !== row.gateway_id) return jsonError(409, 'P2S_NOT_CONNECTED', '需要当前 Gateway 分配下的最新真实连接测试与新鲜遥测');
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE printers SET activation_level='CONNECTED',connection_status='CONNECTED',updated_at=? WHERE id=?").bind(now(), row.id),
+    auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'printer.activated.connected', 'printer', row.id, { testId: test.id }),
+  ]);
+  return c.json({ id: row.id, activationLevel: 'CONNECTED', printSchedulingEnabled: false });
+});
+
 tech.get('/devices', async (c) => {
   const [rows, gateways] = await Promise.all([
     all<any>(c.env.DB, 'SELECT * FROM printers ORDER BY name'),
-    all<any>(c.env.DB, 'SELECT store_id,last_seen_at FROM gateways WHERE revoked_at IS NULL'),
+    all<any>(c.env.DB, 'SELECT id,last_seen_at FROM gateways WHERE revoked_at IS NULL'),
   ]);
-  const liveByStore = new Map<string, boolean>();
-  for (const gateway of gateways) liveByStore.set(gateway.store_id, (liveByStore.get(gateway.store_id) ?? false) || Date.now() - Date.parse(gateway.last_seen_at || '') < 30_000);
-  const items = rows.map((row) => ({ ...printerView(row, liveByStore.get(row.store_id) ?? false), storeId: row.store_id }));
+  const liveById = new Map(gateways.map((gateway) => [gateway.id, Date.now() - Date.parse(gateway.last_seen_at || '') < 30_000]));
+  const items = rows.map((row) => ({ ...printerView(row, liveById.get(row.gateway_id) ?? false), storeId: row.store_id }));
   return c.json({ items, total: items.length });
 });
 
 tech.get('/devices/:id', async (c) => {
   const row = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=?', c.req.param('id'));
   if (!row) throw new ApiError(404, 'NOT_FOUND', '找不到这台打印机');
-  const gateway = await gatewayOnline(c.env.DB, row.store_id);
+  const gateway = await assignedGatewayOnline(c.env.DB, row.gateway_id);
   const device = { ...printerView(row, gateway), storeId: row.store_id };
+  const latestTest = await one<any>(c.env.DB, `SELECT id,status,network_result,tls_result,identity_result,mqtt_auth_result,subscribe_result,telemetry_result,ftps_result,error_code,started_at,completed_at
+    FROM printer_connection_tests WHERE printer_id=? ORDER BY started_at DESC LIMIT 1`, row.id);
   const diagnostics = {
-    network: { status: 'NOT TESTED', detail: 'Cloudflare cannot probe the store LAN directly' },
-    tlsIdentity: { status: 'NOT TESTED', detail: 'No live certificate diagnostic is exposed by the Gateway' },
-    mqttAuth: { status: device.connection === 'ONLINE' ? 'PASS' : 'NOT TESTED', detail: device.connection === 'ONLINE' ? 'Fresh report received through the configured MQTT connection' : 'No fresh report' },
-    subscribe: { status: device.connection === 'ONLINE' ? 'PASS' : 'NOT TESTED', detail: device.connection === 'ONLINE' ? 'Fresh printer telemetry is stored' : 'No fresh telemetry' },
+    testId: latestTest?.id ?? null, testedAt: latestTest?.completed_at ?? null,
+    network: { status: latestTest?.network_result ?? 'NOT TESTED', detail: latestTest?.network_result ? 'Result from the latest Gateway probe' : 'No active network probe has completed' },
+    tlsIdentity: { status: latestTest?.tls_result ?? 'NOT TESTED', identity: latestTest?.identity_result ?? 'NOT TESTED', detail: latestTest?.identity_result ? 'Bambu CA chain and printer serial identity checked by Gateway' : 'No live certificate diagnostic is available' },
+    mqttAuth: { status: latestTest?.mqtt_auth_result ?? 'NOT TESTED', detail: latestTest?.mqtt_auth_result ? 'Result from the latest authenticated MQTT session' : 'No authenticated MQTT probe has completed' },
+    subscribe: { status: latestTest?.subscribe_result ?? 'NOT TESTED', detail: latestTest?.subscribe_result ? 'Result from the latest report subscription' : 'No report subscription probe has completed' },
     heartbeat: { status: gateway ? 'PASS' : 'FAIL', detail: gateway ? 'Gateway heartbeat within 30 seconds' : 'Gateway heartbeat unavailable' },
-    ftps: { status: 'NOT TESTED', detail: 'No live FTPS probe is exposed by the Gateway' },
+    ftps: { status: latestTest?.ftps_result ?? 'NOT TESTED', detail: latestTest?.ftps_result ? 'Read-only authenticated FTPS probe result' : 'No read-only FTPS probe has completed' },
+    telemetry: { status: latestTest?.telemetry_result ?? 'NOT TESTED', detail: latestTest?.telemetry_result ? 'Fresh pushall report required for this test' : 'No fresh telemetry probe has completed' },
+    errorCode: latestTest?.error_code ?? row.last_connection_error ?? null,
   };
   const commands = await all<any>(c.env.DB, `SELECT id,type,status,error,created_at,acked_at FROM gateway_commands
     WHERE printer_id=? ORDER BY created_at DESC LIMIT 8`, row.id);
   const events = await all<any>(c.env.DB, `SELECT 'command' AS kind, type AS event, status, COALESCE(acked_at,created_at) AS time, COALESCE(error, payload_json) AS message
     FROM gateway_commands WHERE printer_id=? ORDER BY created_at DESC LIMIT 20`, row.id);
   const safeEvents = events.map((event) => ({ ...event, message: event.kind === 'command' ? `${event.event} · ${event.status}` : event.message }));
-  return c.json({ device, diagnostics, commands, events: safeEvents });
+  return c.json({ device, diagnostics, latestTest, commands, events: safeEvents });
 });
 
 tech.get('/commands/:id', async (c) => {
@@ -248,9 +425,9 @@ tech.post('/devices/:id/light', async (c) => {
   if (!row) throw new ApiError(404, 'NOT_FOUND', '找不到这台打印机');
   if (row.driver !== 'LAN') throw new ApiError(409, 'DRIVER_UNSUPPORTED', '灯光控制只对 LAN P2S 驱动开放');
   const seen = row.last_telemetry_at ? Date.now() - Date.parse(row.last_telemetry_at) <= MAX_AGE_MS : false;
-  const online = await gatewayOnline(c.env.DB, row.store_id);
+  const online = await assignedGatewayOnline(c.env.DB, row.gateway_id);
   const tel = row.telemetry_json ? JSON.parse(row.telemetry_json) : {};
-  if (!online || !seen) throw new ApiError(409, 'DEVICE_OFFLINE', '设备或遥测已离线/过期');
+  if (!online || !seen || row.status === 'OFFLINE') throw new ApiError(409, 'DEVICE_OFFLINE', '设备或遥测已离线/过期');
   if (row.current_task_id || !['IDLE', 'FINISH'].includes(String(tel.gcodeState ?? '').toUpperCase())) throw new ApiError(409, 'PRINTER_BUSY', '打印机正在工作，灯光控制已拒绝');
   const actor = c.get('techOwner');
   const dedupe = `tech-light:${actor.id}:${idempotency}`;

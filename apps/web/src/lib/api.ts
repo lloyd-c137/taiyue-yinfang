@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
+import i18n from '../i18n';
 
 export class ApiErr extends Error {
   constructor(public status: number, public code: string, message: string, public details?: any) { super(message); }
@@ -20,7 +21,9 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const ct = res.headers.get('content-type') ?? '';
   const data = ct.includes('application/json') ? await res.json() : null;
   if (!res.ok) {
-    const e = new ApiErr(res.status, data?.code ?? 'ERROR', data?.message ?? '出了点问题，请再试一次', data?.details);
+    const code = data?.code ?? 'ERROR';
+    const message = i18n.t(code, { ns: 'errors', defaultValue: data?.message ?? '出了点问题，请再试一次' });
+    const e = new ApiErr(res.status, code, message, data?.details);
     if (e.code === 'UNAUTHENTICATED' || e.code === 'MFA_REQUIRED' || e.code === 'MUST_CHANGE_PASSWORD') window.dispatchEvent(new CustomEvent('taiyue:auth', { detail: e.code }));
     throw e;
   }

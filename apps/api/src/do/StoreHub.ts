@@ -76,12 +76,24 @@ export class StoreHub extends DurableObject<Env> {
     await claimPrepare(this.env, this.storeId);
     const cmds = await all<any>(this.env.DB, "SELECT * FROM gateway_commands WHERE status IN ('PENDING') OR (status='SENT' AND sent_at < ?) ORDER BY created_at LIMIT 20", new Date(Date.now() - 60_000).toISOString());
     for (const c of cmds) {
+      if (c.type === 'printer.probe') {
+        const test = await one<any>(this.env.DB, 'SELECT expires_at,status,printer_id FROM printer_connection_tests WHERE id=?', c.id);
+        if (!test || test.status !== 'QUEUED' || Date.parse(test.expires_at) <= Date.now()) {
+          await this.env.DB.batch([
+            stmt(this.env.DB, "UPDATE printer_connection_tests SET status='TIMEOUT',error_code='P2S_TELEMETRY_TIMEOUT',completed_at=? WHERE id=? AND status='QUEUED'", now(), c.id),
+            stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND status IN ('PENDING','SENT')", c.id),
+            ...(test?.printer_id ? [stmt(this.env.DB, "UPDATE printers SET connection_status='FAILED',last_connection_error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND connection_status='NOT_TESTED'", test.printer_id)] : []),
+          ]);
+          continue;
+        }
+      }
       if (['printer.start', 'printer.light'].includes(c.type) && c.status === 'SENT') {
         // 设备写入指令状态未知时不自动重发；避免重复执行真实硬件操作。
         continue;
       }
       const cmd = await signCommand(this.env, gw.gid, { id: c.id, type: c.type, payloadJson: c.payload_json, expiresAt: new Date(Date.now() + 60_000).toISOString() });
       gw.ws.send(JSON.stringify({ kind: 'command', ...cmd }));
+      if (c.type === 'printer.probe') await this.env.DB.prepare("UPDATE printer_connection_tests SET status='RUNNING' WHERE id=? AND status='QUEUED'").bind(c.id).run();
       await this.env.DB.prepare("UPDATE gateway_commands SET status='SENT', sent_at=?, attempts=attempts+1, gateway_id=? WHERE id=?").bind(now(), gw.gid, c.id).run();
     }
   }
@@ -125,7 +137,7 @@ export class StoreHub extends DurableObject<Env> {
     const db = this.env.DB;
     await db.prepare('UPDATE gateways SET last_seen_at=?, version=COALESCE(?, version) WHERE id=?').bind(now(), msg.type === 'hello' ? String(msg.payload?.version ?? '') : null, gid).run();
     if (msg.type === 'hello') {
-      ws.send(JSON.stringify({ kind: 'hello.ok', payload: await helloPayload(this.env, this.storeId) }));
+      ws.send(JSON.stringify({ kind: 'hello.ok', payload: await helloPayload(this.env, this.storeId, gid) }));
       await this.serial(() => this.pump());
       this.broadcast({ roles: ['ADMIN'], keys: ['printers', 'dispatch'] });
       return;
