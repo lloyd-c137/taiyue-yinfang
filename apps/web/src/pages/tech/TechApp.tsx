@@ -484,24 +484,27 @@ function DeviceDetail() {
             {command && <div className={cls('tc-command-feedback', command.telemetryConfirmed && 'confirmed', command.status === 'FAILED' && 'failed')} role="status"><span className="tc-live-indicator" /><b>{commandResultLabel}</b><small>{command.id} · {tx('gatewayResponse')} {command.gatewayResponded ? tx('received') : tx('pending')} · {tx('deviceAck')} {command.deviceAcknowledged ? tx('received') : command.deviceRejected ? tx('deviceRejected') : command.error === 'PRINTER_BUSY' ? tx('notSent') : command.gatewayResponded ? tx('notReceived') : tx('pending')} · {tx('telemetry')} {command.telemetryConfirmed ? tx('verified') : tx('pending')}{command.error ? ` · ${command.error}` : ''}</small></div>}
           </div>
         </Panel>
-        <CurrentPrintTask active={taskActive} live={live} telemetry={t} occupied={!!d.taskOccupied} tx={tx} />
+        <CurrentPrintTask deviceId={d.id} active={taskActive} live={live} telemetry={t} occupied={!!d.taskOccupied} tx={tx} />
       </div>
       <div className="tc-control-secondary">
         <AMSPanel ams={t?.ams} devices={t?.amsDevices} externalSpool={t?.externalSpool} live={live} tx={tx} />
         <ConnectionStatus live={live} gatewayOnline={!!d.gatewayOnline} stale={!!d.stale} lastSeen={lastSeen} diagnostics={currentDiag} tx={tx} />
       </div>
     </div>}
-    {tab === 'tasks' && <CurrentPrintTask active={taskActive} live={live} telemetry={t} occupied={!!d.taskOccupied} tx={tx} expanded />}
-    {tab === 'files' && <PrinterFiles deviceId={d.id} live={live} tx={tx} />}
+    {tab === 'tasks' && <CurrentPrintTask deviceId={d.id} active={taskActive} live={live} telemetry={t} occupied={!!d.taskOccupied} tx={tx} expanded />}
+    {tab === 'files' && <PrinterFiles deviceId={d.id} live={live} telemetry={t} tx={tx} />}
     {tab === 'diagnostics' && <Panel title={tx('connectionDiagnostics')} subtitle={tx('diagnosticsCurrentOnly')} right={<button className="tc-text-link" onClick={() => void runDiagnostics()} disabled={diagnosticBusy}><Icon name="play" size={15} /> {diagnosticBusy ? tx('testPending') : tx('testNow')}</button>}>{diagnosticItems.map(([label, item]: any) => <div className="tc-diagnostic-row" key={label}><Icon name={label === tx('network') ? 'pulse' : label === tx('ftps') ? 'file' : label === tx('tlsCertificate') ? 'shield' : 'server'} /><span>{label}</span><Badge tone={item.status === 'PASS' ? 'green' : item.status === 'FAIL' ? 'red' : item.status === 'STALE' ? 'amber' : 'neutral'}>{item.status}</Badge><small>{item.detail}</small></div>)}{data.diagnostics.errorCode && <code className="tc-diagnostic-error">{data.diagnostics.errorCode}</code>}{diagnosticError && <div className="tc-error-line">{diagnosticError}</div>}</Panel>}
     {tab === 'logs' && <Panel title={tx('deviceLogs')} subtitle={tx('deviceLogsSubtitle')}><div className="tc-table-scroll"><table className="tc-table"><thead><tr><th>{tx('time')}</th><th>{tx('ack')}</th><th>{tx('eventType')}</th><th>{tx('message')}</th></tr></thead><tbody>{data.events?.map((x: any, i: number) => <tr key={`${x.time}-${i}`}><td className="mono">{fmtDate(x.time)}</td><td><Badge tone={x.status === 'ACKED' || x.status === 'DONE' ? 'green' : x.status === 'FAILED' ? 'red' : 'amber'}>{x.status}</Badge></td><td>{x.event}</td><td>{x.message}</td></tr>)}</tbody></table>{!data.events?.length && <div className="tc-empty-small">{tx('noDeviceEvents')}</div>}</div></Panel>}
     {tab === 'settings' && <Panel title={tx('printerSettings')} subtitle={tx('settingsReadOnly')}><div className="tc-settings-list"><Meta label={tx('serial')} value={d.serial} mono /><Meta label={tx('lanIp')} value={d.lanIp} mono /><Meta label={tx('gateway')} value={d.gatewayOnline ? tx('connected') : tx('disconnected')} status={!!d.gatewayOnline} /><Meta label={tx('firmware')} value={t?.firmware} /><Meta label={tx('materialProfile')} value={tx('notConfigured')} /><Meta label={tx('nozzleSize')} value={tx('notConfigured')} /></div></Panel>}
   </>;
 }
 
-function PrinterFiles({ deviceId, live, tx }: { deviceId: string; live: boolean; tx: TFunction<'tech'> }) {
+function PrinterFiles({ deviceId, live, telemetry, tx }: { deviceId: string; live: boolean; telemetry: any; tx: TFunction<'tech'> }) {
   const [files, setFiles] = useState<any[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [uploadSuccess, setUploadSuccess] = useState(false);
   const [uploadPercent, setUploadPercent] = useState<number | null>(null), [operation, setOperation] = useState<any>(null);
+  const [selected, setSelected] = useState<any>(null), [plateId, setPlateId] = useState<number | null>(null), [preflight, setPreflight] = useState<any>(null);
+  const [mapping, setMapping] = useState<number[]>([]), [bedCleared, setBedCleared] = useState(false), [onsiteSupervised, setOnsiteSupervised] = useState(false), [testFileConfirmed, setTestFileConfirmed] = useState(false), [reason, setReason] = useState('');
+  const [nativeOperation, setNativeOperation] = useState<any>(null);
   const operationLock = useRef(false);
   const maxUpload = 90 * 1024 * 1024;
 
@@ -514,15 +517,12 @@ function PrinterFiles({ deviceId, live, tx }: { deviceId: string; live: boolean;
       if (['DONE', 'FAILED', 'UNKNOWN'].includes(current.status)) return current;
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
-    const current = await request<any>(`/file-operations/${encodeURIComponent(id)}`);
-    setOperation(current);
-    return current;
+    const current = await request<any>(`/file-operations/${encodeURIComponent(id)}`); setOperation(current); return current;
   }
 
   async function refreshFiles() {
     if (!live || operationLock.current) return;
-    operationLock.current = true;
-    setBusy(true); setError('');
+    operationLock.current = true; setBusy(true); setError('');
     try {
       const started = await request<any>(`/devices/${encodeURIComponent(deviceId)}/files/list`, { method: 'POST', body: '{}' });
       const result = await watchOperation(started.id);
@@ -535,27 +535,17 @@ function PrinterFiles({ deviceId, live, tx }: { deviceId: string; live: boolean;
   async function uploadFile(file?: File) {
     if (!file || !live || operationLock.current) return;
     if (file.size < 1 || file.size > maxUpload) { setError(tx('fileOperationFailed', { code: 'INVALID_FILE_SIZE' })); return; }
-    operationLock.current = true;
-    setBusy(true); setError(''); setUploadSuccess(false); setUploadPercent(0); setOperation(null);
+    operationLock.current = true; setBusy(true); setError(''); setUploadSuccess(false); setUploadPercent(0); setOperation(null);
     try {
       const digest = sha256.create(), reader = file.stream().getReader();
       while (true) { const chunk = await reader.read(); if (chunk.done) break; digest.update(chunk.value); }
       const fileSha256 = Array.from(digest.digest(), (byte) => byte.toString(16).padStart(2, '0')).join('');
       const started = await new Promise<any>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', `${apiRoot}/devices/${encodeURIComponent(deviceId)}/files/upload`);
-        xhr.withCredentials = true;
-        xhr.setRequestHeader('x-requested-with', 'taiyue');
-        xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
-        xhr.setRequestHeader('x-file-size', String(file.size));
-        xhr.setRequestHeader('x-file-sha256', fileSha256);
+        const xhr = new XMLHttpRequest(); xhr.open('POST', `${apiRoot}/devices/${encodeURIComponent(deviceId)}/files/upload`); xhr.withCredentials = true;
+        xhr.setRequestHeader('x-requested-with', 'taiyue'); xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name)); xhr.setRequestHeader('x-file-size', String(file.size)); xhr.setRequestHeader('x-file-sha256', fileSha256);
         xhr.upload.onprogress = (event) => { if (event.lengthComputable) setUploadPercent(Math.floor(event.loaded / event.total * 100)); };
         xhr.onerror = () => reject(new Error('UPLOAD_NETWORK_ERROR'));
-        xhr.onload = () => {
-          let body: any; try { body = JSON.parse(xhr.responseText); } catch { body = null; }
-          if (xhr.status < 200 || xhr.status >= 300) reject(new Error(body?.code || `HTTP_${xhr.status}`));
-          else resolve(body);
-        };
+        xhr.onload = () => { let body: any; try { body = JSON.parse(xhr.responseText); } catch { body = null; } if (xhr.status < 200 || xhr.status >= 300) reject(new Error(body?.code || `HTTP_${xhr.status}`)); else resolve(body); };
         xhr.send(file);
       });
       const result = await watchOperation(started.id);
@@ -563,15 +553,44 @@ function PrinterFiles({ deviceId, live, tx }: { deviceId: string; live: boolean;
       if (result.status !== 'DONE') throw new Error(result.error_code || 'P2S_FTPS_ERROR');
       setError(''); setUploadSuccess(true);
       const listing = await request<any>(`/devices/${encodeURIComponent(deviceId)}/files/list`, { method: 'POST', body: '{}' });
-      const listed = await watchOperation(listing.id);
-      if (listed.status === 'DONE') setFiles(listed.result?.files ?? []);
+      const listed = await watchOperation(listing.id); if (listed.status === 'DONE') setFiles(listed.result?.files ?? []);
     } catch (e) { setError(e instanceof Error ? e.message === 'P2S_FILE_RESULT_UNKNOWN' ? tx('fileResultUnknown') : tx('fileOperationFailed', { code: e.message }) : tx('fileOperationFailed', { code: 'P2S_FTPS_ERROR' })); }
     finally { operationLock.current = false; setBusy(false); setUploadPercent(null); }
+  }
+
+  async function inspectForPrint(file: any, nextPlate?: number, nextMapping?: number[]) {
+    setSelected(file); setError(''); setNativeOperation(null); setPreflight(null);
+    if (file?.printMetadata?.kind !== 'SLICED') return;
+    const id = nextPlate ?? file.printMetadata.plates?.[0]?.id;
+    if (!Number.isInteger(id)) return;
+    setPlateId(id);
+    try {
+      const result = await request<any>(`/devices/${encodeURIComponent(deviceId)}/print-preflight`, { method: 'POST', body: JSON.stringify({ fileName: file.name, plateId: id, ...(nextMapping ? { amsMapping: nextMapping } : {}) }) });
+      setPreflight(result); setMapping(result.mapping ?? []);
+    } catch (e) { setError(tx('fileOperationFailed', { code: e instanceof Error ? e.message : 'PRINT_PREFLIGHT_FAILED' })); }
+  }
+
+  async function startSupervisedTrial() {
+    if (!selected || !preflight?.canStartTrial || !bedCleared || !onsiteSupervised || !testFileConfirmed || reason.trim().length < 8) return;
+    setBusy(true); setError('');
+    try {
+      const started = await request<any>(`/devices/${encodeURIComponent(deviceId)}/trial-start`, { method: 'POST', body: JSON.stringify({ fileName: selected.name, plateId, amsMapping: mapping, bedCleared, onsiteSupervised, testFileConfirmed, reason }), headers: { 'idempotency-key': crypto.randomUUID() } });
+      const deadline = Date.now() + 90_000;
+      while (Date.now() < deadline) {
+        const current = await request<any>(`/devices/${encodeURIComponent(deviceId)}/native-operations`);
+        const found = current.items?.find((item: any) => item.id === started.id); setNativeOperation(found ?? { id: started.id, status: 'QUEUED' });
+        if (['PRINTING','PAUSED','COMPLETED','FAILED','UNKNOWN'].includes(found?.status)) break;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    } catch (e) { setError(tx('fileOperationFailed', { code: e instanceof Error ? e.message : 'PRINT_START_FAILED' })); }
+    finally { setBusy(false); }
   }
 
   useEffect(() => { void refreshFiles(); }, [deviceId, live]);
   const printerPercent = operation?.progress_total > 0 ? Math.min(100, Math.floor(operation.progress_bytes / operation.progress_total * 100)) : null;
   const sizeLabel = (size: number | null) => size == null ? '—' : `${new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }).format(size / 1024 / 1024)} MiB`;
+  const selectedPlate = preflight?.metadata?.plates?.find((plate: any) => plate.id === plateId);
+  const availableSlots = [...(telemetry?.ams?.trays ?? []).filter((tray: any) => tray.loaded), ...(telemetry?.externalSpool?.loaded ? [{ ...telemetry.externalSpool, globalSlot: 254, material: telemetry.externalSpool.material ?? telemetry.externalSpool.tray_type }] : [])];
 
   return <Panel title={tx('printerFiles')} subtitle={tx('printerFilesHelp')} className="tc-console-panel tc-printer-files" right={<div className="tc-title-actions"><button className="tc-button" onClick={() => void refreshFiles()} disabled={!live || busy}>{tx('refreshFiles')}</button><label className={cls('tc-button primary', (!live || busy) && 'is-disabled')}>{busy ? tx('uploadingToPrinter') : tx('uploadFile')}<input type="file" accept=".gcode.3mf,.3mf,.stl" disabled={!live || busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void uploadFile(file); }} /></label></div>}>
     <p className="tc-control-hint">{tx('uploadSlicedOnly')}</p>
@@ -580,7 +599,21 @@ function PrinterFiles({ deviceId, live, tx }: { deviceId: string; live: boolean;
     {busy && operation?.kind === 'UPLOAD' && operation.progress_total > 0 && <div className="tc-file-transfer-status"><span>{tx('uploadingToPrinter')}</span><div className="tc-progress-track"><i style={{ width: `${printerPercent ?? 0}%` }} /></div></div>}
     {uploadSuccess && <div className="tc-success-line">{tx('fileUploadComplete')}</div>}
     {error && <div className="tc-error-line" role="alert">{error}</div>}
-    <div className="tc-table-scroll"><table className="tc-table"><thead><tr><th>{tx('fileName')}</th><th>{tx('fileSize')}</th><th>{tx('fileModified')}</th><th>{tx('filePrint')}</th></tr></thead><tbody>{files.map((file) => { const sliced = file.name.toLowerCase().endsWith('.gcode.3mf'); return <tr key={`${file.name}:${file.type}`}><td className="mono">{file.name}</td><td>{sizeLabel(file.size)}</td><td className="mono">{fmtDate(file.modifiedAt)}</td><td>{sliced ? tx('printWorkflowUnavailable') : tx('fileNotSliced')}</td></tr>; })}</tbody></table>{!files.length && !busy && <div className="tc-empty-small">{live ? tx('fileListEmpty') : tx('deviceOffline')}</div>}</div>
+    <div className="tc-table-scroll"><table className="tc-table"><thead><tr><th>{tx('fileName')}</th><th>{tx('fileSize')}</th><th>{tx('fileModified')}</th><th>{tx('filePrint')}</th></tr></thead><tbody>{files.map((file) => <tr key={`${file.name}:${file.type}`}><td className="mono">{file.name}</td><td>{sizeLabel(file.size)}</td><td className="mono">{fmtDate(file.modifiedAt)}</td><td>{file.type === 'file' && file.printMetadata?.kind === 'SLICED' ? <button className="tc-text-link" onClick={() => void inspectForPrint(file)}>{tx('filePrint')}</button> : file.name.toLowerCase().endsWith('.stl') || file.name.toLowerCase().endsWith('.3mf') ? tx('fileNotSliced') : tx('printWorkflowUnavailable')}</td></tr>)}</tbody></table>{!files.length && !busy && <div className="tc-empty-small">{live ? tx('fileListEmpty') : tx('deviceOffline')}</div>}</div>
+    {selected && preflight && <section className="tc-trial-panel" aria-label={tx('printPreflight')}>
+      <h3>{tx('printPreflight')}: {selected.name}</h3>
+      {selectedPlate?.previewDataUrl && <img className="tc-trial-preview" src={selectedPlate.previewDataUrl} alt={selectedPlate.name} />}
+      <label>{tx('plate')} <select value={plateId ?? ''} onChange={(event) => void inspectForPrint(selected, Number(event.target.value))}>{preflight.metadata.plates.map((plate: any) => <option key={plate.id} value={plate.id}>{plate.name}</option>)}</select></label>
+      <p>{tx('estimatedTime')}: {preflight.estimatedSeconds ?? '—'} s · {tx('estimatedMaterial')}: {preflight.estimatedGrams || '—'} g · {tx('printerState')}: {telemetry?.deviceState ?? tx('unknown')} · {tx('nozzleSize')}: {telemetry?.nozzleDiameter ?? '—'} mm</p>
+      <div className="tc-trial-mapping">{selectedPlate?.filaments?.filter((f: any) => f.used).map((filament: any) => <label key={filament.id}>{tx('filamentMapping', { id: filament.id + 1, type: filament.type ?? tx('unknown') })}<select value={mapping[filament.id] ?? -1} onChange={(event) => { const next = [...mapping]; next[filament.id] = Number(event.target.value); setMapping(next); void inspectForPrint(selected, plateId ?? undefined, next); }}><option value={-1}>{tx('unmapped')}</option>{availableSlots.map((slot: any) => <option key={slot.globalSlot ?? slot.slot} value={slot.globalSlot ?? slot.slot}>{slot.globalSlot === 254 ? tx('externalSpool') : `${tx('amsUnit', { id: slot.amsId ?? 0 })} · ${Number(slot.globalSlot ?? slot.slot) % 4 + 1}`} · {slot.material ?? tx('unknown')} · {slot.color ?? '—'}</option>)}</select></label>)}</div>
+      {preflight.checks.map((check: any) => <div className="tc-diagnostic-row" key={check.id}><span>{tx(`printCheck_${check.id}` as any)}</span><Badge tone={check.ok ? 'green' : 'red'}>{check.ok ? tx('checkPass') : check.code}</Badge></div>)}
+      <label className="tc-trial-confirm"><input type="checkbox" checked={testFileConfirmed} onChange={(event) => setTestFileConfirmed(event.target.checked)} />{tx('confirmSafeTestFile')}</label>
+      <label className="tc-trial-confirm"><input type="checkbox" checked={bedCleared} onChange={(event) => setBedCleared(event.target.checked)} />{tx('confirmBedCleared')}</label>
+      <label className="tc-trial-confirm"><input type="checkbox" checked={onsiteSupervised} onChange={(event) => setOnsiteSupervised(event.target.checked)} />{tx('confirmOnsiteSupervision')}</label>
+      <label>{tx('operationReason')}<textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={300} /></label>
+      <button className="tc-button primary" disabled={busy || !preflight.canStartTrial || !bedCleared || !onsiteSupervised || !testFileConfirmed || reason.trim().length < 8} onClick={() => void startSupervisedTrial()}>{tx('startSupervisedTrial')}</button>
+      {nativeOperation && <div className="tc-command-feedback"><b>{tx('nativeOperationStatus', { status: nativeOperation.status })}</b>{nativeOperation.error_code && <small>{nativeOperation.error_code}</small>}</div>}
+    </section>}
     <small className="tc-control-hint">{tx('fileFeatureUnavailable')}</small>
   </Panel>;
 }
@@ -600,11 +633,40 @@ function FanReadout({ label, value, live, stale, tx }: { label: string; value?: 
   </div>;
 }
 
-function CurrentPrintTask({ active, live, telemetry, occupied, tx, expanded = false }: { active: boolean; live: boolean; telemetry: any; occupied: boolean; tx: TFunction<'tech'>; expanded?: boolean }) {
+function CurrentPrintTask({ deviceId, active, live, telemetry, occupied, tx, expanded = false }: { deviceId: string; active: boolean; live: boolean; telemetry: any; occupied: boolean; tx: TFunction<'tech'>; expanded?: boolean }) {
   const state = String(telemetry?.deviceState ?? '').toUpperCase();
   const progress = typeof telemetry?.progress === 'number' ? Math.min(100, Math.max(0, telemetry.progress)) : null;
+  const [operations, setOperations] = useState<any[]>([]), [control, setControl] = useState<any>(null), [controlError, setControlError] = useState('');
+  async function refreshOperations() { try { setOperations((await request<any>(`/devices/${encodeURIComponent(deviceId)}/native-operations`)).items ?? []); } catch {} }
+  useEffect(() => { void refreshOperations(); const timer = window.setInterval(() => void refreshOperations(), 3000); return () => window.clearInterval(timer); }, [deviceId]);
+  const trial = operations.find((item) => item.kind === 'TRIAL_START' && ['PRINTING','PAUSED','UNKNOWN','STOPPED'].includes(item.status));
+  const managed = trial && ['PRINTING','PAUSED'].includes(trial.status);
+  const pending = control && ['QUEUED','SENT','ACKED','UNKNOWN'].includes(control.status);
+  async function issueControl(action: 'pause'|'resume'|'stop'|'speed', level?: number) {
+    if (!managed || pending) return;
+    if (action === 'stop' && !window.confirm(tx('confirmStopPrint'))) return;
+    setControlError('');
+    try {
+      const started = await request<any>(`/devices/${encodeURIComponent(deviceId)}/native-control`, { method: 'POST', body: JSON.stringify({ action, ...(action === 'speed' ? { level } : {}), ...(action === 'stop' ? { confirmStop: true } : {}) }), headers: { 'idempotency-key': crypto.randomUUID() } });
+      setControl({ id: started.id, status: started.status });
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        const items = (await request<any>(`/devices/${encodeURIComponent(deviceId)}/native-operations`)).items ?? [];
+        const current = items.find((item: any) => item.id === started.id);
+        if (current) { setControl(current); if (!['QUEUED','SENT','ACKED'].includes(current.status)) break; }
+      }
+      await refreshOperations();
+    } catch (e) { setControlError(e instanceof Error ? e.message : 'PRINT_CONTROL_FAILED'); }
+  }
+  const speedLabels = ['speedSilent','speedStandard','speedSport','speedLudicrous'];
+  const speedValues = [1,2,3,4];
   return <Panel title={tx('currentPrintTask')} className={cls('tc-console-panel tc-current-task', expanded && 'expanded-task')}>
-    {!live ? <div className="tc-task-empty"><Icon name="file" size={27} /><div><b>{tx('unknown')}</b><span>{tx('offline')} · {tx('telemetry')} {tx('unavailable')}</span></div></div> : !active ? <div className="tc-task-empty"><Icon name="file" size={27} /><div><b>{tx('noPrintTask')}</b><span>{tx('queueEmpty')}</span></div><div className="tc-task-actions"><button disabled><Icon name="pause" size={16} />{tx('pause')}</button><button disabled><Icon name="play" size={16} />{tx('resume')}</button><button disabled><Icon name="stop" size={16} />{tx('stop')}</button></div></div> : <div className="tc-task-active"><div className="tc-task-summary"><b>{telemetry?.jobName || tx('taskNameUnavailable')}</b><Badge tone={state === 'PAUSE' || state === 'PAUSED' ? 'amber' : 'green'}>{state || tx('unknown')}</Badge>{occupied && <small>{tx('platformTask')}</small>}</div><div className="tc-task-progress"><div><span>{tx('progress')}</span><b>{progress == null ? '—' : `${progress}%`}</b></div><div className="tc-progress-track"><i style={{ width: progress == null ? '0%' : `${progress}%` }} /></div><span>{telemetry?.remainingMin == null ? `${tx('remainingTime')}: —` : `${tx('remainingTime')}: ${fmtNumber(telemetry.remainingMin)} ${tx('minutes')}`}</span></div><div className="tc-task-actions"><button disabled><Icon name="pause" size={16} />{tx('pause')}</button><button disabled><Icon name="play" size={16} />{tx('resume')}</button><button disabled><Icon name="stop" size={16} />{tx('stop')}</button></div><p className="tc-control-hint">{tx('taskControlUnavailable')}</p></div>}
+    {!live ? <div className="tc-task-empty"><Icon name="file" size={27} /><div><b>{tx('unknown')}</b><span>{tx('offline')} · {tx('telemetry')} {tx('unavailable')}</span></div></div> : !active ? <div className="tc-task-empty"><Icon name="file" size={27} /><div><b>{tx('noPrintTask')}</b><span>{tx('queueEmpty')}</span></div><div className="tc-task-actions"><button disabled title={tx('noPrintTask')}>{tx('pause')}</button><button disabled title={tx('noPrintTask')}>{tx('resume')}</button><button disabled title={tx('noPrintTask')}>{tx('stop')}</button></div></div> : <div className="tc-task-active"><div className="tc-task-summary"><b>{telemetry?.jobName || tx('taskNameUnavailable')}</b><Badge tone={state === 'PAUSE' || state === 'PAUSED' ? 'amber' : state === 'FAILED' ? 'red' : 'green'}>{state || tx('unknown')}</Badge>{occupied && <small>{tx('platformTask')}</small>}</div><div className="tc-task-progress"><div><span>{tx('progress')}</span><b>{progress == null ? '—' : `${progress}%`}</b></div><div className="tc-progress-track"><i style={{ width: progress == null ? '0%' : `${progress}%` }} /></div><span>{telemetry?.remainingMin == null ? `${tx('remainingTime')}: —` : `${tx('remainingTime')}: ${fmtNumber(telemetry.remainingMin)} ${tx('minutes')}`} · {tx('layer')} {telemetry?.layer ?? '—'} / {telemetry?.totalLayers ?? '—'}</span><span>{tx('nozzleTemp')} {telemetry?.nozzle ?? '—'} °C · {tx('bedTemp')} {telemetry?.bed ?? '—'} °C</span></div>
+      <div className="tc-task-actions"><button disabled={!managed || pending || state !== 'RUNNING'} title={!managed ? tx('taskControlUnavailable') : tx('pause')} onClick={() => void issueControl('pause')}><Icon name="pause" size={16} />{tx('pause')}</button><button disabled={!managed || pending || state !== 'PAUSE'} title={!managed ? tx('taskControlUnavailable') : tx('resume')} onClick={() => void issueControl('resume')}><Icon name="play" size={16} />{tx('resume')}</button><button disabled={!managed || pending || !['RUNNING','PAUSE'].includes(state)} title={!managed ? tx('taskControlUnavailable') : tx('stop')} onClick={() => void issueControl('stop')}><Icon name="stop" size={16} />{tx('stop')}</button></div>
+      <div className="tc-task-actions tc-speed-actions">{speedValues.map((level, index) => <button key={level} disabled={!managed || pending || state !== 'RUNNING'} onClick={() => void issueControl('speed', level)}>{tx(speedLabels[index] as any)}</button>)}</div>
+      {!managed && <p className="tc-control-hint">{tx(trial?.status === 'UNKNOWN' ? 'nativeJobUnknown' : 'taskControlUnavailable')}</p>}{control && <div className={cls('tc-command-feedback', control.status === 'FAILED' && 'failed')}><b>{tx('nativeOperationStatus', { status: control.status })}</b>{control.error_code && <small>{control.error_code}</small>}</div>}{controlError && <p className="tc-control-error">{controlError}</p>}
+    </div>}
   </Panel>;
 }
 

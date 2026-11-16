@@ -143,6 +143,8 @@ function normalizeP2SState(raw, observedAt, previousMeta = {}, changedFields = O
     globalSlot: (number(group?.id) ?? amsIndex) * 4 + trayIndex,
     trayId: tray?.id ?? null,
     material: tray?.tray_type ?? null,
+    trayInfoIdx: tray?.tray_info_idx ?? null,
+    brand: tray?.tray_sub_brands ?? null,
     color: tray?.tray_color ?? null,
     hex: typeof tray?.tray_color === 'string' ? tray.tray_color.replace(/^#/, '').slice(0, 6) : null,
     remainingPercent: percent(tray?.remain),
@@ -166,6 +168,8 @@ function normalizeP2SState(raw, observedAt, previousMeta = {}, changedFields = O
     bedTemperatureC: number(raw.bed_temper),
     bedTargetTemperatureC: number(raw.bed_target_temper),
     chamberTemperatureC: ctcTemp,
+    nozzleDiameter: number(device.nozzle?.info?.[0]?.diameter),
+    plate: device.plate ?? null,
     speedLevel: number(raw.spd_lvl),
     speedMultiplier: number(raw.spd_mag),
     errorCode: raw.mc_print_error_code ?? raw.print_error ?? null,
@@ -174,7 +178,7 @@ function normalizeP2SState(raw, observedAt, previousMeta = {}, changedFields = O
     chamberFanSpeed: number(raw.big_fan2_speed),
     chamberLight: ['on', 'off', 'flashing'].includes(lightMode) ? lightMode : undefined,
     airduct: device.airduct ?? null,
-    ams: { devices: trayGroups.map((group, index) => ({ id: number(group?.id) ?? index, humidity: number(group?.humidity), humidityIndex: number(group?.humidity_index), temperatureC: number(group?.temp), trays: (group?.tray || []).map((tray, slot) => ({ slot, material: tray?.tray_type ?? null, color: tray?.tray_color ?? null, remainingPercent: percent(tray?.remain), tagUid: tray?.tag_uid ?? null, loaded: Boolean(tray?.tray_type || tray?.tray_uuid || tray?.tag_uid) })) })), trays: trays.map((tray) => ({ ...tray, slot: tray.globalSlot })), externalSpool: raw.vir_slot && typeof raw.vir_slot === 'object' ? { ...raw.vir_slot, slot: 254, globalSlot: 254 } : raw.vir_slot ?? null },
+    ams: { devices: trayGroups.map((group, index) => ({ id: number(group?.id) ?? index, humidity: number(group?.humidity), humidityIndex: number(group?.humidity_index), temperatureC: number(group?.temp), trays: (group?.tray || []).map((tray, slot) => ({ slot, material: tray?.tray_type ?? null, trayInfoIdx: tray?.tray_info_idx ?? null, brand: tray?.tray_sub_brands ?? null, color: tray?.tray_color ?? null, remainingPercent: percent(tray?.remain), tagUid: tray?.tag_uid ?? null, loaded: Boolean(tray?.tray_type || tray?.tray_uuid || tray?.tag_uid) })) })), trays: trays.map((tray) => ({ ...tray, slot: tray.globalSlot })), externalSpool: raw.vir_slot && typeof raw.vir_slot === 'object' ? { ...raw.vir_slot, trayInfoIdx: raw.vir_slot.tray_info_idx ?? null, material: raw.vir_slot.tray_type ?? null, color: raw.vir_slot.tray_color ?? null, loaded: Boolean(raw.vir_slot.tray_type || raw.vir_slot.tray_uuid || raw.vir_slot.tag_uid), slot: 254, globalSlot: 254 } : raw.vir_slot ?? null },
     hms: hmsItems(raw.hms),
     wifiSignal: raw.wifi_signal ?? null,
     camera: raw.ipcam ?? null,
@@ -192,6 +196,22 @@ export function parseP2STelemetry(message) {
   if (!raw) return null;
   const observedAt = new Date().toISOString();
   return normalizeP2SState(raw, observedAt);
+}
+
+export function buildProjectFilePayload({ sequenceId, fileName, gcodePath, plateId, amsMapping, useAms, bedType = 'auto' }) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._ -]{0,100}\.gcode\.3mf$/i.test(fileName) ||
+      !/^Metadata\/[A-Za-z0-9._ -]{1,120}\.gcode$/i.test(gcodePath) || !Number.isInteger(plateId) || plateId < 1 ||
+      !Array.isArray(amsMapping) || amsMapping.length < 1 || amsMapping.length > 32 ||
+      amsMapping.some((slot) => !Number.isInteger(slot) || slot < -1 || slot > 254) ||
+      useAms !== amsMapping.some((slot) => slot >= 0 && slot !== 254)) {
+    throw Object.assign(new Error('INVALID_PROJECT_FILE'), { code: 'INVALID_PROJECT_FILE' });
+  }
+  return {
+    sequence_id: String(sequenceId), command: 'project_file', param: gcodePath, url: `ftp:///${fileName}`,
+    subtask_name: fileName.replace(/\.gcode\.3mf$/i, ''), use_ams: Boolean(useAms), ams_mapping: amsMapping,
+    bed_type: bedType, bed_leveling: true, flow_cali: true, vibration_cali: true, layer_inspect: false, timelapse: false,
+    profile_id: '0', project_id: '0', subtask_id: '0', task_id: '0',
+  };
 }
 
 function errorCategory(error) {
@@ -217,6 +237,7 @@ export class P2SClient {
   #retry = 0;
   #subscribed = false;
   #commandSequence = 0;
+  #statusRevision = 0;
   #lastPushAllAt = 0;
   #rawState = {};
   #listeners = new Set();
@@ -318,6 +339,79 @@ export class P2SClient {
       telemetryConfirmed: reported,
       currentLight: this.getStatus().chamberLight,
     };
+  }
+
+  async startProjectFile({ fileName, plateId, gcodePath = `Metadata/plate_${plateId}.gcode`, amsMapping, useAms, bedType = 'auto' }, { timeoutMs = 25_000 } = {}) {
+    const before = this.getStatus();
+    if (!before.online || before.stale || !this.#subscribed) throw Object.assign(new Error('DEVICE_OFFLINE_OR_STALE'), { code: 'DEVICE_OFFLINE_OR_STALE' });
+    if (!['IDLE', 'FINISH'].includes(before.deviceState) || Number(before.errorCode || 0) !== 0) throw Object.assign(new Error('PRINTER_NOT_IDLE_OR_HAS_ERROR'), { code: 'PRINTER_NOT_IDLE_OR_HAS_ERROR' });
+    if (!/^[A-Za-z0-9][A-Za-z0-9._ -]{0,100}\.gcode\.3mf$/i.test(fileName) || !Number.isInteger(plateId) || plateId < 1 || !/^Metadata\/[A-Za-z0-9._ -]{1,120}\.gcode$/i.test(gcodePath) || !Array.isArray(amsMapping) || amsMapping.length < 1 || amsMapping.length > 32 || amsMapping.some((slot) => !Number.isInteger(slot) || slot < -1 || slot > 254) || (useAms !== amsMapping.some((slot) => slot >= 0 && slot !== 254))) throw Object.assign(new Error('INVALID_PROJECT_FILE'), { code: 'INVALID_PROJECT_FILE' });
+    const revisionBefore = this.#statusRevision;
+    const payload = buildProjectFilePayload({ sequenceId: String(this.#commandSequence + 1), fileName, gcodePath, plateId, amsMapping, useAms, bedType });
+    const ack = await this.#publishPrint('project_file', payload, timeoutMs);
+    try {
+      await this.#waitForTelemetry((state) => ['RUNNING', 'PREPARE'].includes(state.deviceState) && (String(state.gcodeFile ?? '').includes(gcodePath) || String(state.taskName ?? '') === fileName.replace(/\.gcode\.3mf$/i, '')), revisionBefore, timeoutMs);
+    } catch { throw Object.assign(new Error('PRINT_START_RESULT_UNKNOWN'), { code: 'PRINT_START_RESULT_UNKNOWN', published: true }); }
+    return { acknowledged: true, started: true, deviceResult: String(ack.result) };
+  }
+
+  async controlPrint(action, { timeoutMs = 12_000 } = {}) {
+    if (!['pause', 'resume', 'stop'].includes(action)) throw Object.assign(new Error('INVALID_PRINT_ACTION'), { code: 'INVALID_PRINT_ACTION' });
+    const before = this.getStatus();
+    if (!before.online || before.stale || !this.#subscribed) throw Object.assign(new Error('DEVICE_OFFLINE_OR_STALE'), { code: 'DEVICE_OFFLINE_OR_STALE' });
+    if (action === 'pause' && before.deviceState !== 'RUNNING') throw Object.assign(new Error('PRINTER_NOT_RUNNING'), { code: 'PRINTER_NOT_RUNNING' });
+    if (action === 'resume' && before.deviceState !== 'PAUSE') throw Object.assign(new Error('PRINTER_NOT_PAUSED'), { code: 'PRINTER_NOT_PAUSED' });
+    if (action === 'stop' && !['RUNNING', 'PAUSE'].includes(before.deviceState)) throw Object.assign(new Error('PRINTER_NOT_ACTIVE'), { code: 'PRINTER_NOT_ACTIVE' });
+    const expected = action === 'pause' ? 'PAUSE' : action === 'resume' ? 'RUNNING' : ['IDLE', 'FINISH'];
+    const revisionBefore = this.#statusRevision;
+    const ack = await this.#publishPrint(action, {}, timeoutMs);
+    try { await this.#waitForTelemetry((state) => Array.isArray(expected) ? expected.includes(state.deviceState) : state.deviceState === expected, revisionBefore, timeoutMs); }
+    catch { throw Object.assign(new Error(`${action.toUpperCase()}_RESULT_UNKNOWN`), { code: `${action.toUpperCase()}_RESULT_UNKNOWN`, published: true }); }
+    return { acknowledged: true, confirmed: true, deviceResult: String(ack.result) };
+  }
+
+  async setPrintSpeed(level, { timeoutMs = 12_000 } = {}) {
+    if (![1, 2, 3, 4].includes(level)) throw Object.assign(new Error('INVALID_SPEED_LEVEL'), { code: 'INVALID_SPEED_LEVEL' });
+    const before = this.getStatus();
+    if (!before.online || before.stale || !this.#subscribed || before.deviceState !== 'RUNNING') throw Object.assign(new Error('SPEED_REQUIRES_FRESH_PRINTING_STATE'), { code: 'SPEED_REQUIRES_FRESH_PRINTING_STATE' });
+    const revisionBefore = this.#statusRevision;
+    const ack = await this.#publishPrint('print_speed', { param: String(level) }, timeoutMs);
+    try { await this.#waitForTelemetry((state) => state.speedLevel === level, revisionBefore, timeoutMs); }
+    catch { throw Object.assign(new Error('SPEED_RESULT_UNKNOWN'), { code: 'SPEED_RESULT_UNKNOWN', published: true }); }
+    return { acknowledged: true, confirmed: true, speedLevel: level, deviceResult: String(ack.result) };
+  }
+
+  async #publishPrint(command, payload, timeoutMs) {
+    if (!this.#client || !this.#subscribed) throw Object.assign(new Error('MQTT_NOT_READY'), { code: 'MQTT_NOT_READY' });
+    const sequenceId = String(++this.#commandSequence), client = this.#client;
+    return new Promise((resolve, reject) => {
+      let published = false;
+      const finish = (error, value) => { clearTimeout(timer); client.off('message', onMessage); error ? reject(error) : resolve(value); };
+      const timer = setTimeout(() => finish(Object.assign(new Error('DEVICE_ACK_TIMEOUT'), { code: 'DEVICE_ACK_TIMEOUT', published })), timeoutMs);
+      const onMessage = (topic, message) => {
+        if (topic !== REPORT_TOPIC(this.#serial)) return;
+        let packet; try { packet = JSON.parse(message.toString())?.print; } catch { return; }
+        if (packet?.command !== command || String(packet.sequence_id) !== sequenceId) return;
+        if (String(packet.result ?? '').toLowerCase() === 'success') finish(null, packet);
+        else finish(Object.assign(new Error('DEVICE_REJECTED_COMMAND'), { code: 'DEVICE_REJECTED_COMMAND', published }));
+      };
+      client.on('message', onMessage);
+      client.publish(REQUEST_TOPIC(this.#serial), JSON.stringify({ print: { ...payload, sequence_id: sequenceId, command } }), { qos: 0, retain: false }, (error) => {
+        if (error) finish(Object.assign(new Error('MQTT_PUBLISH_FAILED'), { code: 'MQTT_PUBLISH_FAILED', published: false }));
+        else published = true;
+      });
+    });
+  }
+
+  #waitForTelemetry(predicate, revisionBefore, timeoutMs) {
+    const current = this.getStatus();
+    if (this.#statusRevision > revisionBefore && !current.stale && predicate(current)) return Promise.resolve(current);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { off(); reject(new Error('TELEMETRY_CONFIRMATION_TIMEOUT')); }, timeoutMs);
+      const off = this.onStatus((state) => {
+        if (this.#statusRevision > revisionBefore && !state.stale && predicate(state)) { clearTimeout(timer); off(); resolve(state); }
+      });
+    });
   }
 
   async connect() {
@@ -457,6 +551,7 @@ export class P2SClient {
         if (topic !== REPORT_TOPIC(this.#serial)) return;
         const delta = reportObject(message);
         if (!delta) return;
+        this.#statusRevision++;
         this.#rawState = mergeP2SDelta(this.#rawState, delta);
         const observedAt = new Date().toISOString();
         const fields = normalizeP2SState(this.#rawState, observedAt, this.#status.fieldMeta || {}, Object.keys(delta));

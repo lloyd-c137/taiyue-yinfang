@@ -3,6 +3,8 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { Env, ApiError, all, auditStmt, id, now, one, stmt, sameOriginRequest, writeDiagnosticLog } from '../lib/core';
 import { b64, randomToken, sha256Hex, verifyPassword, encrypt, hmacHex, unb64 } from '../lib/crypto';
 import { hubCall, kick } from '../lib/hub';
+import { inspectSliced3MF } from '../lib/p2s-3mf';
+import { resolveAmsMapping } from '../lib/p2s-3mf';
 
 type H = { Bindings: Env; Variables: { techOwner: { id: string; login: string; displayName: string; sessionId: string } } };
 type TechSessionRow = { id: string; tech_owner_id: string; login: string; display_name: string; preferred_locale: string; last_seen_at: string; expires_at: string; status: string };
@@ -604,12 +606,12 @@ tech.post('/devices/:id/files/upload', async (c) => {
   let fileName = '';
   try { fileName = decodeURIComponent(c.req.header('x-file-name') ?? ''); } catch { return jsonError(400, 'INVALID_FILE_NAME', '文件名编码无效'); }
   const size = Number(c.req.header('x-file-size'));
-  const sha256 = (c.req.header('x-file-sha256') ?? '').toLowerCase();
+  const declaredSha256 = (c.req.header('x-file-sha256') ?? '').toLowerCase();
   const contentLengthHeader = c.req.header('content-length');
   const declaredLength = contentLengthHeader ? Number(contentLengthHeader) : size;
   if (!safePrinterUploadName(fileName)) return jsonError(400, 'INVALID_FILE_NAME', '文件名仅支持 .gcode.3mf、.3mf 或 .stl，并且不能包含路径');
   if (!Number.isSafeInteger(size) || size < 1 || size > 90 * 1024 * 1024 || declaredLength !== size) return jsonError(413, 'INVALID_FILE_SIZE', '文件大小无效，单文件上限 90 MiB');
-  if (!/^[a-f0-9]{64}$/.test(sha256)) return jsonError(400, 'INVALID_FILE_SHA256', '缺少有效的文件 SHA-256');
+  if (!/^[a-f0-9]{64}$/.test(declaredSha256)) return jsonError(400, 'INVALID_FILE_SHA256', '缺少有效的文件 SHA-256');
   const printerId = c.req.param('id'), operationId = id();
   const row = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', printerId, c.env.STORE_ID);
   if (!row) throw new ApiError(404, 'NOT_FOUND', '找不到这台打印机');
@@ -617,11 +619,30 @@ tech.post('/devices/:id/files/upload', async (c) => {
   const gatewayOnline = await assignedGatewayOnline(c.env.DB, row.gateway_id);
   const telemetryFresh = !!row.last_telemetry_at && Date.now() - Date.parse(row.last_telemetry_at) <= MAX_AGE_MS;
   if (!gatewayOnline || !telemetryFresh || row.connection_status !== 'CONNECTED') throw new ApiError(409, 'P2S_NOT_CONNECTED', '需要在线 Gateway 和新鲜设备遥测');
+  const ftpsTest = await one<any>(c.env.DB, `SELECT completed_at FROM printer_connection_tests WHERE printer_id=? AND gateway_id=? AND status='PASS' AND ftps_result='PASS' ORDER BY completed_at DESC LIMIT 1`, row.id, row.gateway_id);
+  if (!ftpsTest?.completed_at || Date.now() - Date.parse(ftpsTest.completed_at) > 5 * 60_000) throw new ApiError(409, 'P2S_FTPS_NOT_VERIFIED', '需要在 5 分钟内完成 FTPS 只读连接验证');
   const active = await one<any>(c.env.DB, `SELECT id FROM printer_file_operations WHERE printer_id=? AND status IN ('QUEUED','RUNNING') LIMIT 1`, row.id);
   if (active) throw new ApiError(409, 'FILE_OPERATION_BUSY', '该设备已有文件操作正在执行');
   if (!c.req.raw.body) throw new ApiError(400, 'FILE_BODY_REQUIRED', '文件内容为空');
+  const bytes = new Uint8Array(size);
+  const reader = c.req.raw.body.getReader();
+  let actualSize = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    actualSize += value.byteLength;
+    if (actualSize > 90 * 1024 * 1024) { await reader.cancel(); throw new ApiError(413, 'INVALID_FILE_SIZE', '文件超过 90 MiB 上限'); }
+    if (actualSize > size) { await reader.cancel(); return jsonError(400, 'FILE_SIZE_MISMATCH', '上传字节数与声明大小不一致'); }
+    bytes.set(value, actualSize - value.byteLength);
+  }
+  if (actualSize !== size) return jsonError(400, 'FILE_SIZE_MISMATCH', '上传字节数与声明大小不一致');
+  const sha256 = await sha256Hex(bytes.buffer as ArrayBuffer);
+  if (sha256 !== declaredSha256) return jsonError(400, 'FILE_SHA256_MISMATCH', '文件 SHA-256 校验失败');
+  let metadata: Awaited<ReturnType<typeof inspectSliced3MF>>;
+  try { metadata = await inspectSliced3MF(fileName, bytes); }
+  catch (error) { return jsonError(422, (error as any)?.code ?? '3MF_PARSE_FAILED', '切片文件结构校验失败'); }
   const objectKey = `printer-uploads/${row.id}/${operationId}/payload`;
-  const object = await c.env.FILES.put(objectKey, c.req.raw.body, { httpMetadata: { contentType: 'application/octet-stream' }, customMetadata: { sha256, originalName: fileName } });
+  const object = await c.env.FILES.put(objectKey, bytes, { httpMetadata: { contentType: 'application/octet-stream' }, customMetadata: { sha256, originalName: fileName } });
   if (object.size !== size) { await c.env.FILES.delete(objectKey); return jsonError(400, 'FILE_SIZE_MISMATCH', '上传字节数与声明大小不一致'); }
   const remoteName = remotePrinterFileName(operationId, fileName);
   try {
@@ -629,6 +650,7 @@ tech.post('/devices/:id/files/upload', async (c) => {
     await c.env.DB.batch([
       c.env.DB.prepare(`INSERT INTO printer_file_operations (id,printer_id,gateway_id,actor_id,kind,status,file_name,object_key,expected_size,expected_sha256,progress_total,created_at,updated_at)
         VALUES (?,?,?,?, 'UPLOAD','QUEUED',?,?,?,?,?,?,?)`).bind(operationId, row.id, row.gateway_id, actor.id, remoteName, objectKey, size, sha256, size, timestamp, timestamp),
+      c.env.DB.prepare('UPDATE printer_file_operations SET metadata_json=? WHERE id=?').bind(JSON.stringify(metadata), operationId),
       c.env.DB.prepare('INSERT INTO files (key,kind,content_type,size,sha256,created_by,created_at) VALUES (?,?,?,?,?,?,?)')
         .bind(objectKey, 'printer_upload', 'application/octet-stream', size, sha256, `tech:${actor.id}`, timestamp),
       c.env.DB.prepare(`INSERT INTO gateway_commands (id,type,payload_json,printer_id,dedupe_key,created_at)
@@ -648,7 +670,141 @@ tech.get('/file-operations/:id', async (c) => {
   const operation = await one<any>(c.env.DB, `SELECT o.* FROM printer_file_operations o JOIN printers p ON p.id=o.printer_id
     WHERE o.id=? AND p.store_id=?`, c.req.param('id'), c.env.STORE_ID);
   if (!operation) throw new ApiError(404, 'NOT_FOUND', '找不到文件操作');
-  return c.json({ ...operation, result: operation.result_json ? JSON.parse(operation.result_json) : null, result_json: undefined });
+  return c.json({ ...operation, metadata: operation.metadata_json ? JSON.parse(operation.metadata_json) : null, metadata_json: undefined, result: operation.result_json ? JSON.parse(operation.result_json) : null, result_json: undefined });
+});
+
+function color6(value: unknown) { return typeof value === 'string' ? value.replace(/^#/, '').slice(0, 6).toLowerCase() : ''; }
+function availableTray(telemetry: any, slot: number) {
+  if (slot === 254) return telemetry.externalSpool?.loaded ? telemetry.externalSpool : null;
+  return (telemetry.ams?.trays ?? []).find((tray: any) => Number(tray.globalSlot ?? tray.slot) === slot && tray.loaded) ?? null;
+}
+function buildMapping(metadata: any, plateId: number, telemetry: any, requested?: unknown) {
+  const file = metadata?.kind === 'SLICED' && metadata?.printable === true ? metadata : null;
+  if (!file) return { ok: false, mapping: [], issues: ['FILE_NOT_SLICED'] };
+  const auto = resolveAmsMapping(file, plateId, telemetry?.ams?.trays ?? [], telemetry?.externalSpool ?? null);
+  const plate = file.plates.find((item: any) => item.id === plateId);
+  if (!plate) return auto;
+  const mapping = requested === undefined ? auto.mapping : requested;
+  if (!Array.isArray(mapping) || mapping.length !== file.projectFilamentCount || mapping.some((n) => !Number.isInteger(n) || n < -1 || n > 254)) return { ok: false, mapping: auto.mapping, issues: ['AMS_MAPPING_LENGTH_OR_VALUE_INVALID'] };
+  const issues: string[] = [];
+  for (let index = 0; index < file.projectFilamentCount; index++) {
+    const filament = plate.filaments.find((item: any) => item.id === index && item.used);
+    if (!filament) { if (mapping[index] !== -1) issues.push(`FILAMENT_${index + 1}_MUST_BE_UNUSED`); continue; }
+    const tray = availableTray(telemetry, mapping[index]);
+    if (mapping[index] < 0 || !tray) { issues.push(`FILAMENT_${index + 1}_UNMAPPED`); continue; }
+    const material = String(tray.material ?? tray.tray_type ?? '').toLowerCase();
+    if (material !== String(filament.type ?? '').toLowerCase()) issues.push(`FILAMENT_${index + 1}_MATERIAL_MISMATCH`);
+    const trayColor = color6(tray.color ?? tray.tray_color), fileColor = color6(filament.color);
+    if (fileColor && trayColor && fileColor !== trayColor) issues.push(`FILAMENT_${index + 1}_COLOR_MISMATCH`);
+    if (filament.trayInfoIdx && tray.trayInfoIdx && filament.trayInfoIdx !== tray.trayInfoIdx) issues.push(`FILAMENT_${index + 1}_IDENTITY_MISMATCH`);
+  }
+  return { ok: issues.length === 0, mapping: [...mapping], issues };
+}
+
+async function trialPreflight(c: any, printerId: string, fileName: string, plateId: number, mapping?: unknown) {
+  const row = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', printerId, c.env.STORE_ID);
+  if (!row) throw new ApiError(404, 'NOT_FOUND', '找不到这台打印机');
+  const uploaded = await one<any>(c.env.DB, `SELECT id,file_name,metadata_json,expected_size,expected_sha256,completed_at FROM printer_file_operations
+    WHERE printer_id=? AND kind='UPLOAD' AND file_name=? AND status='DONE' ORDER BY completed_at DESC LIMIT 1`, row.id, fileName);
+  const metadata = uploaded?.metadata_json ? JSON.parse(uploaded.metadata_json) : null;
+  const telemetry = row.telemetry_json ? JSON.parse(row.telemetry_json) : {};
+  const gateway = await assignedGatewayOnline(c.env.DB, row.gateway_id);
+  const telemetryFresh = !!row.last_telemetry_at && Date.now() - Date.parse(row.last_telemetry_at) <= MAX_AGE_MS;
+  const lastList = await one<any>(c.env.DB, `SELECT result_json,completed_at FROM printer_file_operations WHERE printer_id=? AND gateway_id=? AND kind='LIST' AND status='DONE' ORDER BY completed_at DESC LIMIT 1`, row.id, row.gateway_id);
+  let remoteFilePresent = false;
+  try { remoteFilePresent = Date.now() - Date.parse(lastList?.completed_at ?? '') <= 5 * 60_000 && (JSON.parse(lastList.result_json ?? '{}').files ?? []).some((file: any) => file.name === fileName && file.type === 'file'); } catch {}
+  const gcodeState = String(telemetry.deviceState ?? '').toUpperCase();
+  const currentError = Number(telemetry.errorCode ?? 0) !== 0;
+  const hmsBlocked = (telemetry.hms ?? []).some((item: any) => ['fatal','serious'].includes(item.severity));
+  const activeTask = !!row.current_task_id || !!await one<any>(c.env.DB, `SELECT id FROM print_tasks WHERE printer_id=? AND status IN ('STARTING','PRINTING','PAUSED') LIMIT 1`, row.id);
+  const activeNative = !!await one<any>(c.env.DB, `SELECT id FROM printer_native_operations WHERE printer_id=? AND status IN ('QUEUED','SENT','ACKED','PRINTING','PAUSED','UNKNOWN') LIMIT 1`, row.id);
+  const selectedPlate = metadata?.plates?.find((plate: any) => plate.id === plateId);
+  const resolved = buildMapping(metadata, plateId, telemetry, mapping);
+  const grams = Number(selectedPlate?.filaments?.filter((f: any) => f.used).reduce((sum: number, f: any) => sum + Number(f.usedGrams ?? 0), 0) ?? 0);
+  const nozzleDiameter = Number(telemetry.nozzleDiameter ?? 0);
+  const printerModelMatches = typeof metadata?.printerModelId === 'string' && /P2S/i.test(metadata.printerModelId);
+  const nozzleMatches = nozzleDiameter > 0 && Array.isArray(metadata?.nozzleDiameters) && metadata.nozzleDiameters.length > 0 && metadata.nozzleDiameters.some((n: number) => Math.abs(n - nozzleDiameter) < 0.001);
+  const checks = [
+    { id: 'connected', ok: row.connection_status === 'CONNECTED' && gateway && telemetryFresh, code: 'P2S_NOT_CONNECTED' },
+    { id: 'slicedFile', ok: metadata?.kind === 'SLICED' && metadata?.printable === true, code: 'FILE_NOT_SLICED' },
+    { id: 'remoteFile', ok: remoteFilePresent, code: 'REMOTE_FILE_NOT_CONFIRMED' },
+    { id: 'idle', ok: ['IDLE','FINISH'].includes(gcodeState) && !activeTask && !activeNative, code: 'PRINTER_NOT_IDLE' },
+    { id: 'deviceHealth', ok: !currentError && !hmsBlocked && row.maintenance !== 1, code: 'DEVICE_HAS_ACTIVE_ERROR' },
+    { id: 'plate', ok: !!selectedPlate && Number.isInteger(plateId), code: 'PLATE_NOT_FOUND' },
+    { id: 'printerModel', ok: printerModelMatches, code: 'PRINTER_MODEL_NOT_CONFIRMED' },
+    { id: 'amsMapping', ok: resolved.ok, code: resolved.issues[0] ?? 'AMS_MAPPING_INVALID', details: resolved.issues },
+    { id: 'nozzle', ok: nozzleMatches, code: 'NOZZLE_MISMATCH' },
+    { id: 'safeTrialFile', ok: !!selectedPlate && selectedPlate.estimatedSeconds != null && selectedPlate.estimatedSeconds > 0 && selectedPlate.estimatedSeconds <= 600 && grams > 0 && grams <= 10 && selectedPlate.objects?.length === 1 && !(selectedPlate.warnings?.length), code: 'FILE_NOT_ELIGIBLE_FOR_SUPERVISED_TRIAL' },
+  ];
+  return { row, telemetry, metadata, uploaded, selectedPlate, mapping: resolved.mapping, mappingIssues: resolved.issues, grams, checks, canStartTrial: checks.every((check) => check.ok), remoteFilePresent };
+}
+
+tech.post('/devices/:id/print-preflight', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const body = await c.req.json<any>().catch(() => null);
+  if (!body || typeof body.fileName !== 'string' || !Number.isInteger(body.plateId)) return jsonError(400, 'INVALID_PRINT_PREFLIGHT', '打印文件或 Plate 参数无效');
+  const result = await trialPreflight(c, c.req.param('id'), body.fileName, body.plateId, body.amsMapping);
+  return c.json({ printerId: result.row.id, fileName: body.fileName, plateId: body.plateId, metadata: result.metadata, telemetry: result.telemetry,
+    mapping: result.mapping, mappingIssues: result.mappingIssues, estimatedSeconds: result.selectedPlate?.estimatedSeconds ?? null, estimatedGrams: result.grams,
+    checks: result.checks, canStartTrial: result.canStartTrial, productionPrintReady: result.row.activation_level === 'PRINT_READY' });
+});
+
+tech.post('/devices/:id/trial-start', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const body = await c.req.json<any>().catch(() => null);
+  const idempotency = c.req.header('idempotency-key') ?? '';
+  if (!body || typeof body.fileName !== 'string' || !Number.isInteger(body.plateId) || body.onsiteSupervised !== true || body.bedCleared !== true || body.testFileConfirmed !== true || typeof body.reason !== 'string' || body.reason.trim().length < 8 || body.reason.length > 300 || !/^[A-Za-z0-9_-]{12,100}$/.test(idempotency)) return jsonError(400, 'TRIAL_CONFIRMATION_REQUIRED', '需要明确确认安全测试文件、平台清空、现场监督和操作原因');
+  const actor = c.get('techOwner'), dedupeKey = `p2s-trial:${actor.id}:${idempotency}`;
+  const duplicate = await one<any>(c.env.DB, 'SELECT id,status FROM printer_native_operations WHERE dedupe_key=?', dedupeKey);
+  if (duplicate) return c.json({ id: duplicate.id, status: duplicate.status, duplicate: true }, 200);
+  const preflight = await trialPreflight(c, c.req.param('id'), body.fileName, body.plateId, body.amsMapping);
+  const failed = preflight.checks.filter((check: any) => !check.ok);
+  if (failed.length) return c.json({ code: 'PRINT_PREFLIGHT_FAILED', checks: preflight.checks }, 422);
+  const operationId = id(), timestamp = now(), payload = { operationId, printerId: preflight.row.id, fileName: body.fileName, plateId: body.plateId, gcodePath: preflight.selectedPlate.gcodePath,
+    amsMapping: preflight.mapping, useAms: preflight.mapping.some((slot: number) => slot >= 0 && slot !== 254), bedType: preflight.selectedPlate?.bedType ?? 'auto' };
+  await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT INTO printer_native_operations (id,printer_id,gateway_id,actor_id,dedupe_key,kind,status,file_name,plate_id,ams_mapping_json,payload_json,created_at,updated_at)
+      VALUES (?,?,?, ?,?,'TRIAL_START','QUEUED',?,?,?,?,?,?)`).bind(operationId, preflight.row.id, preflight.row.gateway_id, actor.id, dedupeKey, body.fileName, body.plateId, JSON.stringify(preflight.mapping), JSON.stringify(payload), timestamp, timestamp),
+    c.env.DB.prepare(`INSERT INTO gateway_commands (id,type,payload_json,printer_id,dedupe_key,created_at) VALUES (?,?,?,?,?,?)`).bind(operationId, 'printer.native.start', JSON.stringify(payload), preflight.row.id, dedupeKey, timestamp),
+    auditStmt(c.env.DB, `tech:${actor.id}`, 'printer.trial_start.requested', 'printer', preflight.row.id, { operationId, fileName: body.fileName, plateId: body.plateId, mapping: preflight.mapping, onsiteSupervised: true, bedCleared: true, reason: body.reason.trim() }),
+  ]);
+  c.executionCtx.waitUntil(kick(c.env, preflight.row.store_id));
+  c.executionCtx.waitUntil(hubCall(c.env, preflight.row.store_id, '/notify', { roles: ['ADMIN'], keys: [`printer:${preflight.row.id}`] }).catch(() => undefined));
+  return c.json({ id: operationId, status: 'QUEUED', checks: preflight.checks }, 202);
+});
+
+tech.get('/devices/:id/native-operations', async (c) => {
+  const items = await all<any>(c.env.DB, `SELECT id,kind,status,file_name,plate_id,ams_mapping_json,error_code,created_at,acked_at,telemetry_confirmed_at,completed_at FROM printer_native_operations WHERE printer_id=? ORDER BY created_at DESC LIMIT 30`, c.req.param('id'));
+  return c.json({ items: items.map((item) => ({ ...item, amsMapping: item.ams_mapping_json ? JSON.parse(item.ams_mapping_json) : null, ams_mapping_json: undefined })) });
+});
+
+tech.post('/devices/:id/native-control', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const body = await c.req.json<any>().catch(() => null), idempotency = c.req.header('idempotency-key') ?? '';
+  if (!body || !['pause','resume','stop','speed'].includes(body.action) || (body.action === 'speed' && ![1,2,3,4].includes(body.level)) || (body.action === 'stop' && body.confirmStop !== true) || !/^[A-Za-z0-9_-]{12,100}$/.test(idempotency)) return jsonError(400, 'INVALID_PRINT_CONTROL', '设备操作参数或二次确认无效');
+  const printer = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', c.req.param('id'), c.env.STORE_ID);
+  if (!printer) throw new ApiError(404, 'NOT_FOUND', '找不到这台打印机');
+  const telemetry = printer.telemetry_json ? JSON.parse(printer.telemetry_json) : {};
+  const online = printer.connection_status === 'CONNECTED' && await assignedGatewayOnline(c.env.DB, printer.gateway_id) && !!printer.last_telemetry_at && Date.now() - Date.parse(printer.last_telemetry_at) <= MAX_AGE_MS;
+  if (!online) return jsonError(409, 'P2S_NOT_CONNECTED', '设备离线或遥测过期');
+  const activeTrial = await one<any>(c.env.DB, `SELECT id,status FROM printer_native_operations WHERE printer_id=? AND kind='TRIAL_START' AND status IN ('PRINTING','PAUSED') ORDER BY created_at DESC LIMIT 1`, printer.id);
+  if (!activeTrial) return jsonError(409, 'NO_MANAGED_PRINT_JOB', '仅可控制由 Tech Console 启动且已由遥测确认的任务');
+  const state = String(telemetry.deviceState ?? '').toUpperCase();
+  const valid = body.action === 'pause' ? state === 'RUNNING' : body.action === 'resume' ? state === 'PAUSE' : body.action === 'stop' ? ['RUNNING','PAUSE'].includes(state) : state === 'RUNNING';
+  if (!valid) return jsonError(409, 'PRINTER_STATE_CONFLICT', '当前设备状态不允许此操作');
+  const actor = c.get('techOwner'), dedupeKey = `p2s-control:${actor.id}:${idempotency}`;
+  const duplicate = await one<any>(c.env.DB, 'SELECT id,status FROM printer_native_operations WHERE dedupe_key=?', dedupeKey);
+  if (duplicate) return c.json({ id: duplicate.id, status: duplicate.status, duplicate: true });
+  const kind = body.action === 'speed' ? 'SPEED' : body.action.toUpperCase();
+  const operationId = id(), timestamp = now(), type = `printer.native.${body.action}`;
+  const payload = { operationId, printerId: printer.id, ...(body.action === 'speed' ? { level: body.level } : {}) };
+  await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT INTO printer_native_operations (id,printer_id,gateway_id,actor_id,dedupe_key,kind,status,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?, 'QUEUED',?,?,?)`).bind(operationId, printer.id, printer.gateway_id, actor.id, dedupeKey, kind, JSON.stringify(payload), timestamp, timestamp),
+    c.env.DB.prepare(`INSERT INTO gateway_commands (id,type,payload_json,printer_id,dedupe_key,created_at) VALUES (?,?,?,?,?,?)`).bind(operationId, type, JSON.stringify(payload), printer.id, dedupeKey, timestamp),
+    auditStmt(c.env.DB, `tech:${actor.id}`, `printer.${body.action}.requested`, 'printer', printer.id, { operationId, jobOperationId: activeTrial.id, ...(body.action === 'speed' ? { level: body.level } : {}) }),
+  ]);
+  c.executionCtx.waitUntil(kick(c.env, printer.store_id));
+  return c.json({ id: operationId, status: 'QUEUED' }, 202);
 });
 
 tech.get('/data/schema', async (c) => {

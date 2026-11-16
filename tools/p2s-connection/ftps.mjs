@@ -93,6 +93,11 @@ export class P2SFTPS {
     if (!Number.isSafeInteger(expectedSize) || expectedSize <= 0 || expectedSize > 200 * 1024 * 1024) throw Object.assign(new Error('INVALID_FILE_SIZE'), { code: 'INVALID_FILE_SIZE' });
     if (!/^[a-f0-9]{64}$/i.test(expectedSha256 || '')) throw Object.assign(new Error('INVALID_FILE_SHA256'), { code: 'INVALID_FILE_SHA256' });
     return this.#run(async (client) => {
+      // Never overwrite a device file. The caller uses operation-scoped names; if a
+      // previous uncertain operation left a file behind, require an explicit review.
+      if ((await client.list()).some((item) => item.type === 1 && item.name === name)) {
+        throw Object.assign(new Error('P2S_REMOTE_FILE_EXISTS'), { code: 'P2S_REMOTE_FILE_EXISTS' });
+      }
       const hash = createHash('sha256');
       let bytes = 0;
       const meter = new Transform({ transform(chunk, _encoding, callback) {
@@ -120,8 +125,10 @@ export class P2SFTPS {
         return { name, size: remoteSize, sha256: actualSha256, verified: true };
       } catch (error) {
         meter.destroy();
-        try { await client.remove(name); } catch { /* Remove only the operation-scoped partial file. */ }
-        throw error;
+        // A lost FTPS response can mean the remote write completed. Do not delete
+        // or retry automatically; surface UNKNOWN and let a fresh listing resolve it.
+        if (error?.code === 'P2S_FILE_INTEGRITY_MISMATCH' || error?.code === 'P2S_REMOTE_FILE_EXISTS') throw error;
+        throw Object.assign(new Error('P2S_FILE_RESULT_UNKNOWN'), { code: 'P2S_FILE_RESULT_UNKNOWN' });
       }
     });
   }

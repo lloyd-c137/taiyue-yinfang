@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeP2SDelta, parseP2STelemetry } from './client.mjs';
+import { buildProjectFilePayload, mergeP2SDelta, parseP2STelemetry } from './client.mjs';
 import { validSimpleName } from './ftps.mjs';
 
 test('P2S report deltas retain omitted fields, merge nested objects, and replace arrays', () => {
@@ -39,4 +39,17 @@ test('FTPS upload names allow supported file types but reject paths and traversa
   assert.equal(validSimpleName('../other.gcode.3mf'), false);
   assert.equal(validSimpleName('folder/model.gcode.3mf'), false);
   assert.equal(validSimpleName('system.cfg'), false);
+});
+
+test('project-file command carries the selected plate and full project mapping', () => {
+  assert.deepEqual(buildProjectFilePayload({
+    sequenceId: '7', fileName: 'ty-test.gcode.3mf', gcodePath: 'Metadata/plate_2.gcode', plateId: 2,
+    amsMapping: [-1, 3, 254], useAms: true, bedType: 'textured_plate',
+  }), {
+    sequence_id: '7', command: 'project_file', param: 'Metadata/plate_2.gcode', url: 'ftp:///ty-test.gcode.3mf',
+    subtask_name: 'ty-test', use_ams: true, ams_mapping: [-1, 3, 254], bed_type: 'textured_plate',
+    bed_leveling: true, flow_cali: true, vibration_cali: true, layer_inspect: false, timelapse: false,
+    profile_id: '0', project_id: '0', subtask_id: '0', task_id: '0',
+  });
+  assert.throws(() => buildProjectFilePayload({ sequenceId: '8', fileName: 'bad.gcode.3mf', gcodePath: '../plate.gcode', plateId: 1, amsMapping: [0], useAms: true }), { code: 'INVALID_PROJECT_FILE' });
 });

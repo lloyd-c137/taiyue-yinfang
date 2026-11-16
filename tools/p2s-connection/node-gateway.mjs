@@ -205,6 +205,7 @@ async function handleCommand(command) {
   if (command.type === 'printer.light') { await lightCommand(command, payload); return; }
   if (command.type === 'printer.files.list') { await listFilesCommand(command, payload); return; }
   if (command.type === 'printer.file.upload') { await uploadFileCommand(command, payload); return; }
+  if (command.type.startsWith('printer.native.')) { await nativeCommand(command, payload); return; }
   send('command.ack', { commandId: command.id, ok: false, error: 'UNSUPPORTED_BY_NODE_CONNECTOR' });
 }
 
@@ -287,6 +288,32 @@ async function uploadFileCommand(command, payload) {
     send('printer.file_result', { operationId: command.id, printerId: d.id, ok: true, result });
   } catch (error) {
     send('printer.file_result', { operationId: command.id, printerId: payload?.printerId, ok: false, error: error.code || 'P2S_FTPS_ERROR' });
+  }
+}
+
+async function nativeCommand(command, payload) {
+  const d = payload?.printerId && devices.get(payload.printerId);
+  const type = command.type.slice('printer.native.'.length);
+  try {
+    if (!d || payload.operationId !== command.id || !isAllowedPrinterIp(d.config.lanIp)) throw Object.assign(new Error('INVALID_NATIVE_COMMAND'), { code: 'INVALID_NATIVE_COMMAND' });
+    let result;
+    if (type === 'start') {
+      if (Object.keys(payload).sort().join(',') !== 'amsMapping,bedType,fileName,gcodePath,operationId,plateId,printerId,useAms' ||
+          !/^[A-Za-z0-9][A-Za-z0-9._ -]{0,100}\.gcode\.3mf$/i.test(payload.fileName) ||
+          !/^Metadata\/[A-Za-z0-9._ -]{1,120}\.gcode$/i.test(payload.gcodePath) ||
+          !Array.isArray(payload.amsMapping) || payload.amsMapping.length < 1 || payload.amsMapping.length > 32) throw Object.assign(new Error('INVALID_NATIVE_COMMAND'), { code: 'INVALID_NATIVE_COMMAND' });
+      result = await d.client.startProjectFile({ fileName: payload.fileName, plateId: payload.plateId, gcodePath: payload.gcodePath, amsMapping: payload.amsMapping, useAms: payload.useAms, bedType: payload.bedType });
+    } else if (['pause', 'resume', 'stop'].includes(type)) {
+      if (Object.keys(payload).sort().join(',') !== 'operationId,printerId') throw Object.assign(new Error('INVALID_NATIVE_COMMAND'), { code: 'INVALID_NATIVE_COMMAND' });
+      result = await d.client.controlPrint(type);
+    } else if (type === 'speed') {
+      if (Object.keys(payload).sort().join(',') !== 'level,operationId,printerId' || ![1, 2, 3, 4].includes(payload.level)) throw Object.assign(new Error('INVALID_NATIVE_COMMAND'), { code: 'INVALID_NATIVE_COMMAND' });
+      result = await d.client.setPrintSpeed(payload.level);
+    } else throw Object.assign(new Error('UNSUPPORTED_NATIVE_COMMAND'), { code: 'UNSUPPORTED_NATIVE_COMMAND' });
+    send('printer.native_result', { operationId: command.id, printerId: d.id, ok: true, telemetryConfirmed: true, result });
+  } catch (error) {
+    const unknown = error?.published === true || error?.code === 'PRINT_START_RESULT_UNKNOWN' || String(error?.code ?? '').endsWith('_RESULT_UNKNOWN');
+    send('printer.native_result', { operationId: command.id, printerId: payload?.printerId, ok: false, unknown, error: error?.code || 'NATIVE_COMMAND_FAILED' });
   }
 }
 

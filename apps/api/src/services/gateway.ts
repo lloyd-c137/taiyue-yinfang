@@ -82,10 +82,13 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       if (!operation || operation.gateway_id !== gatewayId || operation.printer_id !== p.printerId || operation.status !== 'RUNNING') return { invalidate: null };
       let ok = p.ok === true, result: any = null;
       if (operation.kind === 'LIST' && ok) {
+        const uploaded = await all<any>(db, `SELECT file_name,metadata_json FROM printer_file_operations WHERE printer_id=? AND kind='UPLOAD' AND status='DONE' AND metadata_json IS NOT NULL ORDER BY completed_at DESC LIMIT 100`, operation.printer_id);
+        const metadataByName = new Map(uploaded.map((row) => [row.file_name, row.metadata_json ? JSON.parse(row.metadata_json) : null]));
         const files = Array.isArray(p.result?.files) ? p.result.files.slice(0, 500).flatMap((item: any) => {
           if (!item || typeof item.name !== 'string' || item.name.length > 180 || /[\\/\0\r\n]/.test(item.name) || !['file', 'directory'].includes(item.type)) return [];
           return [{ name: item.name, type: item.type, size: Number.isSafeInteger(item.size) && item.size >= 0 ? item.size : null,
-            modifiedAt: typeof item.modifiedAt === 'string' && Number.isFinite(Date.parse(item.modifiedAt)) ? item.modifiedAt : null }];
+            modifiedAt: typeof item.modifiedAt === 'string' && Number.isFinite(Date.parse(item.modifiedAt)) ? item.modifiedAt : null,
+            printMetadata: metadataByName.get(item.name) ?? null }];
         }) : [];
         result = { files, truncated: (p.result?.files?.length ?? 0) > 500 };
       } else if (operation.kind === 'UPLOAD' && ok) {
@@ -96,14 +99,33 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       }
       const errorCode = ok ? null : typeof p.error === 'string' && /^[A-Z0-9_]{2,80}$/.test(p.error) ? p.error : operation.kind === 'UPLOAD' ? 'P2S_FILE_INTEGRITY_MISMATCH' : 'P2S_FTPS_ERROR';
       const timestamp = now();
+      const operationStatus = ok ? 'DONE' : errorCode === 'P2S_FILE_RESULT_UNKNOWN' ? 'UNKNOWN' : 'FAILED';
       await db.batch([
-        stmt(db, `UPDATE printer_file_operations SET status=?,result_json=?,error_code=?,progress_bytes=CASE WHEN ?='DONE' THEN progress_total ELSE progress_bytes END,updated_at=?,completed_at=? WHERE id=? AND status='RUNNING'`, ok ? 'DONE' : 'FAILED', result ? JSON.stringify(result) : null, errorCode, ok ? 'DONE' : 'FAILED', timestamp, timestamp, operation.id),
-        stmt(db, `UPDATE gateway_commands SET status=?,error=?,acked_at=? WHERE id=? AND type IN ('printer.files.list','printer.file.upload')`, ok ? 'DONE' : 'FAILED', errorCode, timestamp, operation.id),
+        stmt(db, `UPDATE printer_file_operations SET status=?,result_json=?,error_code=?,progress_bytes=CASE WHEN ?='DONE' THEN progress_total ELSE progress_bytes END,updated_at=?,completed_at=? WHERE id=? AND status='RUNNING'`, operationStatus, result ? JSON.stringify(result) : null, errorCode, operationStatus, timestamp, timestamp, operation.id),
+        stmt(db, `UPDATE gateway_commands SET status=?,error=?,acked_at=? WHERE id=? AND type IN ('printer.files.list','printer.file.upload')`, operationStatus === 'UNKNOWN' ? 'EXPIRED' : operationStatus === 'DONE' ? 'DONE' : 'FAILED', errorCode, timestamp, operation.id),
         ...(operation.object_key ? [stmt(db, 'DELETE FROM files WHERE key=?', operation.object_key)] : []),
         auditStmt(db, `gateway:${gatewayId}`, `printer.file.${operation.kind.toLowerCase()}.completed`, 'printer', operation.printer_id, { operationId: operation.id, status: ok ? 'DONE' : 'FAILED', fileName: operation.file_name ?? null, size: operation.expected_size ?? null, errorCode }),
       ]);
       if (operation.object_key) await env.FILES.delete(operation.object_key);
       await writeDiagnosticLog(db, { level: ok ? 'INFO' : 'ERROR', service: 'gateway', event: `printer.file.${operation.kind.toLowerCase()}.completed`, actorId: `gateway:${gatewayId}`, errorCode, context: { operationId: operation.id, printerId: operation.printer_id, status: ok ? 'DONE' : 'FAILED' } });
+      return { invalidate: { roles: ['ADMIN'], keys: [`printer:${operation.printer_id}`] } };
+    }
+    case 'printer.native_result': {
+      const operation = await one<any>(db, 'SELECT * FROM printer_native_operations WHERE id=?', p.operationId);
+      if (!operation || operation.gateway_id !== gatewayId || operation.printer_id !== p.printerId || !['SENT','UNKNOWN','ACKED','PRINTING','PAUSED','COMPLETED','FAILED'].includes(operation.status)) return { invalidate: null };
+      const unknown = p.unknown === true;
+      const ok = p.ok === true && p.telemetryConfirmed === true;
+      // A fresh report can confirm the start before the connector's result event arrives.
+      // Preserve that stronger telemetry state instead of regressing it to ACKED/UNKNOWN.
+      const telemetryState = ['PRINTING','PAUSED','COMPLETED','FAILED'].includes(operation.status) ? operation.status : null;
+      const status = telemetryState ?? (unknown ? 'UNKNOWN' : !ok ? 'FAILED' : operation.kind === 'TRIAL_START' ? 'ACKED' : 'COMPLETED');
+      const errorCode = ok ? null : typeof p.error === 'string' && /^[A-Z0-9_]{2,80}$/.test(p.error) ? p.error : unknown ? 'DEVICE_RESULT_UNKNOWN' : 'DEVICE_COMMAND_FAILED';
+      const timestamp = now();
+      await db.batch([
+        stmt(db, 'UPDATE printer_native_operations SET status=?,result_json=?,error_code=?,acked_at=COALESCE(acked_at,?),telemetry_confirmed_at=CASE WHEN ? IN (\'PRINTING\',\'PAUSED\',\'COMPLETED\') THEN COALESCE(telemetry_confirmed_at,?) WHEN ? THEN ? ELSE telemetry_confirmed_at END,updated_at=?,completed_at=CASE WHEN ? IN (\'FAILED\',\'COMPLETED\') THEN COALESCE(completed_at,?) ELSE completed_at END WHERE id=?', status, JSON.stringify(p.result ?? {}), telemetryState ? null : errorCode, timestamp, status, timestamp, ok, timestamp, timestamp, status, timestamp, operation.id),
+        stmt(db, 'UPDATE gateway_commands SET status=?,error=?,acked_at=? WHERE id=? AND type LIKE \'printer.native.%\'', telemetryState ? 'DONE' : unknown ? 'EXPIRED' : ok ? 'DONE' : 'FAILED', telemetryState ? null : errorCode, timestamp, operation.id),
+        auditStmt(db, `gateway:${gatewayId}`, `printer.${operation.kind.toLowerCase()}.${status.toLowerCase()}`, 'printer', operation.printer_id, { operationId: operation.id, status, errorCode }),
+      ]);
       return { invalidate: { roles: ['ADMIN'], keys: [`printer:${operation.printer_id}`] } };
     }
     case 'printer.test_progress': {
@@ -265,6 +287,31 @@ async function onTelemetry(env: Env, storeId: string, p: { printerId: string; re
   const reportAt = Number.isFinite(parsedReportAt) ? new Date(parsedReportAt).toISOString() : hasReportTimestamp || p.online === false ? null : now();
   await db.prepare('UPDATE printers SET status=?, telemetry_json=?, last_telemetry_at=COALESCE(?,last_telemetry_at), updated_at=? WHERE id=?')
     .bind(status, JSON.stringify(tel), reportAt, now(), pr.id).run();
+  const trial = await one<any>(db, `SELECT id,status,file_name,plate_id FROM printer_native_operations WHERE printer_id=? AND kind='TRIAL_START' AND status IN ('SENT','ACKED','PRINTING','PAUSED','UNKNOWN') ORDER BY created_at DESC LIMIT 1`, pr.id);
+  if (trial) {
+    const state = String(p.gcodeState ?? '').toUpperCase();
+    const expectedPlatePath = `Metadata/plate_${trial.plate_id}.gcode`;
+    const reportedPath = String(p.gcodeFile ?? '').replace(/^\/+/, '');
+    const expectedName = String(trial.file_name ?? '').replace(/\.gcode\.3mf$/i, '');
+    const matchingFile = reportedPath === expectedPlatePath || reportedPath.endsWith(`/${expectedPlatePath}`) || String(p.jobName ?? '') === expectedName;
+    let next: string | null = null;
+    if (['RUNNING', 'PREPARE'].includes(state) && matchingFile) next = 'PRINTING';
+    else if (state === 'PAUSE' && ['PRINTING', 'ACKED'].includes(trial.status)) next = 'PAUSED';
+    else if (state === 'RUNNING' && trial.status === 'PAUSED' && matchingFile) next = 'PRINTING';
+    else if (state === 'FINISH' && ['PRINTING', 'PAUSED'].includes(trial.status)) next = 'COMPLETED';
+    else if (state === 'FAILED' && ['PRINTING', 'PAUSED'].includes(trial.status)) next = 'FAILED';
+    else if (state === 'IDLE' && ['PRINTING', 'PAUSED'].includes(trial.status)) {
+      const stop = await one<any>(db, `SELECT id FROM printer_native_operations WHERE printer_id=? AND kind='STOP' AND status IN ('SENT','ACKED','COMPLETED') AND created_at>=? ORDER BY created_at DESC LIMIT 1`, pr.id, new Date(Date.now() - 2 * 60_000).toISOString());
+      if (stop) next = 'STOPPED';
+    }
+    if (next && next !== trial.status) {
+      const finished = ['COMPLETED','FAILED'].includes(next) ? now() : null;
+      await db.batch([
+        stmt(db, 'UPDATE printer_native_operations SET status=?,telemetry_confirmed_at=?,updated_at=?,completed_at=COALESCE(?,completed_at) WHERE id=?', next, now(), now(), finished, trial.id),
+        auditStmt(db, 'device:telemetry', `printer.trial.${next.toLowerCase()}`, 'printer', pr.id, { operationId: trial.id, deviceState: state }),
+      ]);
+    }
+  }
   if (p.chamberLight === 'on' || p.chamberLight === 'off') {
     const lampCommands = await all<any>(db, "SELECT id,payload_json FROM gateway_commands WHERE printer_id=? AND type='printer.light' AND status='ACKED'", pr.id);
     for (const command of lampCommands) {

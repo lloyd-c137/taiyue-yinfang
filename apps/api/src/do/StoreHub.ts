@@ -104,6 +104,13 @@ export class StoreHub extends DurableObject<Env> {
         ]);
         continue;
       }
+      if (c.type.startsWith('printer.native.') && c.status === 'SENT') {
+        await this.env.DB.batch([
+          stmt(this.env.DB, "UPDATE printer_native_operations SET status='UNKNOWN',error_code='DEVICE_RESULT_UNKNOWN',updated_at=?,completed_at=? WHERE id=? AND status='SENT'", now(), now(), c.id),
+          stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='DEVICE_RESULT_UNKNOWN' WHERE id=? AND status='SENT'", c.id),
+        ]);
+        continue;
+      }
       if (['printer.start', 'printer.light', 'printer.file.upload'].includes(c.type) && c.status === 'SENT') {
         // 设备写入指令状态未知时不自动重发；避免重复执行真实硬件操作。
         continue;
@@ -112,6 +119,7 @@ export class StoreHub extends DurableObject<Env> {
       gw.ws.send(JSON.stringify({ kind: 'command', ...cmd }));
       if (c.type === 'printer.probe') await this.env.DB.prepare("UPDATE printer_connection_tests SET status='RUNNING' WHERE id=? AND status='QUEUED'").bind(c.id).run();
       if (c.type === 'printer.files.list' || c.type === 'printer.file.upload') await this.env.DB.prepare("UPDATE printer_file_operations SET status='RUNNING',updated_at=? WHERE id=? AND status='QUEUED'").bind(now(), c.id).run();
+      if (c.type.startsWith('printer.native.')) await this.env.DB.prepare("UPDATE printer_native_operations SET status='SENT',updated_at=? WHERE id=? AND status='QUEUED'").bind(now(), c.id).run();
       await this.env.DB.prepare("UPDATE gateway_commands SET status='SENT', sent_at=?, attempts=attempts+1, gateway_id=? WHERE id=?").bind(now(), gw.gid, c.id).run();
     }
   }
