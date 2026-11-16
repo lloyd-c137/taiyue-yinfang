@@ -1,6 +1,7 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { LanguageSwitcher } from '../../components/LanguageSwitcher';
 import { syncLocaleForAccount } from '../../i18n';
 import i18n from '../../i18n';
@@ -48,6 +49,13 @@ const iconPaths: Record<string, string> = {
   play: 'm8 5 12 7-12 7z',
   box: 'm12 3 9 5v8l-9 5-9-5V8zm0 0v9m9-4-9 5-9-5m9 5v8',
   menu: 'M4 6h16M4 12h16M4 18h16',
+  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0',
+  camera: 'M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Zm8 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
+  expand: 'M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3',
+  thermometer: 'M14 14.76V5a3 3 0 0 0-6 0v9.76a5 5 0 1 0 6 0ZM11 11v7',
+  fan: 'M12 12c-1-5 1-9 4-8 3 1 1 6-4 8Zm0 0c5-1 9 1 8 4-1 3-6 1-8-4Zm0 0c1 5-1 9-4 8-3-1-1-6 4-8Zm0 0c-5 1-9-1-8-4 1-3 6-1 8 4Zm0 0h.01',
+  pause: 'M8 5v14M16 5v14',
+  stop: 'M6 6h12v12H6z',
 };
 function Icon({ name, size = 18 }: { name: string; size?: number }) { return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d={iconPaths[name] ?? iconPaths.grid} /></svg>; }
 function TechLogo() { return <svg className="tc-logo" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 2 25 8.2v11.6L14 26 3 19.8V8.2L14 2Z" /><path d="m14 7 6.5 3.7v6.6L14 21l-6.5-3.7v-6.6L14 7Z" /></svg>; }
@@ -79,8 +87,13 @@ export function TechApp() {
   const [search, setSearch] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem('taiyue.tech.sidebar-collapsed') !== 'false'; } catch { return true; }
+  });
   const [runtimeEnv, setRuntimeEnv] = useState('Loading');
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({ operations: true, platform: false, recent: false });
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
+    try { const saved = localStorage.getItem('taiyue.tech.nav-groups'); return saved ? { operations: true, platform: false, recent: false, ...JSON.parse(saved) } : { operations: true, platform: false, recent: false }; } catch { return { operations: true, platform: false, recent: false }; }
+  });
   const [recentPaths, setRecentPaths] = useState<string[]>([]);
   const navigate = useNavigate();
 
@@ -92,6 +105,8 @@ export function TechApp() {
   useEffect(() => { void refreshSession(); }, [refreshSession]);
   useEffect(() => { fetch('/api/v1/health', { credentials: 'same-origin' }).then((r) => r.json()).then((x) => setRuntimeEnv(({ production: 'Production', staging: 'Staging', dev: 'Development' } as Record<string, string>)[x.env] ?? 'Unavailable')).catch(() => setRuntimeEnv('Unavailable')); }, []);
   useEffect(() => { if (location.pathname.startsWith('/tech')) setRecentPaths((items) => [location.pathname, ...items.filter((path) => path !== location.pathname)].slice(0, 5)); setNavOpen(false); }, [location.pathname]);
+  useEffect(() => { try { localStorage.setItem('taiyue.tech.sidebar-collapsed', String(sidebarCollapsed)); } catch { /* keep the current in-memory preference */ } }, [sidebarCollapsed]);
+  useEffect(() => { try { localStorage.setItem('taiyue.tech.nav-groups', JSON.stringify(expanded)); } catch { /* keep the current in-memory preference */ } }, [expanded]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setSearchOpen((value) => !value); } if (event.key === 'Escape') { setSearchOpen(false); setMenuOpen(false); setNavOpen(false); } };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
@@ -118,10 +133,19 @@ export function TechApp() {
     <p className="tc-login-note"><Icon name="lock" size={14} /> {t('authorizedOnly')}</p>
   </form></div>;
 
-  return <div className="tech-root"><div className="tc-layout">
-    <aside className="tc-sidebar">
-      <Link to="/tech" className="tc-brand"><TechLogo /><span><b>TAIYUE CONSOLE</b><small><i /> {runtimeEnv}</small></span></Link>
-      <nav className="tc-nav">
+  return <div className="tech-root"><div className={cls('tc-layout', sidebarCollapsed && 'sidebar-collapsed')}>
+    <aside className={cls('tc-sidebar', sidebarCollapsed && 'is-collapsed', navOpen && 'mobile-open')}>
+      <Link to="/tech" className="tc-brand" title="Taiyue Console"><TechLogo /><span><b>TAIYUE CONSOLE</b><small><i /> {runtimeEnv}</small></span></Link>
+      <nav className="tc-nav" aria-label={t('primaryNavigation')}>
+        {sidebarCollapsed ? <>
+          <NavLink label={t('overview')} href="/tech" icon="grid" current={location.pathname} collapsed />
+          <NavLink label={t('devices')} href="/tech/devices" icon="printer" current={location.pathname} collapsed />
+          <NavLink label={t('jobs')} href="/tech/jobs" icon="list" current={location.pathname} collapsed />
+          <NavLink label={t('dataExplorer')} href="/tech/data" icon="db" current={location.pathname} collapsed />
+          <NavLink label={t('observability')} href="/tech/observability" icon="pulse" current={location.pathname} collapsed />
+          <NavLink label={t('infrastructure')} href="/tech/infrastructure" icon="server" current={location.pathname} collapsed />
+          <NavLink label={t('settings')} href="/tech/settings" icon="settings" current={location.pathname} collapsed />
+        </> : <>
         <div className="tc-nav-section-label">{t('account')}</div><NavLink label={t('overview')} href="/tech" icon="grid" current={location.pathname} />
         <div className="tc-nav-group"><button className="tc-nav-group-toggle" onClick={() => setExpanded((x) => ({ ...x, recent: !x.recent }))}><Icon name="clock" /><span>Recent visits</span><Icon name="chevron" size={15} /></button>{expanded.recent && <div className="tc-nav-children">{recentPaths.filter((path) => path !== location.pathname).map((path) => { const item = navItems.find((x) => x.href === path) ?? { label: path.split('/').pop() || 'Overview', icon: 'grid' }; return <Link key={path} to={path} className="tc-nav-child"><Icon name={item.icon} size={15} /><span>{item.label}</span></Link>; })}{recentPaths.filter((path) => path !== location.pathname).length === 0 && <span className="tc-nav-empty">No other pages visited</span>}</div>}</div>
         <NavGroup title={t('operations')} icon="pulse" open={expanded.operations} onToggle={() => setExpanded((x) => ({ ...x, operations: !x.operations }))} active={['/tech/devices', '/tech/jobs', '/tech/data', '/tech/observability'].some((path) => location.pathname.startsWith(path))} items={[
@@ -132,10 +156,11 @@ export function TechApp() {
           { label: t('users'), href: '/tech/users', icon: 'users' }, { label: t('infrastructure'), href: '/tech/infrastructure', icon: 'server' },
           { label: t('security'), href: '/tech/security', icon: 'shield' }, { label: t('settings'), href: '/tech/settings', icon: 'settings' },
         ]} />
+        </>}
       </nav>
-      <div className="tc-sidebar-bottom"><div className="tc-env-row"><span className="tc-green-dot" />{runtimeEnv}</div><div className="tc-privacy"><Icon name="lock" size={14} /> {t('readOnly')}</div></div>
+      <div className="tc-sidebar-bottom"><div className="tc-env-row"><span className="tc-green-dot" />{runtimeEnv}</div><div className="tc-privacy"><Icon name="lock" size={14} /> {t('readOnly')}</div><button className="tc-sidebar-toggle" type="button" aria-label={sidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')} aria-pressed={!sidebarCollapsed} title={sidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')} onClick={() => setSidebarCollapsed((value) => !value)}><Icon name="chevron" size={18} /></button></div>
     </aside>
-    <div className="tc-main"><header className="tc-topbar"><button className="tc-mobile-menu" aria-label="Open navigation" aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><Icon name="menu" /></button><button className="tc-search-trigger" onClick={() => setSearchOpen(true)}><Icon name="search" /><span>{t('searchPlaceholder')}</span><kbd>⌘ K</kbd></button><div className="tc-topbar-right"><span className="tc-production"><i />{runtimeEnv}<Icon name="chevron" size={14} /></span><div className="tc-user-wrap"><button className="tc-user-button" onClick={() => setMenuOpen(!menuOpen)}><span className="tc-avatar">T</span><b>TECH_OWNER</b><Icon name="chevron" size={14} /></button>{menuOpen && <div className="tc-user-menu"><div className="tc-menu-user">{user.displayName || user.login}<small>{t('owner')}</small></div><LanguageSwitcher account="tech" /><button onClick={() => void logout()}>{t('signOut')}</button></div>}</div></div></header>
+    <div className="tc-main"><header className="tc-topbar"><button className="tc-mobile-menu" aria-label={t('openNavigation')} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><Icon name="menu" /></button><div className="tc-console-heading"><b>Taiyue Console</b><span>{t('consoleSubtitle')}</span></div><div className="tc-topbar-right"><LanguageSwitcher account="tech" /><button className="tc-notifications" type="button" disabled aria-label={t('notificationsUnavailable')} title={t('notificationsUnavailable')}><Icon name="bell" size={20} /></button><div className="tc-user-wrap"><button className="tc-user-button" onClick={() => setMenuOpen(!menuOpen)} aria-expanded={menuOpen}><span className="tc-avatar">T</span><b>TECH_OWNER</b><Icon name="chevron" size={14} /></button>{menuOpen && <div className="tc-user-menu"><div className="tc-menu-user">{user.displayName || user.login}<small>{t('owner')}</small></div><button onClick={() => void logout()}>{t('signOut')}</button></div>}</div></div></header>
       {navOpen && <button className="tc-mobile-scrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
       <main className="tc-content">{location.pathname.startsWith('/tech/data') ? <DataExplorer /> : location.pathname === '/tech/devices/new' ? <AddPrinter /> : location.pathname.startsWith('/tech/devices/') ? <DeviceDetail /> : location.pathname === '/tech/devices' ? <DevicesPage /> : location.pathname === '/tech' || location.pathname === '/tech/' ? <Overview /> : <NotConfigured title={location.pathname.split('/').pop()?.replace(/^[a-z]/, (x) => x.toUpperCase()) || 'Page'} />}</main>
     </div>
@@ -157,7 +182,7 @@ const navItems = [
   { label: 'Infrastructure', href: '/tech/infrastructure', icon: 'server' }, { label: 'Settings', href: '/tech/settings', icon: 'settings' },
   { label: 'Security', href: '/tech/security', icon: 'shield' },
 ];
-function NavLink({ label, href, icon, current }: { label: string; href: string; icon: string; current: string }) { return <Link to={href} className={cls('tc-nav-item', current === href ? 'active' : '')}><Icon name={icon} /><span>{label}</span></Link>; }
+function NavLink({ label, href, icon, current, collapsed = false }: { label: string; href: string; icon: string; current: string; collapsed?: boolean }) { const active = current === href || (href !== '/tech' && current.startsWith(`${href}/`)); return <Link to={href} className={cls('tc-nav-item', active && 'active', collapsed && 'icon-only')} aria-current={active ? 'page' : undefined} title={collapsed ? label : undefined}><Icon name={icon} /><span>{label}</span></Link>; }
 function NavChild({ label, href, icon, current }: { label: string; href: string; icon: string; current: string }) { return <Link to={href} className={cls('tc-nav-child', current === href || (href !== '/tech' && current.startsWith(`${href}/`)) ? 'active' : '')}><Icon name={icon} size={15} /><span>{label}</span></Link>; }
 function NavGroup({ title, icon, open, active, onToggle, items }: { title: string; icon: string; open: boolean; active: boolean; onToggle: () => void; items: { label: string; href: string; icon: string }[] }) { return <div className="tc-nav-group"><button className={cls('tc-nav-group-toggle', active && 'active')} aria-expanded={open} onClick={onToggle}><Icon name={icon} /><span>{title}</span><Icon name="chevron" size={15} /></button>{open && <div className="tc-nav-children">{items.map((item) => <NavChild key={item.href} {...item} current={window.location.pathname} />)}</div>}</div>; }
 function Overview() {
@@ -255,36 +280,49 @@ function DeviceDetail() {
   const { t: tx } = useTranslation('tech');
   const location = useLocation();
   const deviceId = decodeURIComponent(location.pathname.split('/').filter(Boolean).at(-1) ?? '');
-  const { data, loading, error, reload } = useLoad<any>(`/devices/${encodeURIComponent(deviceId ?? '')}`);
-  const [tab, setTab] = useState('Overview'), [pending, setPending] = useState(false), [command, setCommand] = useState<any>(null), [commandError, setCommandError] = useState(''), [notice, setNotice] = useState('');
+  const { data, loading, error, reload } = useLoad<any>(`/devices/${encodeURIComponent(deviceId)}`);
+  const [tab, setTab] = useState('control');
+  const [pending, setPending] = useState(false), [command, setCommand] = useState<any>(null), [commandError, setCommandError] = useState(''), [moreOpen, setMoreOpen] = useState(false);
   const [diagnosticBusy, setDiagnosticBusy] = useState(false), [diagnosticError, setDiagnosticError] = useState('');
-  const d = data?.device, t = d?.telemetry, fresh = d && !d.stale, live = !!(fresh && d.gatewayOnline && d.connection === 'ONLINE' && d.driver === 'LAN'), idle = live && !d.taskOccupied && ['IDLE', 'FINISH'].includes(String(t?.deviceState ?? '').toUpperCase());
+  const d = data?.device, rawTelemetry = d?.telemetry, isReal = d?.driver === 'LAN';
+  const t = isReal ? rawTelemetry : null;
+  const live = !!(isReal && t && !d.stale && d.gatewayOnline && d.connection === 'ONLINE');
+  const deviceState = String(t?.deviceState ?? '').toUpperCase();
+  const idle = live && !d.taskOccupied && ['IDLE', 'FINISH'].includes(deviceState);
+  const knownLight = t?.chamberLight === 'on' || t?.chamberLight === 'off';
+  const currentDiag = t?.connectionDiagnostics ?? {};
+  const lastSeenAge = ageMs(d?.lastTelemetryAt);
+  const lastSeen = Number.isFinite(lastSeenAge) ? Math.max(0, Math.floor(lastSeenAge / 1000)) : null;
+  const tabs: [string, string][] = [['control', tx('control')], ['tasks', tx('tasks')], ['diagnostics', tx('diagnostics')], ['logs', tx('logs')], ['settings', tx('settings')]];
+
   async function setLight(value: 'on' | 'off') {
-    if (!idle || pending) return;
-    if (!window.confirm(`Send ${value.toUpperCase()} to ${d.name}? The printer must remain idle.`)) return;
-    setPending(true); setCommandError(''); setNotice('');
+    if (!idle || pending || !knownLight) return;
+    if (!window.confirm(`${value === 'on' ? tx('lightOn') : tx('lightOff')} · ${tx('controlRequiresFreshIdle')}`)) return;
+    setPending(true); setCommandError('');
     try {
-      const result = await request(`/devices/${encodeURIComponent(d.id)}/light`, { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: JSON.stringify({ value }) });
-      setCommand(result);
-      if (result.id) {
-        const end = Date.now() + 30_000;
-        while (Date.now() < end) {
-          await new Promise((resolve) => setTimeout(resolve, 1500));
-          const current = await request<any>(`/commands/${encodeURIComponent(result.id)}`); setCommand(current);
-          if (current.status === 'FAILED' || current.telemetryConfirmed) break;
-        }
+      const created = await request<any>(`/devices/${encodeURIComponent(d.id)}/light`, { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: JSON.stringify({ value }) });
+      let latest: any = created;
+      setCommand(latest);
+      const end = Date.now() + 30_000;
+      while (Date.now() < end) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        latest = await request<any>(`/commands/${encodeURIComponent(created.id)}`);
+        setCommand(latest);
+        if (latest.status === 'FAILED' || latest.telemetryConfirmed) break;
       }
+      if (!latest.telemetryConfirmed && latest.status !== 'FAILED') setCommand({ ...latest, confirmationTimedOut: true });
       await reload();
     } catch (err) { setCommandError(err instanceof Error ? err.message : 'Command failed'); }
     finally { setPending(false); }
   }
+
   async function runDiagnostics() {
     setDiagnosticBusy(true); setDiagnosticError('');
     try {
       const started = await request<any>(`/devices/${encodeURIComponent(deviceId)}/test-connection`, { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: '{}' });
       const until = Date.now() + 65_000;
       while (Date.now() < until) {
-        await new Promise((resolve) => setTimeout(resolve, 1800));
+        await new Promise((resolve) => setTimeout(resolve, 1600));
         const current = await request<any>(`/connection-tests/${encodeURIComponent(started.id)}`);
         if (['PASS', 'FAIL', 'TIMEOUT'].includes(current.status)) break;
       }
@@ -292,28 +330,99 @@ function DeviceDetail() {
     } catch (e) { setDiagnosticError(e instanceof Error ? e.message : tx('testFailed')); }
     finally { setDiagnosticBusy(false); }
   }
-  const tabs = ['Overview', 'Diagnostics', 'Commands', 'Logs', 'Settings'];
-  if (loading && !data) return <div className="tc-loading">Loading device record…</div>;
-  if (!d) return <><PageTitle title="Device unavailable" subtitle={error || 'No device record was returned.'} /><Link to="/tech/devices" className="tc-text-link">Back to devices</Link></>;
-  const diagnosticItems: [string, any][] = [[tx('network'), data.diagnostics.network], [tx('tlsIdentity'), { ...data.diagnostics.tlsIdentity, status: data.diagnostics.tlsIdentity.status === 'PASS' && data.diagnostics.tlsIdentity.identity !== 'PASS' ? data.diagnostics.tlsIdentity.identity : data.diagnostics.tlsIdentity.status }], [tx('mqttAuth'), data.diagnostics.mqttAuth], [tx('subscribe'), data.diagnostics.subscribe], [tx('heartbeat'), data.diagnostics.heartbeat], [tx('ftps'), data.diagnostics.ftps], [tx('status'), data.diagnostics.telemetry]];
-  const title = `${d.model} · ${d.name}`;
+
+  if (loading && !data) return <div className="tc-loading">{tx('loading')}</div>;
+  if (!d) return <><PageTitle title={tx('deviceUnavailable')} subtitle={error || tx('noDeviceRecord')} /><Link to="/tech/devices" className="tc-text-link">{tx('backToDevices')}</Link></>;
+
+  const diagnosticItems: [string, any][] = [
+    [tx('network'), { ...data.diagnostics.network, status: live && currentDiag.network === 'PASS' ? 'PASS' : d.stale ? 'STALE' : 'NOT TESTED' }],
+    [tx('tlsCertificate'), { ...data.diagnostics.tlsIdentity, status: live && currentDiag.tls === 'PASS' && currentDiag.identity === 'PASS' ? 'PASS' : 'NOT TESTED' }],
+    [tx('mqttConnection'), { ...data.diagnostics.mqttAuth, status: live && currentDiag.mqttAuth === 'PASS' && currentDiag.subscribe === 'PASS' ? 'PASS' : 'NOT TESTED' }],
+    [tx('subscribe'), { ...data.diagnostics.subscribe, status: live && currentDiag.subscribe === 'PASS' ? 'PASS' : 'NOT TESTED' }],
+    [tx('heartbeat'), { ...data.diagnostics.heartbeat, status: d.gatewayOnline ? 'PASS' : 'FAIL' }],
+    [tx('ftps'), { ...data.diagnostics.ftps, status: ageMs(data.diagnostics.testedAt) <= 5 * 60_000 ? data.diagnostics.ftps.status : data.diagnostics.ftps.status === 'NOT TESTED' ? 'NOT TESTED' : 'STALE' }],
+    [tx('telemetry'), { ...data.diagnostics.telemetry, status: live ? 'PASS' : d.stale ? 'STALE' : 'NOT TESTED' }],
+  ];
+  const taskStates = ['RUNNING', 'PREPARE', 'PAUSE', 'PRINTING', 'PAUSED', 'STARTING'];
+  const taskActive = live && (d.taskOccupied || taskStates.includes(deviceState));
+  const modelName = isReal ? 'Bambu Lab P2S' : d.model;
+
   return <>
-    <div className="tc-device-heading"><Link className="tc-back" to="/tech/devices" aria-label="Back"><span>←</span></Link><h1>{title}</h1><Badge tone={live ? 'green' : 'amber'}>{live ? 'Online' : d.stale ? 'Stale / Offline' : 'Gateway Offline'}</Badge><Badge>{d.driver === 'LAN' ? 'MQTTs' : 'SIMULATED'}</Badge><Badge>{d.driver === 'LAN' ? 'LAN Only' : 'Local Fixture'}</Badge><Badge>Store: {d.storeId ?? '—'}</Badge></div>
-    <div className="tc-tabs">{tabs.map((x) => <button key={x} className={tab === x ? 'active' : ''} onClick={() => setTab(x)}>{x}</button>)}</div>
-    {tab === 'Overview' && <>
-      <div className="tc-device-grid"><Panel title="Printer Overview" right={<span className={cls('tc-last-seen', live ? 'online' : '')}><i />Last Telemetry: {fmtDate(d.lastTelemetryAt)}{!fresh && ' · STALE'}</span>} className="tc-printer-overview"><div className="tc-printer-overview-body"><div className="tc-printer-illustration"><PrinterIllustration /></div><div className="tc-printer-data"><div className="tc-printer-stats"><DeviceStat label="Nozzle Temp" value={t?.nozzle == null ? 'UNAVAILABLE' : `${t.nozzle}°C`} icon="pulse" /><DeviceStat label="Bed Temp" value={t?.bed == null ? 'UNAVAILABLE' : `${t.bed}°C`} icon="pulse" /><DeviceStat label="Status" value={d.driver === 'LAN' ? fresh ? t?.deviceState ?? 'UNAVAILABLE' : 'STALE' : `SIMULATED · ${t?.deviceState ?? 'UNAVAILABLE'}`} badge /><DeviceStat label="Progress" value={t?.progress == null ? 'UNAVAILABLE' : `${t.progress}%`} progress={t?.progress} /></div><div className="tc-device-meta"><Meta label="Serial Number" value={d.serial} mono /><Meta label="Model" value={d.model} /><Meta label="IP Address" value={d.lanIp} mono /><Meta label="Device ID" value={d.id} mono /><Meta label="Gateway" value={d.gatewayOnline ? 'Connected' : 'Offline'} status={d.gatewayOnline} /><Meta label="Connection" value={d.connection === 'ONLINE' ? 'MQTTs (LAN)' : 'Offline'} /><Meta label="Remaining" value={t?.remainingMin == null ? 'UNAVAILABLE' : `${t.remainingMin} min`} /><Meta label="Error Code" value={t?.hms ? (t.hms.length ? t.hms.map((x: any) => x.code).join(', ') : '0') : 'UNAVAILABLE'} mono /></div></div></div></Panel>
-        <Panel title={tx('diagnostics')} right={<button className="tc-text-link" onClick={() => void runDiagnostics()} disabled={diagnosticBusy}><Icon name="play" size={15} /> {diagnosticBusy ? tx('testPending') : tx('testNow')}</button>} className="tc-diagnostics">{diagnosticItems.map(([label, item]: any) => <div className="tc-diagnostic-row" key={label}><Icon name={label === tx('network') ? 'pulse' : label === tx('ftps') ? 'file' : label === tx('tlsIdentity') ? 'shield' : 'server'} /><span>{label}</span><Badge tone={item.status === 'PASS' ? 'green' : item.status === 'FAIL' ? 'red' : 'neutral'}>{item.status}</Badge><small>{item.detail}</small></div>)}{data.diagnostics.errorCode && <code>{data.diagnostics.errorCode}</code>}{diagnosticError && <div className="tc-error-line">{diagnosticError}</div>}</Panel>
+    <div className="tc-device-breadcrumb"><Link to="/tech/devices">{tx('breadcrumbDevices')}</Link><span>/</span><b>{d.name}</b></div>
+    <div className="tc-console-device-header">
+      <img src="/assets/p2s-product.png" alt="Bambu Lab P2S" />
+      <div className="tc-console-device-title"><h1>{modelName}</h1><div><span className={cls('tc-live-indicator', live && 'online')} />{live ? tx('online') : d.stale ? tx('stale') : tx('offline')}<span className="tc-device-id">{d.name} · SN: {d.serial}</span></div></div>
+      <div className="tc-device-actions">
+        <div className="tc-device-more-wrap"><button className="tc-device-action icon-only-action" aria-label={tx('more')} title={tx('more')} aria-expanded={moreOpen} onClick={() => setMoreOpen((value) => !value)}>···</button>{moreOpen && <div className="tc-device-more-menu"><button onClick={() => { void navigator.clipboard?.writeText(d.serial); setMoreOpen(false); }}>{tx('copySerial')}</button><button onClick={() => { void navigator.clipboard?.writeText(d.lanIp ?? ''); setMoreOpen(false); }}>{tx('copyIp')}</button></div>}</div>
+        <button className="tc-device-action" onClick={() => void runDiagnostics()} disabled={diagnosticBusy}><Icon name="play" size={16} />{diagnosticBusy ? tx('testPending') : tx('testConnection')}</button>
+        <button className="tc-device-action dark" onClick={() => setTab('settings')}><Icon name="settings" size={17} />{tx('configure')}</button>
       </div>
-      <div className="tc-device-lower"><Panel title="Command Center" subtitle="Verified low-risk commands over the store Gateway." className="tc-command-center"><div className="tc-command-buttons"><button className="tc-button" disabled={!idle || pending} onClick={() => void setLight('on')}><Icon name="lamp" /> Light On</button><button className="tc-button" disabled={!idle || pending} onClick={() => void setLight('off')}><Icon name="lamp" /> Light Off</button><button className="tc-button" onClick={reload} disabled={pending}><Icon name="refresh" /> Refresh</button></div>{(!idle) && <p className="tc-disabled-note">Light commands require fresh telemetry and an idle printer.</p>}<div className="tc-disabled-command"><button disabled><Icon name="play" /> Start Print <Icon name="lock" size={14} /></button><span>Disabled · not available in the technical console</span></div><div className="tc-disabled-command"><button disabled>Move Axis <Icon name="lock" size={14} /></button><span>Disabled · motion control is not implemented</span></div>{commandError && <div className="tc-error-line">{commandError}</div>}{command && <div className="tc-command-result"><b>Latest command</b><Badge tone={command.telemetryConfirmed ? 'green' : command.status === 'FAILED' ? 'red' : 'amber'}>{command.telemetryConfirmed ? 'Telemetry confirmed' : command.status}</Badge><small>{command.id} · Publish ACK: {command.acked_at ? 'received' : 'pending'} · Telemetry: {command.telemetryConfirmed ? 'confirmed' : 'pending'}</small></div>}{notice && <div>{notice}</div>}</Panel>
-        <Panel title="Printer Configuration" className="tc-config"><Meta label="Material Profile" value="Not configured" /><Meta label="Nozzle Size" value="Not configured" /><Meta label="Last Maintenance" value="Unavailable" /><Meta label="Firmware Version" value={t?.firmware ?? 'Unavailable'} /><div className="tc-safety-note"><Icon name="warning" /> Safety notes are not configured for this printer.</div></Panel></div>
-      <Panel title="Live Event Log" subtitle="Gateway commands, ACK status, and real telemetry updates."><div className="tc-table-scroll"><table className="tc-table"><thead><tr><th>Time</th><th>ACK</th><th>Event Type</th><th>Message</th></tr></thead><tbody>{data.events?.map((x: any, i: number) => <tr key={`${x.time}-${i}`}><td className="mono">{fmtDate(x.time)}</td><td><Badge tone={x.status === 'ACKED' ? 'green' : x.status === 'FAILED' ? 'red' : 'amber'}>{x.status}</Badge></td><td>{x.event}</td><td>{x.message}</td></tr>)}</tbody></table>{!data.events?.length && <div className="tc-empty-small">No recent device events.</div>}</div></Panel>
-    </>}
-    {tab === 'Diagnostics' && <Panel title="Connection Diagnostics" subtitle="Only checks backed by the currently reported Gateway/device data are marked PASS.">{diagnosticItems.map(([label, item]: any) => <div className="tc-diagnostic-row" key={label}><Icon name="pulse" /><span>{label}</span><Badge tone={item.status === 'PASS' ? 'green' : 'neutral'}>{item.status}</Badge><small>{item.detail}</small></div>)}</Panel>}
-    {tab === 'Commands' && <Panel title="Command History" subtitle="Only the verified chamber light command is available."><DeviceCommandTable commands={data.commands} /></Panel>}
-    {tab === 'Logs' && <Panel title="Device Logs" subtitle="Recent Gateway command records and telemetry reports."><DeviceCommandTable commands={data.commands} /></Panel>}
-    {tab === 'Settings' && <Panel title="Printer Settings" subtitle="Read-only device configuration."><div className="tc-empty-small">Device configuration changes are not supported in this console.</div></Panel>}
+    </div>
+    <div className="tc-console-tabs" role="tablist" aria-label={tx('deviceSections')}>{tabs.map(([key, label]) => <button role="tab" aria-selected={tab === key} key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{label}</button>)}</div>
+
+    {tab === 'control' && <div className="tc-control-layout">
+      <div className="tc-control-primary">
+        <Panel title={tx('camera')} className="tc-console-panel camera-status-panel"><div className="tc-camera-status-layout">
+          <div className="tc-camera-frame" aria-label={tx('cameraNotConnected')}><div className="tc-camera-empty"><Icon name="camera" size={32} /><b>{tx('cameraNotConnected')}</b><span>{tx('cameraUnavailable')}</span></div><button className="tc-camera-fullscreen" type="button" disabled aria-label={tx('cameraUnavailable')} title={tx('cameraUnavailable')}><Icon name="expand" size={19} /></button></div>
+          <div className="tc-core-controls">
+            <div className={cls('tc-printer-state-banner', live && ['IDLE','FINISH'].includes(deviceState) && 'ready')}><Icon name="check" size={31} /><div><b>{live ? (['IDLE','FINISH'].includes(deviceState) ? tx('deviceIdle') : (t?.deviceState ?? tx('unknown'))) : tx('unknown')}</b><span>{live ? (['IDLE','FINISH'].includes(deviceState) ? tx('deviceReady') : tx('telemetry') + ' · ' + tx('realtime')) : d.stale ? tx('stale') : tx('offline')}</span></div></div>
+            <div className="tc-temperature-row"><div><span><Icon name="thermometer" />{tx('nozzleTemp')}</span><b>{typeof t?.nozzle === 'number' ? <>{fmtNumber(t.nozzle)}<small> °C</small></> : '—'}</b></div><div><span><Icon name="thermometer" />{tx('bedTemp')}</span><b>{typeof t?.bed === 'number' ? <>{fmtNumber(t.bed)}<small> °C</small></> : '—'}</b></div></div>
+            <div className="tc-switch-row">
+              <ControlSwitch label={tx('chamberLight')} icon="lamp" checked={t?.chamberLight === 'on'} known={knownLight} disabled={!idle || pending} pending={pending} onChange={(checked) => void setLight(checked ? 'on' : 'off')} />
+              <ControlSwitch label={tx('partFan')} icon="fan" disabled known={false} />
+              <ControlSwitch label={tx('auxiliaryFan')} icon="fan" disabled known={false} />
+            </div>
+            {!idle && <p className="tc-control-hint">{tx('controlRequiresFreshIdle')}</p>}
+            {idle && !knownLight && <p className="tc-control-hint">{tx('lightUnknown')}</p>}
+            {commandError && <div className="tc-control-error" role="alert">{commandError}</div>}
+            {command && <div className={cls('tc-command-feedback', command.telemetryConfirmed && 'confirmed', command.status === 'FAILED' && 'failed')} role="status"><span className="tc-live-indicator" /><b>{command.telemetryConfirmed ? tx('commandConfirmed') : command.status === 'FAILED' ? tx('commandFailed') : command.confirmationTimedOut ? tx('resultUnconfirmed') : pending ? tx('commandPending') : tx('resultUnconfirmed')}</b><small>{command.id} · ACK {command.acked_at ? tx('received') : tx('pending')} · {tx('telemetry')} {command.telemetryConfirmed ? tx('verified') : tx('pending')}</small></div>}
+          </div>
+        </div></Panel>
+        <CurrentPrintTask active={taskActive} live={live} telemetry={t} occupied={!!d.taskOccupied} tx={tx} />
+      </div>
+      <div className="tc-control-secondary">
+        <AMSPanel ams={t?.ams} live={live} tx={tx} />
+        <ConnectionStatus live={live} gatewayOnline={!!d.gatewayOnline} stale={!!d.stale} lastSeen={lastSeen} diagnostics={currentDiag} tx={tx} />
+      </div>
+    </div>}
+    {tab === 'tasks' && <CurrentPrintTask active={taskActive} live={live} telemetry={t} occupied={!!d.taskOccupied} tx={tx} expanded />}
+    {tab === 'diagnostics' && <Panel title={tx('connectionDiagnostics')} subtitle={tx('diagnosticsCurrentOnly')} right={<button className="tc-text-link" onClick={() => void runDiagnostics()} disabled={diagnosticBusy}><Icon name="play" size={15} /> {diagnosticBusy ? tx('testPending') : tx('testNow')}</button>}>{diagnosticItems.map(([label, item]: any) => <div className="tc-diagnostic-row" key={label}><Icon name={label === tx('network') ? 'pulse' : label === tx('ftps') ? 'file' : label === tx('tlsCertificate') ? 'shield' : 'server'} /><span>{label}</span><Badge tone={item.status === 'PASS' ? 'green' : item.status === 'FAIL' ? 'red' : item.status === 'STALE' ? 'amber' : 'neutral'}>{item.status}</Badge><small>{item.detail}</small></div>)}{data.diagnostics.errorCode && <code className="tc-diagnostic-error">{data.diagnostics.errorCode}</code>}{diagnosticError && <div className="tc-error-line">{diagnosticError}</div>}</Panel>}
+    {tab === 'logs' && <Panel title={tx('deviceLogs')} subtitle={tx('deviceLogsSubtitle')}><div className="tc-table-scroll"><table className="tc-table"><thead><tr><th>{tx('time')}</th><th>{tx('ack')}</th><th>{tx('eventType')}</th><th>{tx('message')}</th></tr></thead><tbody>{data.events?.map((x: any, i: number) => <tr key={`${x.time}-${i}`}><td className="mono">{fmtDate(x.time)}</td><td><Badge tone={x.status === 'ACKED' || x.status === 'DONE' ? 'green' : x.status === 'FAILED' ? 'red' : 'amber'}>{x.status}</Badge></td><td>{x.event}</td><td>{x.message}</td></tr>)}</tbody></table>{!data.events?.length && <div className="tc-empty-small">{tx('noDeviceEvents')}</div>}</div></Panel>}
+    {tab === 'settings' && <Panel title={tx('printerSettings')} subtitle={tx('settingsReadOnly')}><div className="tc-settings-list"><Meta label={tx('serial')} value={d.serial} mono /><Meta label={tx('lanIp')} value={d.lanIp} mono /><Meta label={tx('gateway')} value={d.gatewayOnline ? tx('connected') : tx('disconnected')} status={!!d.gatewayOnline} /><Meta label={tx('firmware')} value={t?.firmware} /><Meta label={tx('materialProfile')} value={tx('notConfigured')} /><Meta label={tx('nozzleSize')} value={tx('notConfigured')} /></div></Panel>}
   </>;
 }
+
+function ControlSwitch({ label, icon, checked = false, known = false, disabled = false, pending = false, onChange }: { label: string; icon: string; checked?: boolean; known?: boolean; disabled?: boolean; pending?: boolean; onChange?: (checked: boolean) => void }) {
+  return <label className={cls('tc-control-switch', checked && 'is-on', disabled && 'is-disabled')}><span className="tc-control-icon"><Icon name={icon} size={20} /></span><span className="tc-control-label">{label}<small>{known ? (checked ? 'ON' : 'OFF') : 'UNAVAILABLE'}</small></span><input type="checkbox" role="switch" checked={checked} disabled={disabled || !known || pending} onChange={(event) => onChange?.(event.target.checked)} aria-label={label} />{pending && <span className="tc-switch-pending" aria-hidden="true" />}</label>;
+}
+
+function CurrentPrintTask({ active, live, telemetry, occupied, tx, expanded = false }: { active: boolean; live: boolean; telemetry: any; occupied: boolean; tx: TFunction<'tech'>; expanded?: boolean }) {
+  const state = String(telemetry?.deviceState ?? '').toUpperCase();
+  const progress = typeof telemetry?.progress === 'number' ? Math.min(100, Math.max(0, telemetry.progress)) : null;
+  return <Panel title={tx('currentPrintTask')} className={cls('tc-console-panel tc-current-task', expanded && 'expanded-task')}>
+    {!live ? <div className="tc-task-empty"><Icon name="file" size={27} /><div><b>{tx('unknown')}</b><span>{tx('offline')} · {tx('telemetry')} {tx('unavailable')}</span></div></div> : !active ? <div className="tc-task-empty"><Icon name="file" size={27} /><div><b>{tx('noPrintTask')}</b><span>{tx('queueEmpty')}</span></div><div className="tc-task-actions"><button disabled><Icon name="pause" size={16} />{tx('pause')}</button><button disabled><Icon name="play" size={16} />{tx('resume')}</button><button disabled><Icon name="stop" size={16} />{tx('stop')}</button></div></div> : <div className="tc-task-active"><div className="tc-task-summary"><b>{telemetry?.jobName || tx('taskNameUnavailable')}</b><Badge tone={state === 'PAUSE' || state === 'PAUSED' ? 'amber' : 'green'}>{state || tx('unknown')}</Badge>{occupied && <small>{tx('platformTask')}</small>}</div><div className="tc-task-progress"><div><span>{tx('progress')}</span><b>{progress == null ? '—' : `${progress}%`}</b></div><div className="tc-progress-track"><i style={{ width: progress == null ? '0%' : `${progress}%` }} /></div><span>{telemetry?.remainingMin == null ? `${tx('remainingTime')}: —` : `${tx('remainingTime')}: ${fmtNumber(telemetry.remainingMin)} ${tx('minutes')}`}</span></div><div className="tc-task-actions"><button disabled><Icon name="pause" size={16} />{tx('pause')}</button><button disabled><Icon name="play" size={16} />{tx('resume')}</button><button disabled><Icon name="stop" size={16} />{tx('stop')}</button></div><p className="tc-control-hint">{tx('taskControlUnavailable')}</p></div>}
+  </Panel>;
+}
+
+function AMSPanel({ ams, live, tx }: { ams: any[] | null | undefined; live: boolean; tx: TFunction<'tech'> }) {
+  const trays = Array.isArray(ams) ? ams : [];
+  return <Panel title={tx('ams')} className="tc-console-panel tc-ams-panel"><div className="tc-ams-slots">{[0,1,2,3].map((slot) => {
+    const tray = live ? trays.find((item) => Number(item.slot) === slot) : null;
+    const color = typeof tray?.hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(tray.hex) ? tray.hex : null;
+    return <div className="tc-ams-slot" key={slot}><b>A{slot + 1}</b><div className={cls('tc-spool', color && 'loaded')}><span style={color ? { '--spool-color': color } as React.CSSProperties : undefined} /></div><span className="tc-ams-material">{tray?.material || tx('unread')}</span><small>{typeof tray?.remain === 'number' && tray.remain >= 0 ? `${fmtNumber(tray.remain)}%` : '—'}</small></div>;
+  })}</div>{(!live || !trays.length) && <p className="tc-ams-note">{live ? tx('amsNotRead') : tx('deviceOffline')}</p>}</Panel>;
+}
+
+function ConnectionStatus({ live, gatewayOnline, stale, lastSeen, diagnostics, tx }: { live: boolean; gatewayOnline: boolean; stale: boolean; lastSeen: number | null; diagnostics: any; tx: TFunction<'tech'> }) {
+  const rows = [
+    { label: tx('gatewayConnection'), state: gatewayOnline ? 'PASS' : 'FAIL', value: gatewayOnline ? tx('connected') : tx('disconnected') },
+    { label: tx('mqttConnection'), state: live && diagnostics?.mqttAuth === 'PASS' && diagnostics?.subscribe === 'PASS' ? 'PASS' : 'FAIL', value: live && diagnostics?.mqttAuth === 'PASS' && diagnostics?.subscribe === 'PASS' ? tx('connected') : tx('disconnected') },
+    { label: tx('tlsCertificate'), state: live && diagnostics?.tls === 'PASS' && diagnostics?.identity === 'PASS' ? 'PASS' : 'NOT TESTED', value: live && diagnostics?.tls === 'PASS' && diagnostics?.identity === 'PASS' ? tx('verified') : tx('notTested') },
+    { label: tx('telemetry'), state: live ? 'PASS' : stale ? 'STALE' : 'FAIL', value: live ? tx('realtime') : stale ? tx('stale') : tx('unavailable') },
+  ];
+  return <Panel title={tx('deviceStatus')} className="tc-console-panel tc-connection-panel"><div className="tc-connection-rows">{rows.map((row) => <div className="tc-connection-row" key={row.label}><span className={cls('tc-state-dot', row.state === 'PASS' && 'pass', row.state === 'FAIL' && 'fail', row.state === 'STALE' && 'stale')} /><span>{row.label}</span><b>{row.value}</b></div>)}</div><div className="tc-connection-last-seen"><span>{tx('lastTelemetry')}</span><b>{live && lastSeen != null ? tx('secondsAgo', { count: lastSeen }) : stale ? tx('stale') : tx('unavailable')}</b></div></Panel>;
+}
+
 function PrinterIllustration() { return <img src="/assets/p2s-product.png" alt="Bambu Lab P2S printer product illustration" />; }
 function DeviceStat({ label, value, icon, badge, progress }: { label: string; value: string; icon?: string; badge?: boolean; progress?: number }) { return <div className="tc-device-stat"><span>{icon && <Icon name={icon} size={14} />}{label}</span>{badge ? <Badge tone="green">{value}</Badge> : <b>{value}</b>}{progress != null && <div className="tc-progress"><i style={{ width: `${Math.max(0, Math.min(100, progress))}%` }} /></div>}{!badge && progress == null && <Spark values={[]} />}</div>; }
 function Meta({ label, value, mono, status }: { label: string; value?: string | null; mono?: boolean; status?: boolean }) { return <div className="tc-meta"><span>{label}</span><b className={cls(mono && 'mono', status !== undefined && (status ? 'good-text' : 'muted-text'))}>{value || 'UNAVAILABLE'}</b></div>; }

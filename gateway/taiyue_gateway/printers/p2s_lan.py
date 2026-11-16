@@ -105,6 +105,17 @@ class P2SLan(PrinterDriver):
         self._diag_error = None
         self._fingerprint = None
 
+    def telemetry(self) -> dict:
+        data = super().telemetry()
+        data['connectionDiagnostics'] = {
+            'network': self._diag.get('network', 'NOT_TESTED'),
+            'tls': self._diag.get('tls', 'NOT_TESTED'),
+            'identity': self._diag.get('identity', 'NOT_TESTED'),
+            'mqttAuth': self._diag.get('mqttAuth', 'NOT_TESTED'),
+            'subscribe': self._diag.get('subscribe', 'NOT_TESTED'),
+        }
+        return data
+
     # ---- 证书指纹固定 ----
     def _check_fp(self, der: bytes):
         fp = hashlib.sha256(der).hexdigest()

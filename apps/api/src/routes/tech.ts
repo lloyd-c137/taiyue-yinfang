@@ -198,9 +198,10 @@ function printerView(row: any, gateway: boolean) {
     lastTelemetryAt: row.last_telemetry_at, gatewayOnline: gateway, taskOccupied: !!row.current_task_id,
     gatewayId: row.gateway_id, connectionStatus: row.connection_status ?? 'NOT_TESTED', activationLevel: row.activation_level ?? 'UNVERIFIED',
     lastConnectionTestAt: row.last_connection_test_at, lastConnectionError: row.last_connection_error,
-    telemetry: fresh ? { deviceState: telemetry.gcodeState ?? null, progress: telemetry.progress ?? null, nozzle: telemetry.nozzle ?? null,
+    telemetry: fresh && gateway && row.status !== 'OFFLINE' ? { deviceState: telemetry.gcodeState ?? null, jobName: telemetry.jobName ?? null, progress: telemetry.progress ?? null, nozzle: telemetry.nozzle ?? null,
       bed: telemetry.bed ?? null, remainingMin: telemetry.remainingMin ?? null, firmware: telemetry.firmware ?? null,
-      chamberLight: telemetry.chamberLight ?? null, hms: telemetry.hms ?? [] } : null,
+      chamberLight: telemetry.chamberLight ?? null, ams: Array.isArray(telemetry.ams) && telemetry.ams.length ? telemetry.ams : null,
+      connectionDiagnostics: telemetry.connectionDiagnostics ?? null, hms: telemetry.hms ?? [] } : null,
   };
 }
 
