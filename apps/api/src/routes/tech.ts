@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { Env, ApiError, all, auditStmt, id, now, one, stmt, sameOriginRequest } from '../lib/core';
+import { Env, ApiError, all, auditStmt, id, now, one, stmt, sameOriginRequest, writeDiagnosticLog } from '../lib/core';
 import { b64, randomToken, sha256Hex, verifyPassword, encrypt, hmacHex, unb64 } from '../lib/crypto';
 import { hubCall, kick } from '../lib/hub';
 
@@ -102,6 +102,42 @@ tech.post('/auth/logout', async (c) => {
   return c.json({ ok: true });
 });
 tech.use('*', requireTech);
+
+tech.get('/logs', async (c) => {
+  const level = c.req.query('level') ?? 'WARN';
+  const service = (c.req.query('service') ?? '').slice(0, 40);
+  const query = (c.req.query('q') ?? '').trim().slice(0, 120);
+  const page = Math.max(1, Math.min(10_000, Number(c.req.query('page') ?? 1) || 1));
+  const perPage = Math.max(10, Math.min(100, Number(c.req.query('perPage') ?? 50) || 50));
+  if (!['ALL', 'DEBUG', 'INFO', 'WARN', 'ERROR'].includes(level)) return jsonError(400, 'BAD_LOG_FILTER', '日志级别筛选无效');
+  const conditions: string[] = [];
+  const args: unknown[] = [];
+  if (level !== 'ALL') { conditions.push("level IN ('ERROR','WARN')"); if (level === 'ERROR') conditions[0] = "level='ERROR'"; else if (level === 'INFO') conditions[0] = "level IN ('ERROR','WARN','INFO')"; else if (level === 'DEBUG') conditions[0] = '1=1'; }
+  if (service) { conditions.push('service=?'); args.push(service); }
+  if (query) {
+    const pattern = `%${query.replace(/[\\%_]/g, '\\$&')}%`;
+    conditions.push("(event LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\' OR request_id LIKE ? ESCAPE '\\' OR error_code LIKE ? ESCAPE '\\' OR message LIKE ? ESCAPE '\\' OR context_json LIKE ? ESCAPE '\\')");
+    args.push(pattern, pattern, pattern, pattern, pattern, pattern);
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const [total, rows] = await Promise.all([
+    one<{ total: number }>(c.env.DB, `SELECT COUNT(*) AS total FROM app_logs ${where}`, ...args),
+    all<any>(c.env.DB, `SELECT id,level,service,event,request_id AS requestId,actor_id AS actorId,method,path,status,duration_ms AS durationMs,error_code AS errorCode,message,context_json AS contextJson,created_at AS createdAt FROM app_logs ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`, ...args, perPage, (page - 1) * perPage),
+  ]);
+  return c.json({ rows: rows.map((row) => { let context = {}; try { context = JSON.parse(row.contextJson || '{}'); } catch { context = {}; } return { ...row, context }; }), total: Number(total?.total ?? 0), page, perPage });
+});
+
+tech.post('/logs/client', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  let body: any;
+  try { body = await c.req.json(); } catch { return jsonError(400, 'BAD_JSON', '日志格式不正确'); }
+  if (!body || !['error', 'rejection'].includes(body.kind) || typeof body.message !== 'string' || body.message.length > 1500 || typeof body.stack !== 'string' || body.stack.length > 5000 || typeof body.source !== 'string' || body.source.length > 240) return jsonError(400, 'BAD_CLIENT_LOG', '客户端日志格式不正确');
+  const actor = c.get('techOwner');
+  const recent = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM app_logs WHERE actor_id=? AND event LIKE 'client.%' AND created_at >= ?", actor.id, new Date(Date.now() - 5 * 60_000).toISOString());
+  if (Number(recent?.n ?? 0) >= 30) return c.json({ ok: false, code: 'RATE_LIMITED' }, 429);
+  await writeDiagnosticLog(c.env.DB, { level: 'ERROR', service: 'web', event: `client.unhandled_${body.kind}`, actorId: `tech:${actor.id}`, message: body.message, context: { stack: body.stack, source: body.source, line: Number.isInteger(body.line) ? body.line : null, column: Number.isInteger(body.column) ? body.column : null } });
+  return c.json({ ok: true });
+});
 
 async function sealGatewayCredential(publicKeyB64Url: string, bundle: unknown) {
   if (!/^[A-Za-z0-9_-]{300,1000}$/.test(publicKeyB64Url)) throw new ApiError(400, 'CONNECTOR_KEY_INVALID', '本机 Connector 密钥无效');
@@ -207,9 +243,18 @@ function printerView(row: any, gateway: boolean) {
     lastTelemetryAt: row.last_telemetry_at, gatewayOnline: gateway, taskOccupied: !!row.current_task_id,
     gatewayId: row.gateway_id, connectionStatus: row.connection_status ?? 'NOT_TESTED', activationLevel: row.activation_level ?? 'UNVERIFIED',
     lastConnectionTestAt: row.last_connection_test_at, lastConnectionError: row.last_connection_error,
-    telemetry: fresh && gateway && row.status !== 'OFFLINE' ? { deviceState: telemetry.gcodeState ?? null, jobName: telemetry.jobName ?? null, progress: telemetry.progress ?? null, nozzle: telemetry.nozzle ?? null,
-      bed: telemetry.bed ?? null, remainingMin: telemetry.remainingMin ?? null, firmware: telemetry.firmware ?? null,
-      chamberLight: telemetry.chamberLight ?? null, ams: Array.isArray(telemetry.ams) && telemetry.ams.length ? telemetry.ams : null,
+    telemetry: fresh && gateway && row.status !== 'OFFLINE' ? { deviceState: telemetry.gcodeState ?? null, jobName: telemetry.jobName ?? null, gcodeFile: telemetry.gcodeFile ?? null,
+      progress: telemetry.progress ?? null, layer: telemetry.layer ?? null, totalLayers: telemetry.totalLayers ?? null,
+      currentStage: telemetry.currentStage ?? null, nozzle: telemetry.nozzle ?? null, nozzleTarget: telemetry.nozzleTarget ?? null,
+      bed: telemetry.bed ?? null, bedTarget: telemetry.bedTarget ?? null, chamberTemperature: telemetry.chamberTemperature ?? null,
+      remainingMin: telemetry.remainingMin ?? null, firmware: telemetry.firmware ?? null, speedLevel: telemetry.speedLevel ?? null,
+      speedMultiplier: telemetry.speedMultiplier ?? null, partFanSpeed: telemetry.partFanSpeed ?? null,
+      auxiliaryFanSpeed: telemetry.auxiliaryFanSpeed ?? null, chamberFanSpeed: telemetry.chamberFanSpeed ?? null,
+      airduct: telemetry.airduct ?? null, chamberLight: telemetry.chamberLight ?? null,
+      ams: Array.isArray(telemetry.ams) && telemetry.ams.length ? telemetry.ams : null,
+      amsDevices: Array.isArray(telemetry.amsDevices) ? telemetry.amsDevices : [], externalSpool: telemetry.externalSpool ?? null,
+      wifiSignal: telemetry.wifiSignal ?? null, cameraAvailable: telemetry.cameraAvailable === true, functions: telemetry.functions ?? null,
+      sdcard: telemetry.sdcard ?? null, fieldMeta: telemetry.fieldMeta ?? {}, source: telemetry.source ?? null,
       connectionDiagnostics: telemetry.connectionDiagnostics ?? null, hms: telemetry.hms ?? [] } : null,
   };
 }
@@ -473,8 +518,11 @@ tech.get('/commands/:id', async (c) => {
   const telemetry = printer?.telemetry_json ? JSON.parse(printer.telemetry_json) : {};
   const requested = await one<any>(c.env.DB, 'SELECT payload_json FROM gateway_commands WHERE id=?', command.id);
   const value = JSON.parse(requested?.payload_json ?? '{}').value;
-  const telemetryConfirmed = !!command.acked_at && !!printer?.last_telemetry_at && Date.parse(printer.last_telemetry_at) >= Date.parse(command.acked_at) && telemetry.chamberLight === value;
-  return c.json({ ...command, telemetryConfirmed, currentLight: telemetry.chamberLight ?? null });
+  const gatewayResponded = !!command.acked_at;
+  const deviceAcknowledged = ['ACKED', 'DONE'].includes(command.status);
+  const deviceRejected = command.error === 'DEVICE_REJECTED_COMMAND';
+  const telemetryConfirmed = deviceAcknowledged && gatewayResponded && !!printer?.last_telemetry_at && Date.parse(printer.last_telemetry_at) >= Date.parse(command.acked_at) && telemetry.chamberLight === value;
+  return c.json({ ...command, gatewayResponded, deviceAcknowledged, deviceRejected, telemetryConfirmed, currentLight: telemetry.chamberLight ?? null });
 });
 
 tech.post('/devices/:id/light', async (c) => {
@@ -490,7 +538,9 @@ tech.post('/devices/:id/light', async (c) => {
   const online = await assignedGatewayOnline(c.env.DB, row.gateway_id);
   const tel = row.telemetry_json ? JSON.parse(row.telemetry_json) : {};
   if (!online || !seen || row.status === 'OFFLINE') throw new ApiError(409, 'DEVICE_OFFLINE', '设备或遥测已离线/过期');
-  if (row.current_task_id || !['IDLE', 'FINISH'].includes(String(tel.gcodeState ?? '').toUpperCase())) throw new ApiError(409, 'PRINTER_BUSY', '打印机正在工作，灯光控制已拒绝');
+  // FAILED is a terminal print-job state in Bambu telemetry, not a network state.
+  // Keep the independent platform task lock so a failed/unknown live job cannot bypass safety.
+  if (row.current_task_id || !['IDLE', 'FINISH', 'FAILED'].includes(String(tel.gcodeState ?? '').toUpperCase())) throw new ApiError(409, 'PRINTER_BUSY', '打印机正在工作，灯光控制已拒绝');
   const actor = c.get('techOwner');
   const dedupe = `tech-light:${actor.id}:${idempotency}`;
   const duplicate = await one<any>(c.env.DB, 'SELECT id,status FROM gateway_commands WHERE dedupe_key=?', dedupe);
@@ -509,6 +559,96 @@ tech.post('/devices/:id/light', async (c) => {
   c.executionCtx.waitUntil(kick(c.env, row.store_id));
   c.executionCtx.waitUntil(hubCall(c.env, row.store_id, '/notify', { roles: ['ADMIN'], keys: ['printers'] }).catch(() => undefined));
   return c.json({ id: commandId, status: 'PENDING', createdAt: timestamp }, 202);
+});
+
+const safePrinterUploadName = (value: string) => value.length <= 180 && /\.(?:gcode\.3mf|3mf|stl)$/i.test(value) && !value.includes('..') && !/[\\/:\0-\x1f\x7f]/.test(value);
+function remotePrinterFileName(operationId: string, original: string) {
+  const extension = original.match(/(\.gcode\.3mf|\.3mf|\.stl)$/i)?.[0].toLowerCase();
+  if (!extension) throw new ApiError(400, 'INVALID_FILE_NAME', '不支持的文件扩展名');
+  const stem = original.slice(0, -extension.length).normalize('NFKD').replace(/[^A-Za-z0-9._ -]/g, '_').replace(/\.{2,}/g, '_').replace(/^[-_. ]+|[-_. ]+$/g, '').slice(0, 54) || 'model';
+  return `ty-${operationId.slice(-8)}-${stem}${extension}`;
+}
+
+async function queuePrinterFileOperation(c: any, printerId: string, kind: 'LIST' | 'UPLOAD', options: { fileName?: string; objectKey?: string; size?: number; sha256?: string } = {}) {
+  const row = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', printerId, c.env.STORE_ID);
+  if (!row) throw new ApiError(404, 'NOT_FOUND', '找不到这台打印机');
+  if (row.driver !== 'LAN' || row.model !== 'Bambu Lab P2S') throw new ApiError(409, 'P2S_UNSUPPORTED', '文件操作只支持已接入的 Bambu Lab P2S');
+  const gatewayOnline = await assignedGatewayOnline(c.env.DB, row.gateway_id);
+  const telemetryFresh = !!row.last_telemetry_at && Date.now() - Date.parse(row.last_telemetry_at) <= MAX_AGE_MS;
+  if (!gatewayOnline || !telemetryFresh || row.connection_status !== 'CONNECTED') throw new ApiError(409, 'P2S_NOT_CONNECTED', '需要在线 Gateway 和新鲜设备遥测');
+  const ftpsTest = await one<any>(c.env.DB, `SELECT completed_at FROM printer_connection_tests WHERE printer_id=? AND gateway_id=? AND status='PASS' AND ftps_result='PASS' ORDER BY completed_at DESC LIMIT 1`, row.id, row.gateway_id);
+  if (!ftpsTest?.completed_at || Date.now() - Date.parse(ftpsTest.completed_at) > 5 * 60_000) throw new ApiError(409, 'P2S_FTPS_NOT_VERIFIED', '需要在 5 分钟内完成 FTPS 只读连接验证');
+  const active = await one<any>(c.env.DB, `SELECT id FROM printer_file_operations WHERE printer_id=? AND status IN ('QUEUED','RUNNING') LIMIT 1`, row.id);
+  if (active) throw new ApiError(409, 'FILE_OPERATION_BUSY', '该设备已有文件操作正在执行');
+  const operationId = id(), timestamp = now(), actor = c.get('techOwner');
+  await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT INTO printer_file_operations (id,printer_id,gateway_id,actor_id,kind,status,file_name,object_key,expected_size,expected_sha256,progress_total,created_at,updated_at)
+      VALUES (?,?,?,?,?,'QUEUED',?,?,?,?,?,?,?)`).bind(operationId, row.id, row.gateway_id, actor.id, kind, options.fileName ?? null, options.objectKey ?? null, options.size ?? null, options.sha256 ?? null, options.size ?? 0, timestamp, timestamp),
+    c.env.DB.prepare(`INSERT INTO gateway_commands (id,type,payload_json,printer_id,dedupe_key,created_at)
+      VALUES (?,?,?,?,?,?)`).bind(operationId, kind === 'LIST' ? 'printer.files.list' : 'printer.file.upload', JSON.stringify({ operationId, printerId: row.id, ...(options.fileName ? { fileName: options.fileName } : {}), ...(options.objectKey ? { objectKey: options.objectKey } : {}), ...(options.size ? { size: options.size } : {}), ...(options.sha256 ? { sha256: options.sha256 } : {}) }), row.id, `printer-file:${row.id}:${operationId}`, timestamp),
+    auditStmt(c.env.DB, `tech:${actor.id}`, kind === 'LIST' ? 'printer.files.list.requested' : 'printer.file.upload.requested', 'printer', row.id, { operationId, fileName: options.fileName ?? null, size: options.size ?? null }),
+  ]);
+  c.executionCtx.waitUntil(kick(c.env, row.store_id));
+  c.executionCtx.waitUntil(hubCall(c.env, row.store_id, '/notify', { roles: ['ADMIN'], keys: [`printer:${row.id}`] }).catch(() => undefined));
+  return { operationId, row };
+}
+
+tech.post('/devices/:id/files/list', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const queued = await queuePrinterFileOperation(c, c.req.param('id'), 'LIST');
+  return c.json({ id: queued.operationId, status: 'QUEUED' }, 202);
+});
+
+tech.post('/devices/:id/files/upload', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  let fileName = '';
+  try { fileName = decodeURIComponent(c.req.header('x-file-name') ?? ''); } catch { return jsonError(400, 'INVALID_FILE_NAME', '文件名编码无效'); }
+  const size = Number(c.req.header('x-file-size'));
+  const sha256 = (c.req.header('x-file-sha256') ?? '').toLowerCase();
+  const contentLengthHeader = c.req.header('content-length');
+  const declaredLength = contentLengthHeader ? Number(contentLengthHeader) : size;
+  if (!safePrinterUploadName(fileName)) return jsonError(400, 'INVALID_FILE_NAME', '文件名仅支持 .gcode.3mf、.3mf 或 .stl，并且不能包含路径');
+  if (!Number.isSafeInteger(size) || size < 1 || size > 90 * 1024 * 1024 || declaredLength !== size) return jsonError(413, 'INVALID_FILE_SIZE', '文件大小无效，单文件上限 90 MiB');
+  if (!/^[a-f0-9]{64}$/.test(sha256)) return jsonError(400, 'INVALID_FILE_SHA256', '缺少有效的文件 SHA-256');
+  const printerId = c.req.param('id'), operationId = id();
+  const row = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', printerId, c.env.STORE_ID);
+  if (!row) throw new ApiError(404, 'NOT_FOUND', '找不到这台打印机');
+  if (row.driver !== 'LAN' || row.model !== 'Bambu Lab P2S') throw new ApiError(409, 'P2S_UNSUPPORTED', '文件操作只支持已接入的 Bambu Lab P2S');
+  const gatewayOnline = await assignedGatewayOnline(c.env.DB, row.gateway_id);
+  const telemetryFresh = !!row.last_telemetry_at && Date.now() - Date.parse(row.last_telemetry_at) <= MAX_AGE_MS;
+  if (!gatewayOnline || !telemetryFresh || row.connection_status !== 'CONNECTED') throw new ApiError(409, 'P2S_NOT_CONNECTED', '需要在线 Gateway 和新鲜设备遥测');
+  const active = await one<any>(c.env.DB, `SELECT id FROM printer_file_operations WHERE printer_id=? AND status IN ('QUEUED','RUNNING') LIMIT 1`, row.id);
+  if (active) throw new ApiError(409, 'FILE_OPERATION_BUSY', '该设备已有文件操作正在执行');
+  if (!c.req.raw.body) throw new ApiError(400, 'FILE_BODY_REQUIRED', '文件内容为空');
+  const objectKey = `printer-uploads/${row.id}/${operationId}/payload`;
+  const object = await c.env.FILES.put(objectKey, c.req.raw.body, { httpMetadata: { contentType: 'application/octet-stream' }, customMetadata: { sha256, originalName: fileName } });
+  if (object.size !== size) { await c.env.FILES.delete(objectKey); return jsonError(400, 'FILE_SIZE_MISMATCH', '上传字节数与声明大小不一致'); }
+  const remoteName = remotePrinterFileName(operationId, fileName);
+  try {
+    const actor = c.get('techOwner'), timestamp = now();
+    await c.env.DB.batch([
+      c.env.DB.prepare(`INSERT INTO printer_file_operations (id,printer_id,gateway_id,actor_id,kind,status,file_name,object_key,expected_size,expected_sha256,progress_total,created_at,updated_at)
+        VALUES (?,?,?,?, 'UPLOAD','QUEUED',?,?,?,?,?,?,?)`).bind(operationId, row.id, row.gateway_id, actor.id, remoteName, objectKey, size, sha256, size, timestamp, timestamp),
+      c.env.DB.prepare('INSERT INTO files (key,kind,content_type,size,sha256,created_by,created_at) VALUES (?,?,?,?,?,?,?)')
+        .bind(objectKey, 'printer_upload', 'application/octet-stream', size, sha256, `tech:${actor.id}`, timestamp),
+      c.env.DB.prepare(`INSERT INTO gateway_commands (id,type,payload_json,printer_id,dedupe_key,created_at)
+        VALUES (?,?,?,?,?,?)`).bind(operationId, 'printer.file.upload', JSON.stringify({ operationId, printerId: row.id, fileName: remoteName, objectKey, size, sha256 }), row.id, `printer-file:${row.id}:${operationId}`, timestamp),
+      auditStmt(c.env.DB, `tech:${actor.id}`, 'printer.file.upload.requested', 'printer', row.id, { operationId, fileName: remoteName, size }),
+    ]);
+  } catch (error) {
+    await c.env.FILES.delete(objectKey);
+    throw error;
+  }
+  c.executionCtx.waitUntil(kick(c.env, row.store_id));
+  c.executionCtx.waitUntil(hubCall(c.env, row.store_id, '/notify', { roles: ['ADMIN'], keys: [`printer:${row.id}`] }).catch(() => undefined));
+  return c.json({ id: operationId, status: 'QUEUED', fileName: remoteName, size }, 202);
+});
+
+tech.get('/file-operations/:id', async (c) => {
+  const operation = await one<any>(c.env.DB, `SELECT o.* FROM printer_file_operations o JOIN printers p ON p.id=o.printer_id
+    WHERE o.id=? AND p.store_id=?`, c.req.param('id'), c.env.STORE_ID);
+  if (!operation) throw new ApiError(404, 'NOT_FOUND', '找不到文件操作');
+  return c.json({ ...operation, result: operation.result_json ? JSON.parse(operation.result_json) : null, result_json: undefined });
 });
 
 tech.get('/data/schema', async (c) => {

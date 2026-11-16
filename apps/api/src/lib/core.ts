@@ -40,6 +40,44 @@ export function sameOriginRequest(request: Request, appEnv?: string) {
 }
 export const id = () => ulid();
 
+type DiagnosticLog = {
+  level: 'DEBUG' | 'INFO' | 'WARN' | 'ERROR'; service: string; event: string;
+  requestId?: string | null; actorId?: string | null; method?: string | null;
+  path?: string | null; status?: number | null; durationMs?: number | null;
+  errorCode?: string | null; message?: string | null; context?: unknown;
+};
+
+const SECRET_KEY = /(password|passwd|access.?code|authorization|cookie|token|secret|private.?key|credential)/i;
+function redactDiagnostic(value: unknown, depth = 0): unknown {
+  if (depth > 5) return '[truncated]';
+  if (typeof value === 'string') return value
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[REDACTED]')
+    .replace(/(Basic\s+)[A-Za-z0-9+/=]+/gi, '$1[REDACTED]')
+    .replace(/(https?:\/\/)[^/@:\s]+:[^/@\s]+@/gi, '$1[REDACTED]@')
+    .replace(/(["']?(?:password|passwd|access[_ -]?code|authorization|cookie|token|secret)["']?\s*[:=]\s*["']?)[^\s,;&"'}]+/gi, '$1[REDACTED]')
+    .slice(0, 6000);
+  if (Array.isArray(value)) return value.slice(0, 30).map((item) => redactDiagnostic(item, depth + 1));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value as Record<string, unknown>).slice(0, 40).map(([key, item]) => [key, SECRET_KEY.test(key) ? '[REDACTED]' : redactDiagnostic(item, depth + 1)]));
+  return value;
+}
+
+/** Best-effort searchable diagnostics. Never pass request bodies or credentials here. */
+export async function writeDiagnosticLog(db: D1Database, entry: DiagnosticLog) {
+  const safe = { ...entry, message: redactDiagnostic(String(entry.message ?? '').slice(0, 6000)) as string, context: redactDiagnostic(entry.context ?? {}) };
+  const row = { id: id(), ...safe, contextJson: JSON.stringify(safe.context), createdAt: now() };
+  try {
+    await db.prepare(`INSERT INTO app_logs
+      (id, level, service, event, request_id, actor_id, method, path, status, duration_ms, error_code, message, context_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(row.id, row.level, row.service, row.event, row.requestId ?? null, row.actorId ?? null,
+        row.method ?? null, row.path ?? null, row.status ?? null, row.durationMs ?? null,
+        row.errorCode ?? null, row.message || null, row.contextJson, row.createdAt).run();
+  } catch {
+    // Keep a safe copy in the platform log if searchable storage is temporarily unavailable.
+    console.error(JSON.stringify({ ...row, event: 'diagnostic_storage_failed', context: row.context }));
+  }
+}
+
 /** 门店时区的日期 YYYY-MM-DD 与 YYMMDD */
 export function storeDate(tz = 'Asia/Shanghai', d = new Date()) {
   const p = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);

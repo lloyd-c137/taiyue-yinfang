@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { ZodError } from 'zod';
-import { Env, Actor, ApiError, id, now, one, sameOriginRequest } from './lib/core';
+import { Env, Actor, ApiError, id, now, one, sameOriginRequest, writeDiagnosticLog } from './lib/core';
 import { auth } from './routes/auth';
 import { people } from './routes/people';
 import { catalog } from './routes/catalog';
@@ -13,16 +13,31 @@ import { loadSession, COOKIE } from './lib/auth';
 import { getCookie } from 'hono/cookie';
 export { StoreHub } from './do/StoreHub';
 
-type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
+type H = { Bindings: Env; Variables: { actor: Actor; requestId: string; techOwner: { id: string } } };
 const app = new Hono<H>();
 
 app.use('*', async (c, next) => {
   c.set('requestId', id());
+  const startedAt = performance.now();
   await next();
   c.header('x-request-id', c.get('requestId'));
   c.header('x-content-type-options', 'nosniff');
   c.header('referrer-policy', 'same-origin');
   if (c.req.path.startsWith('/api/')) c.header('cache-control', 'no-store');
+  if (c.req.path.startsWith('/api/')) {
+    let errorCode: string | null = null;
+    if (c.res.status >= 400) {
+      try { errorCode = (await c.res.clone().json() as { code?: string }).code ?? null; } catch { /* non-JSON error */ }
+    }
+    const level = c.res.status >= 500 ? 'ERROR' : c.res.status >= 400 ? 'WARN' : 'INFO';
+    const actor = (c.get('techOwner') as { id?: string } | undefined)?.id ?? (c.get('actor') as { id?: string } | undefined)?.id ?? null;
+    await writeDiagnosticLog(c.env.DB, {
+      level, service: 'api', event: c.res.status >= 400 ? 'request.failed' : 'request.completed',
+      requestId: c.get('requestId'), actorId: actor, method: c.req.method,
+      path: c.req.path, status: c.res.status, durationMs: Math.round(performance.now() - startedAt),
+      errorCode, context: { cfRay: c.req.header('cf-ray') ?? null },
+    });
+  }
 });
 
 // CSRF：写请求必须带自定义头，且来源一致
@@ -59,10 +74,15 @@ app.route('/api/v1', catalog);
 app.route('/api/v1', tasks);
 app.route('/gateway', gateway);
 
-app.onError((e, c) => {
+app.onError(async (e, c) => {
+  if (!(e instanceof ApiError) && !(e instanceof ZodError)) await writeDiagnosticLog(c.env.DB, {
+    level: 'ERROR', service: 'api', event: 'exception.unhandled', requestId: c.get('requestId'),
+    method: c.req.method, path: c.req.path, status: 500, errorCode: 'INTERNAL',
+    message: e instanceof Error ? e.message : String(e),
+    context: { name: e instanceof Error ? e.name : 'UnknownError', stack: e instanceof Error ? e.stack : undefined },
+  });
   if (e instanceof ApiError) return c.json({ code: e.code, messageKey: `errors.${e.code}`, message: e.message, requestId: c.get('requestId'), details: e.details }, e.status as any);
   if (e instanceof ZodError) return c.json({ code: 'VALIDATION', messageKey: 'errors.VALIDATION', message: '填写的内容不对，请检查一下', requestId: c.get('requestId'), details: e.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 400);
-  console.error('unhandled', c.get('requestId'), e);
   return c.json({ code: 'INTERNAL', messageKey: 'errors.INTERNAL', message: '服务出了点问题，请稍后再试', requestId: c.get('requestId') }, 500);
 });
 app.notFound((c) => c.req.path.startsWith('/api/') ? c.json({ code: 'NOT_FOUND', message: '找不到' }, 404) : (c.env.ASSETS ? c.env.ASSETS.fetch(c.req.raw) : c.text('not found', 404)));

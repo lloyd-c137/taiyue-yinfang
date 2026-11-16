@@ -232,9 +232,9 @@ async function executeRemoteCommand(command) {
   if (command.device_id !== remote.deviceId || command.type !== 'light' || !['on', 'off'].includes(command.value)
     || !Number.isFinite(Date.parse(command.expires_at)) || Date.parse(command.expires_at) <= Date.now()) {
     errorCode = 'INVALID_OR_EXPIRED_COMMAND';
-  } else if (!current.online || current.stale || !['IDLE', 'FINISH'].includes(current.deviceState) || !['on', 'off'].includes(current.chamberLight)) {
+  } else if (!current.online || current.stale || !['IDLE', 'FINISH', 'FAILED'].includes(current.deviceState) || !['on', 'off'].includes(current.chamberLight)) {
     errorCode = !current.online || current.stale ? 'DEVICE_OFFLINE_OR_STALE'
-      : !['IDLE', 'FINISH'].includes(current.deviceState) ? 'PRINTER_BUSY' : 'LIGHT_STATE_UNAVAILABLE';
+      : !['IDLE', 'FINISH', 'FAILED'].includes(current.deviceState) ? 'PRINTER_BUSY' : 'LIGHT_STATE_UNAVAILABLE';
   } else {
     try {
       const result = await client.setChamberLight(command.value);

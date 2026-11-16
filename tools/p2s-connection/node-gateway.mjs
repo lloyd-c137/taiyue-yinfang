@@ -1,11 +1,13 @@
 import { createHmac, createHash, randomUUID, randomBytes, generateKeyPairSync, privateDecrypt, constants, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdir, readFile, writeFile, chmod } from 'node:fs/promises';
+import { Readable } from 'node:stream';
+import { mkdir, readFile, writeFile, chmod, rename } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { stdout } from 'node:process';
 import WebSocket from 'ws';
 import { P2SClient, probeTcp, verifyTls } from './client.mjs';
+import { P2SFTPS } from './ftps.mjs';
 
 const api = new URL(process.env.TAIYUE_API_URL || 'http://localhost:8787');
 if (!['http:', 'https:'].includes(api.protocol) || api.username || api.password || api.search || api.hash) throw new Error('TAIYUE_API_URL must be a plain HTTP(S) origin.');
@@ -13,6 +15,7 @@ const isLoopback = ['localhost', '127.0.0.1', '::1'].includes(api.hostname);
 if (!isLoopback && api.protocol !== 'https:') throw new Error('Non-local Gateway API connections require HTTPS.');
 const connectorDirectory = path.resolve(path.join(homedir(), '.config/taiyue-p2s'));
 const connectorIdFile = path.join(connectorDirectory, 'connector-id');
+const gatewayCredentialFile = path.join(connectorDirectory, 'gateway-credential.json');
 const connectorPort = Number(process.env.TAIYUE_LOCAL_CONNECTOR_PORT || 8788);
 const consoleOrigin = process.env.TAIYUE_CONSOLE_ORIGIN || 'http://localhost:5174';
 const allowed = new Set((process.env.TAIYUE_P2S_ALLOWED_IPS || '').split(',').map((x) => x.trim()).filter(Boolean));
@@ -34,11 +37,28 @@ async function loadIdentity() {
   await ensureCredentialDirectory();
   try {
     connectorId = (await readFile(connectorIdFile, 'utf8')).trim();
-    if (/^[0-9a-f-]{36}$/i.test(connectorId)) { await chmod(connectorIdFile, 0o600); return; }
+    if (!/^[0-9a-f-]{36}$/i.test(connectorId)) connectorId = null;
   } catch {}
-  connectorId = randomUUID();
-  await writeFile(connectorIdFile, `${connectorId}\n`, { mode: 0o600 });
+  if (!connectorId) {
+    connectorId = randomUUID();
+    await writeFile(connectorIdFile, `${connectorId}\n`, { mode: 0o600 });
+  }
   await chmod(connectorIdFile, 0o600);
+  try {
+    const saved = JSON.parse(await readFile(gatewayCredentialFile, 'utf8'));
+    if (saved?.connectorId === connectorId && typeof saved.gatewayId === 'string' && /^[A-Za-z0-9_-]{10,80}$/.test(saved.gatewayId) && typeof saved.token === 'string' && /^tyg_[A-Za-z0-9_-]{43}$/.test(saved.token)) {
+      token = saved.token;
+      await chmod(gatewayCredentialFile, 0o600);
+    }
+  } catch {}
+}
+
+async function saveGatewayCredential(bundle) {
+  const temporary = `${gatewayCredentialFile}.tmp`;
+  await writeFile(temporary, `${JSON.stringify({ connectorId, gatewayId: bundle.gatewayId, token: bundle.token })}\n`, { mode: 0o600 });
+  await chmod(temporary, 0o600);
+  await rename(temporary, gatewayCredentialFile);
+  await chmod(gatewayCredentialFile, 0o600);
 }
 
 function localResponse(req, res, status, body) {
@@ -76,6 +96,8 @@ async function startLocalBootstrap() {
       try { bundle = JSON.parse(privateDecrypt({ key: pending.privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, Buffer.from(body.credentialEnvelope, 'base64')).toString('utf8')); }
       catch { return localResponse(req, res, 401, { code: 'BOOTSTRAP_DECRYPT_FAILED' }); }
       if (bundle?.challenge !== body.challenge || typeof bundle.gatewayId !== 'string' || typeof bundle.token !== 'string' || !/^tyg_[A-Za-z0-9_-]{43}$/.test(bundle.token)) return localResponse(req, res, 400, { code: 'BOOTSTRAP_INVALID_CREDENTIAL' });
+      try { await saveGatewayCredential(bundle); }
+      catch { return localResponse(req, res, 500, { code: 'CREDENTIAL_STORAGE_FAILED' }); }
       pendingBootstraps.delete(body.challenge);
       token = bundle.token;
       if (socket) { const previous = socket; socket = null; previous.close(4001, 'credential refreshed'); }
@@ -113,7 +135,17 @@ function telemetryPayload(driver) {
   return {
     printerId: driver.id, online: Boolean(s.online && !s.stale), gcodeState: s.deviceState,
     progress: s.progressPercent, nozzle: s.nozzleTemperatureC, bed: s.bedTemperatureC,
-    remainingMin: s.remainingMinutes, errorCode: s.errorCode, chamberLight: s.chamberLight,
+    nozzleTarget: s.nozzleTargetTemperatureC, bedTarget: s.bedTargetTemperatureC,
+    chamberTemperature: s.chamberTemperatureC, remainingMin: s.remainingMinutes,
+    layer: s.layer, totalLayers: s.totalLayers, currentStage: s.currentStage,
+    jobName: s.taskName, gcodeFile: s.gcodeFile, speedLevel: s.speedLevel, speedMultiplier: s.speedMultiplier,
+    errorCode: s.errorCode, chamberLight: s.chamberLight,
+    partFanSpeed: s.partFanSpeed, auxiliaryFanSpeed: s.auxiliaryFanSpeed,
+    chamberFanSpeed: s.chamberFanSpeed, airduct: s.airduct, ams: s.ams?.trays || null,
+    amsDevices: s.ams?.devices || [], externalSpool: s.ams?.externalSpool || null,
+    hms: s.hms || [], wifiSignal: s.wifiSignal,
+    cameraAvailable: typeof s.camera?.rtsp_url === 'string' && s.camera.rtsp_url !== 'disable',
+    functions: s.functions, sdcard: s.sdcard, fieldMeta: s.fieldMeta, source: s.source,
     reportedAt: s.updatedAt, connectionDiagnostics: driver.diagnostics,
   };
 }
@@ -132,6 +164,7 @@ async function configure(printers) {
     if (prior) await prior.client.disconnect();
     const driver = { id: config.id, config, diagnostics: { network: 'NOT_TESTED', tls: 'NOT_TESTED', identity: 'NOT_TESTED', mqttAuth: 'NOT_TESTED', subscribe: 'NOT_TESTED' } };
     driver.client = new P2SClient({ host: config.lanIp, serial: config.serial, accessCode: config.accessCode });
+    driver.ftps = new P2SFTPS({ host: config.lanIp, serial: config.serial, accessCode: config.accessCode });
     devices.set(config.id, driver);
     driver.client.onStatus(() => send('telemetry', telemetryPayload(driver)));
     try {
@@ -170,6 +203,8 @@ async function handleCommand(command) {
   if (command.type === 'config.reload') { send('hello', { version: 'node-p2s-connector/0.1.0', printers: Object.fromEntries([...devices].map(([id, d]) => [id, Boolean(d.client.getStatus().online)])) }); send('command.ack', { commandId: command.id, ok: true }); return; }
   if (command.type === 'printer.probe') { await probeCommand(command, payload); return; }
   if (command.type === 'printer.light') { await lightCommand(command, payload); return; }
+  if (command.type === 'printer.files.list') { await listFilesCommand(command, payload); return; }
+  if (command.type === 'printer.file.upload') { await uploadFileCommand(command, payload); return; }
   send('command.ack', { commandId: command.id, ok: false, error: 'UNSUPPORTED_BY_NODE_CONNECTOR' });
 }
 
@@ -200,6 +235,9 @@ async function probeCommand(command, payload) {
     progress(command, result, 'mqttAuth'); progress(command, result, 'subscribe');
     const fresh = await d.client.refreshStatus(12_000); result.telemetry = fresh.stale ? 'FAIL' : 'PASS';
     progress(command, result, 'telemetry');
+    try { await d.ftps.probe(); result.ftps = 'PASS'; }
+    catch (error) { result.ftps = 'FAIL'; result.error ??= error.code || 'P2S_FTPS_ERROR'; }
+    progress(command, result, 'ftps');
     result.firmware = null;
   } catch (error) { result.error = error.code || mapError(error); }
   send('printer.test_result', result);
@@ -217,6 +255,38 @@ async function lightCommand(command, payload) {
   } catch (error) {
     if (error.published) { console.error('Light command result is unknown after MQTT publish; not retrying automatically.'); return; }
     send('command.ack', { commandId: command.id, ok: false, error: error.code || 'LIGHT_COMMAND_FAILED' });
+  }
+}
+
+async function listFilesCommand(command, payload) {
+  const d = payload?.printerId && devices.get(payload.printerId);
+  try {
+    if (!d || payload.operationId !== command.id || Object.keys(payload).sort().join(',') !== 'operationId,printerId') throw Object.assign(new Error('INVALID_FILE_COMMAND'), { code: 'INVALID_FILE_COMMAND' });
+    if (!isAllowedPrinterIp(d.config.lanIp)) throw Object.assign(new Error('P2S_TARGET_NOT_ALLOWLISTED'), { code: 'P2S_TARGET_NOT_ALLOWLISTED' });
+    const files = await d.ftps.list();
+    send('printer.file_result', { operationId: command.id, printerId: d.id, ok: true, result: { files } });
+  } catch (error) {
+    send('printer.file_result', { operationId: command.id, printerId: payload?.printerId, ok: false, error: error.code || 'P2S_FTPS_ERROR' });
+  }
+}
+
+async function uploadFileCommand(command, payload) {
+  const d = payload?.printerId && devices.get(payload.printerId);
+  const expectedKeys = 'fileName,objectKey,operationId,printerId,sha256,size';
+  try {
+    if (!d || payload.operationId !== command.id || Object.keys(payload).sort().join(',') !== expectedKeys) throw Object.assign(new Error('INVALID_FILE_COMMAND'), { code: 'INVALID_FILE_COMMAND' });
+    if (!isAllowedPrinterIp(d.config.lanIp)) throw Object.assign(new Error('P2S_TARGET_NOT_ALLOWLISTED'), { code: 'P2S_TARGET_NOT_ALLOWLISTED' });
+    if (payload.objectKey !== `printer-uploads/${d.id}/${command.id}/payload` || !Number.isSafeInteger(payload.size) || payload.size < 1 || payload.size > 90 * 1024 * 1024 || !/^[a-f0-9]{64}$/i.test(payload.sha256)) throw Object.assign(new Error('INVALID_FILE_COMMAND'), { code: 'INVALID_FILE_COMMAND' });
+    const encodedKey = payload.objectKey.split('/').map(encodeURIComponent).join('/');
+    const object = await fetch(new URL(`/gateway/files/${encodedKey}`, api), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5 * 60_000) });
+    if (!object.ok || !object.body || Number(object.headers.get('content-length')) !== payload.size) throw Object.assign(new Error('R2_OBJECT_UNAVAILABLE'), { code: 'R2_OBJECT_UNAVAILABLE' });
+    let lastReport = 0;
+    const result = await d.ftps.upload(payload.fileName, Readable.fromWeb(object.body), payload.size, payload.sha256, (bytes, total) => {
+      if (bytes - lastReport >= 1024 * 1024 || bytes === total) { lastReport = bytes; send('printer.file_progress', { operationId: command.id, printerId: d.id, bytes, total }); }
+    });
+    send('printer.file_result', { operationId: command.id, printerId: d.id, ok: true, result });
+  } catch (error) {
+    send('printer.file_result', { operationId: command.id, printerId: payload?.printerId, ok: false, error: error.code || 'P2S_FTPS_ERROR' });
   }
 }
 
@@ -240,6 +310,7 @@ await loadIdentity();
 await startLocalBootstrap();
 console.log('Local Node P2S Connector ready at http://localhost:8788. Start connection from the authenticated Tech Console (Ctrl+C to stop).');
 const timers = [setInterval(() => { send('heartbeat', {}); for (const d of devices.values()) send('telemetry', telemetryPayload(d)); }, 5000)];
+if (token) void connect();
 process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
 
 async function shutdown() {

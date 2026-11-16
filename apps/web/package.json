@@ -10,6 +10,7 @@
     "test": "echo no-web-unit-tests"
   },
   "dependencies": {
+    "@noble/hashes": "^2.4.0",
     "@taiyue/shared": "workspace:*",
     "@tanstack/react-query": "^5.60.0",
     "i18next": "^27.1.3",

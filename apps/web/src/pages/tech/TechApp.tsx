@@ -1,6 +1,7 @@
-import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, Fragment, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { sha256 } from '@noble/hashes/sha2.js';
 import type { TFunction } from 'i18next';
 import { LanguageSwitcher } from '../../components/LanguageSwitcher';
 import { syncLocaleForAccount } from '../../i18n';
@@ -103,6 +104,26 @@ export function TechApp() {
     finally { setAuthLoading(false); }
   }, []);
   useEffect(() => { void refreshSession(); }, [refreshSession]);
+  useEffect(() => {
+    if (!user) return;
+    const report = (entry: { kind: string; message: string; stack: string; source: string; line?: number; column?: number }) => {
+      void fetch(`${apiRoot}/logs/client`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-requested-with': 'taiyue' }, body: JSON.stringify(entry), keepalive: true }).catch(() => undefined);
+    };
+    const onError = (event: ErrorEvent) => {
+      if (!event.message) return;
+      let source = '';
+      try { source = event.filename ? new URL(event.filename, window.location.href).pathname : location.pathname; } catch { source = location.pathname; }
+      report({ kind: 'error', message: event.message.slice(0, 1500), stack: String(event.error?.stack ?? '').slice(0, 5000), source: source.slice(0, 240), line: event.lineno, column: event.colno });
+    };
+    const onRejection = (event: PromiseRejectionEvent) => {
+      const reason = event.reason;
+      if (!(reason instanceof Error)) return;
+      report({ kind: 'rejection', message: reason.message.slice(0, 1500), stack: String(reason.stack ?? '').slice(0, 5000), source: location.pathname });
+    };
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => { window.removeEventListener('error', onError); window.removeEventListener('unhandledrejection', onRejection); };
+  }, [user]);
   useEffect(() => { fetch('/api/v1/health', { credentials: 'same-origin' }).then((r) => r.json()).then((x) => setRuntimeEnv(({ production: 'Production', staging: 'Staging', dev: 'Development' } as Record<string, string>)[x.env] ?? 'Unavailable')).catch(() => setRuntimeEnv('Unavailable')); }, []);
   useEffect(() => { if (location.pathname.startsWith('/tech')) setRecentPaths((items) => [location.pathname, ...items.filter((path) => path !== location.pathname)].slice(0, 5)); setNavOpen(false); }, [location.pathname]);
   useEffect(() => { try { localStorage.setItem('taiyue.tech.sidebar-collapsed', String(sidebarCollapsed)); } catch { /* keep the current in-memory preference */ } }, [sidebarCollapsed]);
@@ -162,7 +183,7 @@ export function TechApp() {
     </aside>
     <div className="tc-main"><header className="tc-topbar"><button className="tc-mobile-menu" aria-label={t('openNavigation')} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><Icon name="menu" /></button><div className="tc-console-heading"><b>Taiyue Console</b><span>{t('consoleSubtitle')}</span></div><div className="tc-topbar-right"><LanguageSwitcher account="tech" /><button className="tc-notifications" type="button" disabled aria-label={t('notificationsUnavailable')} title={t('notificationsUnavailable')}><Icon name="bell" size={20} /></button><div className="tc-user-wrap"><button className="tc-user-button" onClick={() => setMenuOpen(!menuOpen)} aria-expanded={menuOpen}><span className="tc-avatar">T</span><b>TECH_OWNER</b><Icon name="chevron" size={14} /></button>{menuOpen && <div className="tc-user-menu"><div className="tc-menu-user">{user.displayName || user.login}<small>{t('owner')}</small></div><button onClick={() => void logout()}>{t('signOut')}</button></div>}</div></div></header>
       {navOpen && <button className="tc-mobile-scrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
-      <main className="tc-content">{location.pathname.startsWith('/tech/data') ? <DataExplorer /> : location.pathname === '/tech/devices/new' ? <AddPrinter /> : location.pathname.startsWith('/tech/devices/') ? <DeviceDetail /> : location.pathname === '/tech/devices' ? <DevicesPage /> : location.pathname === '/tech' || location.pathname === '/tech/' ? <Overview /> : <NotConfigured title={location.pathname.split('/').pop()?.replace(/^[a-z]/, (x) => x.toUpperCase()) || 'Page'} />}</main>
+      <main className="tc-content">{location.pathname.startsWith('/tech/data') ? <DataExplorer /> : location.pathname === '/tech/observability' ? <Observability /> : location.pathname === '/tech/devices/new' ? <AddPrinter /> : location.pathname.startsWith('/tech/devices/') ? <DeviceDetail /> : location.pathname === '/tech/devices' ? <DevicesPage /> : location.pathname === '/tech' || location.pathname === '/tech/' ? <Overview /> : <NotConfigured title={location.pathname.split('/').pop()?.replace(/^[a-z]/, (x) => x.toUpperCase()) || 'Page'} />}</main>
     </div>
   </div>
   {searchOpen && <div className="tc-search-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setSearchOpen(false); }}><div className="tc-command-menu"><div className="tc-command-input"><Icon name="search" /><input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search devices, data, jobs…" onKeyDown={(e) => { if (e.key === 'Enter' && search.trim()) { setSearchOpen(false); navigate(`/tech/data?q=${encodeURIComponent(search.trim())}`); } }} /><kbd>ESC</kbd></div><div className="tc-command-label">QUICK NAVIGATION</div><button onClick={() => { navigate('/tech'); setSearchOpen(false); }}><Icon name="grid" />Overview<span>↵</span></button><button onClick={() => { navigate('/tech/devices'); setSearchOpen(false); }}><Icon name="layers" />Devices<span>↵</span></button><button onClick={() => { navigate('/tech/data'); setSearchOpen(false); }}><Icon name="db" />Data Explorer<span>↵</span></button></div></div>}</div>;
@@ -206,6 +227,45 @@ function Overview() {
     <Panel title="Trace a Print" subtitle="Track a print order across services and devices" className="tc-trace"><form className="tc-trace-search" onSubmit={findTrace}><div><Icon name="search" /><input aria-label="Task ID" placeholder="Enter task ID or task number" value={trace} onChange={(e) => setTrace(e.target.value)} /></div><button className="tc-button primary">Trace</button></form>{traceError && <p className="tc-error-line">{traceError}</p>}{traceData?.task ? <div className="tc-timeline">{traceData.steps.map((step: any, i: number) => <div key={step.label} className={cls('tc-timeline-step', step.done && 'done')}><span><Icon name={step.done ? 'check' : 'clock'} size={15} /></span><b>{step.label}</b><small>{step.done ? compactDate(step.time) : 'Not reached'}</small>{i < traceData.steps.length - 1 && <i />}</div>)}</div> : <div className="tc-trace-empty">{traceData ? 'No matching task.' : 'Enter a real task ID to load its recorded state transitions.'}</div>}</Panel>
   </>;
 }
+function Observability() {
+  const { t } = useTranslation('tech');
+  const [level, setLevel] = useState('WARN');
+  const [service, setService] = useState('');
+  const [query, setQuery] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<any>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    setBusy(true); setError('');
+    const params = new URLSearchParams({ level, page: String(page), perPage: '50' });
+    if (service) params.set('service', service);
+    if (appliedQuery.trim()) params.set('q', appliedQuery.trim());
+    try { setData(await request(`/logs?${params}`)); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }, [level, service, appliedQuery, page]);
+  useEffect(() => { void load(); }, [load]);
+
+  return <>
+    <PageTitle title={t('observabilityTitle')} subtitle={t('observabilitySubtitle')} right={<button className="tc-button" onClick={() => void load()} disabled={busy}><Icon name="refresh" size={15} /> {busy ? t('loading') : t('refreshLogs')}</button>} />
+    <Panel title={t('diagnosticLogs')} subtitle={t('diagnosticLogsRetention')}>
+      <form className="tc-log-filters" onSubmit={(e) => { e.preventDefault(); setPage(1); setAppliedQuery(query); }}>
+        <label>{t('logLevel')}<select value={level} onChange={(e) => { setLevel(e.target.value); setPage(1); }}><option value="WARN">{t('warningsAndErrors')}</option><option value="ERROR">{t('errorsOnly')}</option><option value="INFO">{t('allRequests')}</option><option value="DEBUG">{t('allLevels')}</option><option value="ALL">{t('unfiltered')}</option></select></label>
+        <label>{t('logService')}<select value={service} onChange={(e) => { setService(e.target.value); setPage(1); }}><option value="">{t('allServices')}</option><option value="api">API</option><option value="gateway">Gateway</option></select></label>
+        <label className="tc-log-search">{t('logSearch')}<input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('logSearchPlaceholder')} /></label>
+        <button className="tc-button primary" type="submit">{t('searchLogs')}</button>
+      </form>
+      {error && <div className="tc-inline-alert">{error}</div>}
+      <div className="tc-table-scroll"><table className="tc-table tc-log-table"><thead><tr><th>{t('time')}</th><th>{t('logLevel')}</th><th>{t('logSource')}</th><th>{t('logEvent')}</th><th>{t('logRequest')}</th><th>{t('logStatus')}</th><th>{t('logDuration')}</th></tr></thead><tbody>
+        {data?.rows?.map((row: any) => <Fragment key={row.id}><tr className="tc-log-row" onClick={() => setExpanded(expanded === row.id ? null : row.id)}><td className="mono">{fmtDate(row.createdAt)}</td><td><Badge tone={row.level === 'ERROR' ? 'red' : row.level === 'WARN' ? 'amber' : 'green'}>{row.level}</Badge></td><td>{row.service}</td><td><b>{row.event}</b><small className="tc-log-path">{row.method && `${row.method} `}{row.path}{row.errorCode ? ` · ${row.errorCode}` : ''}</small></td><td className="mono">{row.requestId || '—'}</td><td>{row.status ?? '—'}</td><td>{row.durationMs == null ? '—' : `${row.durationMs} ms`}</td></tr>{expanded === row.id && <tr className="tc-log-detail"><td colSpan={7}><pre>{JSON.stringify({ message: row.message, actorId: row.actorId, context: row.context }, null, 2)}</pre></td></tr>}</Fragment>)}
+      </tbody></table>{busy && <div className="tc-loading">{t('loading')}</div>}{!busy && !error && !data?.rows?.length && <div className="tc-empty-small">{t('noLogs')}</div>}</div>
+      <footer className="tc-pagination"><span>{t('logCount', { count: Number(data?.total ?? 0) })}</span><div><button disabled={page <= 1 || busy} onClick={() => setPage((n) => n - 1)}>‹</button><b>{page}</b><button disabled={!data || page * data.perPage >= data.total || busy} onClick={() => setPage((n) => n + 1)}>›</button></div></footer>
+    </Panel>
+  </>;
+}
+
 function Glance({ label, value, icon }: { label: string; value: any; icon: string }) { return <div className="tc-glance-row"><Icon name={icon} /><span>{label}</span><b>{value ?? '—'}</b></div>; }
 
 function AddPrinter() {
@@ -315,15 +375,18 @@ function DeviceDetail() {
   const t = isReal ? rawTelemetry : null;
   const live = !!(isReal && t && !d.stale && d.gatewayOnline && d.connection === 'ONLINE');
   const deviceState = String(t?.deviceState ?? '').toUpperCase();
-  const idle = live && !d.taskOccupied && ['IDLE', 'FINISH'].includes(deviceState);
+  // Bambu reports FAILED for a terminal failed job; it is not a transport failure.
+  // The platform task lock and fresh online telemetry remain mandatory for light control.
+  const printerIdle = live && !d.taskOccupied && ['IDLE', 'FINISH'].includes(deviceState);
+  const lightControlSafe = live && !d.taskOccupied && ['IDLE', 'FINISH', 'FAILED'].includes(deviceState);
   const knownLight = t?.chamberLight === 'on' || t?.chamberLight === 'off';
   const currentDiag = t?.connectionDiagnostics ?? {};
   const lastSeenAge = ageMs(d?.lastTelemetryAt);
   const lastSeen = Number.isFinite(lastSeenAge) ? Math.max(0, Math.floor(lastSeenAge / 1000)) : null;
-  const tabs: [string, string][] = [['control', tx('control')], ['tasks', tx('tasks')], ['diagnostics', tx('diagnostics')], ['logs', tx('logs')], ['settings', tx('settings')]];
+  const tabs: [string, string][] = [['control', tx('control')], ['tasks', tx('tasks')], ['files', tx('files')], ['diagnostics', tx('diagnostics')], ['logs', tx('logs')], ['settings', tx('settings')]];
 
   async function setLight(value: 'on' | 'off') {
-    if (!idle || pending || !knownLight) return;
+    if (!lightControlSafe || pending || !knownLight) return;
     if (!window.confirm(`${value === 'on' ? tx('lightOn') : tx('lightOff')} · ${tx('controlRequiresFreshIdle')}`)) return;
     setPending(true); setCommandError('');
     try {
@@ -385,8 +448,11 @@ function DeviceDetail() {
     }
   })();
   const stateIsFailed = live && deviceState === 'FAILED';
-  const stateIsReady = idle;
+  const stateIsReady = printerIdle;
   const modelName = isReal ? 'Bambu Lab P2S' : d.model;
+  const commandResultLabel = command?.telemetryConfirmed ? tx('commandConfirmed')
+    : command?.status === 'FAILED' ? command.error === 'PRINTER_BUSY' ? tx('commandRejectedBusy') : tx('commandFailed')
+      : command?.confirmationTimedOut ? tx('resultUnconfirmed') : pending ? tx('commandPending') : tx('resultUnconfirmed');
 
   return <>
     <div className="tc-device-breadcrumb"><Link to="/tech/devices">{tx('breadcrumbDevices')}</Link><span>/</span><b>{d.name}</b></div>
@@ -405,36 +471,133 @@ function DeviceDetail() {
       <div className="tc-control-primary">
         <Panel title={tx('control')} className="tc-console-panel tc-printer-control-panel">
           <div className="tc-core-controls">
-            <div className={cls('tc-printer-state-banner', stateIsReady && 'ready', stateIsFailed && 'failed', !live && (d.stale ? 'is-stale' : 'is-offline'))} aria-label={`${tx('printerState')}: ${live ? printerState : tx('unknown')}`}><Icon name={stateIsFailed ? 'warning' : stateIsReady ? 'check' : 'pulse'} size={31} /><div><b>{live ? printerState : tx('unknown')}</b><span>{live ? tx('connectionLive') : d.stale ? tx('stale') : tx('offline')}</span></div></div>
+            <div className={cls('tc-printer-state-banner', stateIsReady && 'ready', stateIsFailed && 'failed', !live && (d.stale ? 'is-stale' : 'is-offline'))} aria-label={`${tx('printerState')}: ${live ? printerState : tx('unknown')}`}><Icon name={stateIsFailed ? 'warning' : stateIsReady ? 'check' : 'pulse'} size={31} /><div><b>{live ? printerState : tx('unknown')}</b><span>{live ? (stateIsFailed ? tx('connectionLiveAfterPrintFailure') : tx('connectionLive')) : d.stale ? tx('stale') : tx('offline')}</span></div></div>
             <div className="tc-temperature-row"><div><span><Icon name="thermometer" />{tx('nozzleTemp')}</span><b>{typeof t?.nozzle === 'number' ? <>{fmtNumber(t.nozzle)}<small> °C</small></> : '—'}</b></div><div><span><Icon name="thermometer" />{tx('bedTemp')}</span><b>{typeof t?.bed === 'number' ? <>{fmtNumber(t.bed)}<small> °C</small></> : '—'}</b></div></div>
             <div className="tc-switch-row">
-              <ControlSwitch label={tx('chamberLight')} icon="lamp" checked={t?.chamberLight === 'on'} known={knownLight} disabled={!idle || pending} pending={pending} tx={tx} onChange={(checked) => void setLight(checked ? 'on' : 'off')} />
-              <ControlSwitch label={tx('partFan')} icon="fan" disabled known={false} tx={tx} />
-              <ControlSwitch label={tx('auxiliaryFan')} icon="fan" disabled known={false} tx={tx} />
+              <ControlSwitch label={tx('chamberLight')} icon="lamp" checked={t?.chamberLight === 'on'} known={knownLight} disabled={!lightControlSafe || pending} pending={pending} tx={tx} onChange={(checked) => void setLight(checked ? 'on' : 'off')} />
+              <FanReadout label={tx('partFan')} value={t?.partFanSpeed} live={live} stale={!!d.stale} tx={tx} />
+              <FanReadout label={tx('auxiliaryFan')} value={t?.auxiliaryFanSpeed} live={live} stale={!!d.stale} tx={tx} />
             </div>
-            {!idle && <p className="tc-control-hint">{tx('controlRequiresFreshIdle')}</p>}
-            {idle && !knownLight && <p className="tc-control-hint">{tx('lightUnknown')}</p>}
+            {!lightControlSafe && <p className="tc-control-hint">{tx('controlRequiresFreshIdle')}</p>}
+            {lightControlSafe && !knownLight && <p className="tc-control-hint">{tx('lightUnknown')}</p>}
             {commandError && <div className="tc-control-error" role="alert">{commandError}</div>}
-            {command && <div className={cls('tc-command-feedback', command.telemetryConfirmed && 'confirmed', command.status === 'FAILED' && 'failed')} role="status"><span className="tc-live-indicator" /><b>{command.telemetryConfirmed ? tx('commandConfirmed') : command.status === 'FAILED' ? tx('commandFailed') : command.confirmationTimedOut ? tx('resultUnconfirmed') : pending ? tx('commandPending') : tx('resultUnconfirmed')}</b><small>{command.id} · ACK {command.acked_at ? tx('received') : tx('pending')} · {tx('telemetry')} {command.telemetryConfirmed ? tx('verified') : tx('pending')}</small></div>}
+            {command && <div className={cls('tc-command-feedback', command.telemetryConfirmed && 'confirmed', command.status === 'FAILED' && 'failed')} role="status"><span className="tc-live-indicator" /><b>{commandResultLabel}</b><small>{command.id} · {tx('gatewayResponse')} {command.gatewayResponded ? tx('received') : tx('pending')} · {tx('deviceAck')} {command.deviceAcknowledged ? tx('received') : command.deviceRejected ? tx('deviceRejected') : command.error === 'PRINTER_BUSY' ? tx('notSent') : command.gatewayResponded ? tx('notReceived') : tx('pending')} · {tx('telemetry')} {command.telemetryConfirmed ? tx('verified') : tx('pending')}{command.error ? ` · ${command.error}` : ''}</small></div>}
           </div>
         </Panel>
         <CurrentPrintTask active={taskActive} live={live} telemetry={t} occupied={!!d.taskOccupied} tx={tx} />
       </div>
       <div className="tc-control-secondary">
-        <AMSPanel ams={t?.ams} live={live} tx={tx} />
+        <AMSPanel ams={t?.ams} devices={t?.amsDevices} externalSpool={t?.externalSpool} live={live} tx={tx} />
         <ConnectionStatus live={live} gatewayOnline={!!d.gatewayOnline} stale={!!d.stale} lastSeen={lastSeen} diagnostics={currentDiag} tx={tx} />
       </div>
     </div>}
     {tab === 'tasks' && <CurrentPrintTask active={taskActive} live={live} telemetry={t} occupied={!!d.taskOccupied} tx={tx} expanded />}
+    {tab === 'files' && <PrinterFiles deviceId={d.id} live={live} tx={tx} />}
     {tab === 'diagnostics' && <Panel title={tx('connectionDiagnostics')} subtitle={tx('diagnosticsCurrentOnly')} right={<button className="tc-text-link" onClick={() => void runDiagnostics()} disabled={diagnosticBusy}><Icon name="play" size={15} /> {diagnosticBusy ? tx('testPending') : tx('testNow')}</button>}>{diagnosticItems.map(([label, item]: any) => <div className="tc-diagnostic-row" key={label}><Icon name={label === tx('network') ? 'pulse' : label === tx('ftps') ? 'file' : label === tx('tlsCertificate') ? 'shield' : 'server'} /><span>{label}</span><Badge tone={item.status === 'PASS' ? 'green' : item.status === 'FAIL' ? 'red' : item.status === 'STALE' ? 'amber' : 'neutral'}>{item.status}</Badge><small>{item.detail}</small></div>)}{data.diagnostics.errorCode && <code className="tc-diagnostic-error">{data.diagnostics.errorCode}</code>}{diagnosticError && <div className="tc-error-line">{diagnosticError}</div>}</Panel>}
     {tab === 'logs' && <Panel title={tx('deviceLogs')} subtitle={tx('deviceLogsSubtitle')}><div className="tc-table-scroll"><table className="tc-table"><thead><tr><th>{tx('time')}</th><th>{tx('ack')}</th><th>{tx('eventType')}</th><th>{tx('message')}</th></tr></thead><tbody>{data.events?.map((x: any, i: number) => <tr key={`${x.time}-${i}`}><td className="mono">{fmtDate(x.time)}</td><td><Badge tone={x.status === 'ACKED' || x.status === 'DONE' ? 'green' : x.status === 'FAILED' ? 'red' : 'amber'}>{x.status}</Badge></td><td>{x.event}</td><td>{x.message}</td></tr>)}</tbody></table>{!data.events?.length && <div className="tc-empty-small">{tx('noDeviceEvents')}</div>}</div></Panel>}
     {tab === 'settings' && <Panel title={tx('printerSettings')} subtitle={tx('settingsReadOnly')}><div className="tc-settings-list"><Meta label={tx('serial')} value={d.serial} mono /><Meta label={tx('lanIp')} value={d.lanIp} mono /><Meta label={tx('gateway')} value={d.gatewayOnline ? tx('connected') : tx('disconnected')} status={!!d.gatewayOnline} /><Meta label={tx('firmware')} value={t?.firmware} /><Meta label={tx('materialProfile')} value={tx('notConfigured')} /><Meta label={tx('nozzleSize')} value={tx('notConfigured')} /></div></Panel>}
   </>;
 }
 
+function PrinterFiles({ deviceId, live, tx }: { deviceId: string; live: boolean; tx: TFunction<'tech'> }) {
+  const [files, setFiles] = useState<any[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [uploadSuccess, setUploadSuccess] = useState(false);
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null), [operation, setOperation] = useState<any>(null);
+  const operationLock = useRef(false);
+  const maxUpload = 90 * 1024 * 1024;
+
+  async function watchOperation(id: string) {
+    setOperation({ id, status: 'QUEUED', progress_bytes: 0, progress_total: 0 });
+    const deadline = Date.now() + 5 * 60_000;
+    while (Date.now() < deadline) {
+      const current = await request<any>(`/file-operations/${encodeURIComponent(id)}`);
+      setOperation(current);
+      if (['DONE', 'FAILED', 'UNKNOWN'].includes(current.status)) return current;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    const current = await request<any>(`/file-operations/${encodeURIComponent(id)}`);
+    setOperation(current);
+    return current;
+  }
+
+  async function refreshFiles() {
+    if (!live || operationLock.current) return;
+    operationLock.current = true;
+    setBusy(true); setError('');
+    try {
+      const started = await request<any>(`/devices/${encodeURIComponent(deviceId)}/files/list`, { method: 'POST', body: '{}' });
+      const result = await watchOperation(started.id);
+      if (result.status !== 'DONE') throw new Error(result.error_code || (result.status === 'UNKNOWN' ? 'P2S_FILE_RESULT_UNKNOWN' : 'P2S_FTPS_ERROR'));
+      setFiles(result.result?.files ?? []);
+    } catch (e) { setError(e instanceof Error ? e.message : tx('fileOperationFailed', { code: 'P2S_FTPS_ERROR' })); }
+    finally { operationLock.current = false; setBusy(false); }
+  }
+
+  async function uploadFile(file?: File) {
+    if (!file || !live || operationLock.current) return;
+    if (file.size < 1 || file.size > maxUpload) { setError(tx('fileOperationFailed', { code: 'INVALID_FILE_SIZE' })); return; }
+    operationLock.current = true;
+    setBusy(true); setError(''); setUploadSuccess(false); setUploadPercent(0); setOperation(null);
+    try {
+      const digest = sha256.create(), reader = file.stream().getReader();
+      while (true) { const chunk = await reader.read(); if (chunk.done) break; digest.update(chunk.value); }
+      const fileSha256 = Array.from(digest.digest(), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      const started = await new Promise<any>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${apiRoot}/devices/${encodeURIComponent(deviceId)}/files/upload`);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('x-requested-with', 'taiyue');
+        xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
+        xhr.setRequestHeader('x-file-size', String(file.size));
+        xhr.setRequestHeader('x-file-sha256', fileSha256);
+        xhr.upload.onprogress = (event) => { if (event.lengthComputable) setUploadPercent(Math.floor(event.loaded / event.total * 100)); };
+        xhr.onerror = () => reject(new Error('UPLOAD_NETWORK_ERROR'));
+        xhr.onload = () => {
+          let body: any; try { body = JSON.parse(xhr.responseText); } catch { body = null; }
+          if (xhr.status < 200 || xhr.status >= 300) reject(new Error(body?.code || `HTTP_${xhr.status}`));
+          else resolve(body);
+        };
+        xhr.send(file);
+      });
+      const result = await watchOperation(started.id);
+      if (result.status === 'UNKNOWN') throw new Error('P2S_FILE_RESULT_UNKNOWN');
+      if (result.status !== 'DONE') throw new Error(result.error_code || 'P2S_FTPS_ERROR');
+      setError(''); setUploadSuccess(true);
+      const listing = await request<any>(`/devices/${encodeURIComponent(deviceId)}/files/list`, { method: 'POST', body: '{}' });
+      const listed = await watchOperation(listing.id);
+      if (listed.status === 'DONE') setFiles(listed.result?.files ?? []);
+    } catch (e) { setError(e instanceof Error ? e.message === 'P2S_FILE_RESULT_UNKNOWN' ? tx('fileResultUnknown') : tx('fileOperationFailed', { code: e.message }) : tx('fileOperationFailed', { code: 'P2S_FTPS_ERROR' })); }
+    finally { operationLock.current = false; setBusy(false); setUploadPercent(null); }
+  }
+
+  useEffect(() => { void refreshFiles(); }, [deviceId, live]);
+  const printerPercent = operation?.progress_total > 0 ? Math.min(100, Math.floor(operation.progress_bytes / operation.progress_total * 100)) : null;
+  const sizeLabel = (size: number | null) => size == null ? '—' : `${new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }).format(size / 1024 / 1024)} MiB`;
+
+  return <Panel title={tx('printerFiles')} subtitle={tx('printerFilesHelp')} className="tc-console-panel tc-printer-files" right={<div className="tc-title-actions"><button className="tc-button" onClick={() => void refreshFiles()} disabled={!live || busy}>{tx('refreshFiles')}</button><label className={cls('tc-button primary', (!live || busy) && 'is-disabled')}>{busy ? tx('uploadingToPrinter') : tx('uploadFile')}<input type="file" accept=".gcode.3mf,.3mf,.stl" disabled={!live || busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void uploadFile(file); }} /></label></div>}>
+    <p className="tc-control-hint">{tx('uploadSlicedOnly')}</p>
+    {!live && <p className="tc-control-hint">{tx('deviceOffline')}</p>}
+    {uploadPercent != null && <div className="tc-file-transfer-status"><span>{tx('uploadPercent', { percent: uploadPercent, printerPercent: printerPercent ?? 0 })}</span><div className="tc-progress-track"><i style={{ width: `${uploadPercent}%` }} /></div></div>}
+    {busy && operation?.kind === 'UPLOAD' && operation.progress_total > 0 && <div className="tc-file-transfer-status"><span>{tx('uploadingToPrinter')}</span><div className="tc-progress-track"><i style={{ width: `${printerPercent ?? 0}%` }} /></div></div>}
+    {uploadSuccess && <div className="tc-success-line">{tx('fileUploadComplete')}</div>}
+    {error && <div className="tc-error-line" role="alert">{error}</div>}
+    <div className="tc-table-scroll"><table className="tc-table"><thead><tr><th>{tx('fileName')}</th><th>{tx('fileSize')}</th><th>{tx('fileModified')}</th><th>{tx('filePrint')}</th></tr></thead><tbody>{files.map((file) => { const sliced = file.name.toLowerCase().endsWith('.gcode.3mf'); return <tr key={`${file.name}:${file.type}`}><td className="mono">{file.name}</td><td>{sizeLabel(file.size)}</td><td className="mono">{fmtDate(file.modifiedAt)}</td><td>{sliced ? tx('printWorkflowUnavailable') : tx('fileNotSliced')}</td></tr>; })}</tbody></table>{!files.length && !busy && <div className="tc-empty-small">{live ? tx('fileListEmpty') : tx('deviceOffline')}</div>}</div>
+    <small className="tc-control-hint">{tx('fileFeatureUnavailable')}</small>
+  </Panel>;
+}
+
 function ControlSwitch({ label, icon, checked = false, known = false, disabled = false, pending = false, tx, onChange }: { label: string; icon: string; checked?: boolean; known?: boolean; disabled?: boolean; pending?: boolean; tx: TFunction<'tech'>; onChange?: (checked: boolean) => void }) {
   const stateLabel = known ? (checked ? tx('on') : tx('off')) : tx('unavailable');
   return <label className={cls('tc-control-switch', checked && 'is-on', disabled && 'is-disabled', pending && 'is-pending')}><span className="tc-control-icon"><Icon name={icon} size={20} /></span><span className="tc-control-label">{label}<small>{stateLabel}</small></span><input type="checkbox" role="switch" checked={checked} disabled={disabled || !known || pending} onChange={(event) => onChange?.(event.target.checked)} aria-label={`${label} · ${stateLabel}`} aria-busy={pending} />{pending && <span className="tc-switch-pending" aria-hidden="true" />}</label>;
+}
+
+function FanReadout({ label, value, live, stale, tx }: { label: string; value?: number | null; live: boolean; stale: boolean; tx: TFunction<'tech'> }) {
+  const reported = live && typeof value === 'number';
+  const state = !live ? (stale ? tx('stale') : tx('offline')) : reported ? tx('reportedValue', { value: fmtNumber(value) }) : tx('unavailable');
+  return <div className="tc-fan-readout" aria-label={`${label}: ${state}`}>
+    <span className="tc-control-icon"><Icon name="fan" size={20} /></span>
+    <span className="tc-control-label">{label}<small>{state}</small></span>
+    <small className="tc-fan-readout-note">{tx('fanControlUnverified')}</small>
+  </div>;
 }
 
 function CurrentPrintTask({ active, live, telemetry, occupied, tx, expanded = false }: { active: boolean; live: boolean; telemetry: any; occupied: boolean; tx: TFunction<'tech'>; expanded?: boolean }) {
@@ -445,13 +608,15 @@ function CurrentPrintTask({ active, live, telemetry, occupied, tx, expanded = fa
   </Panel>;
 }
 
-function AMSPanel({ ams, live, tx }: { ams: any[] | null | undefined; live: boolean; tx: TFunction<'tech'> }) {
-  const trays = Array.isArray(ams) ? ams : [];
-  return <Panel title={tx('ams')} className="tc-console-panel tc-ams-panel"><div className="tc-ams-slots">{[0,1,2,3].map((slot) => {
-    const tray = live ? trays.find((item) => Number(item.slot) === slot) : null;
-    const color = typeof tray?.hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(tray.hex) ? tray.hex : null;
-    return <div className="tc-ams-slot" key={slot}><b>A{slot + 1}</b><div className={cls('tc-spool', color && 'loaded')}><span style={color ? { '--spool-color': color } as React.CSSProperties : undefined} /></div><span className="tc-ams-material">{tray?.material || tx('unread')}</span><small>{typeof tray?.remain === 'number' && tray.remain >= 0 ? `${fmtNumber(tray.remain)}%` : '—'}</small></div>;
-  })}</div>{(!live || !trays.length) && <p className="tc-ams-note">{live ? tx('amsNotRead') : tx('deviceOffline')}</p>}</Panel>;
+function AMSPanel({ ams, devices, externalSpool, live, tx }: { ams: any[] | null | undefined; devices?: any[] | null; externalSpool?: any; live: boolean; tx: TFunction<'tech'> }) {
+  const trays = Array.isArray(ams) ? ams : [], units = Array.isArray(devices) ? devices : [];
+  const observed = live && (units.length > 0 || trays.length > 0);
+  return <Panel title={tx('ams')} className="tc-console-panel tc-ams-panel">{observed ? <><div className="tc-ams-units">{units.map((unit) => <section className="tc-ams-unit" key={unit.id}><b>{tx('amsUnit', { id: Number(unit.id) + 1 })}</b>{unit.humidity != null && <small>{tx('amsHumidity', { value: unit.humidity })}</small>}<div className="tc-ams-slots">{(unit.trays ?? []).map((slot: any, index: number) => {
+    const tray = trays.find((item) => Number(item.amsId) === Number(unit.id) && Number(item.slot) === Number(unit.id) * 4 + index) ?? trays.find((item) => Number(item.amsId) === Number(unit.id) && Number(item.slot) === index);
+    const rawColor = typeof tray?.hex === 'string' ? tray.hex.replace(/^#/, '').slice(0, 6) : '';
+    const color = /^[0-9a-fA-F]{6}$/.test(rawColor) ? `#${rawColor}` : null;
+    return <div className="tc-ams-slot" key={`${unit.id}:${index}`}><b>A{index + 1}</b><div className={cls('tc-spool', color && 'loaded')}><span style={color ? { '--spool-color': color } as React.CSSProperties : undefined} /></div><span className="tc-ams-material">{tray?.material || tx('unread')}</span><small>{typeof tray?.remain === 'number' && tray.remain >= 0 ? `${fmtNumber(tray.remain)}%` : '—'}</small></div>;
+  })}</div></section>)}</div>{externalSpool && <div className="tc-ams-external">{tx('externalSpool')}: {externalSpool.tray_type || externalSpool.trayType || tx('unread')}</div>}</> : <p className="tc-ams-note">{live ? tx('amsNotRead') : tx('deviceOffline')}</p>}</Panel>;
 }
 
 function ConnectionStatus({ live, gatewayOnline, stale, lastSeen, diagnostics, tx }: { live: boolean; gatewayOnline: boolean; stale: boolean; lastSeen: number | null; diagnostics: any; tx: TFunction<'tech'> }) {

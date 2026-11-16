@@ -1,6 +1,6 @@
 // 门店网关事件处理与指令构造（协议见 docs/10-STORE-GATEWAY.md）
 import { colorById, humanFailure, sealText } from '@taiyue/shared';
-import { Env, one, all, stmt, id, now, getSettings, auditStmt, notifyStmt } from '../lib/core';
+import { Env, one, all, stmt, id, now, getSettings, auditStmt, notifyStmt, writeDiagnosticLog } from '../lib/core';
 import { decrypt, hmacHex, sha256Hex } from '../lib/crypto';
 import { loadTask, transition, captureStmts, pickupCode, itemLabel, adminNotifyStmts, TaskRow } from './tasks';
 import { runBatch } from './ledger';
@@ -71,6 +71,41 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
   const p = msg.payload ?? {};
   switch (msg.type) {
     case 'telemetry': return onTelemetry(env, storeId, p);
+    case 'printer.file_progress': {
+      const operation = await one<any>(db, `SELECT printer_id,gateway_id,status,progress_total FROM printer_file_operations WHERE id=?`, p.operationId);
+      if (!operation || operation.gateway_id !== gatewayId || operation.printer_id !== p.printerId || operation.status !== 'RUNNING' || !Number.isSafeInteger(p.bytes) || !Number.isSafeInteger(p.total) || p.total !== operation.progress_total || p.bytes < 0 || p.bytes > p.total) return { invalidate: null };
+      await db.prepare('UPDATE printer_file_operations SET progress_bytes=?,updated_at=? WHERE id=? AND status=\'RUNNING\'').bind(p.bytes, now(), p.operationId).run();
+      return { invalidate: { roles: ['ADMIN'], keys: [`printer:${p.printerId}`] } };
+    }
+    case 'printer.file_result': {
+      const operation = await one<any>(db, `SELECT * FROM printer_file_operations WHERE id=?`, p.operationId);
+      if (!operation || operation.gateway_id !== gatewayId || operation.printer_id !== p.printerId || operation.status !== 'RUNNING') return { invalidate: null };
+      let ok = p.ok === true, result: any = null;
+      if (operation.kind === 'LIST' && ok) {
+        const files = Array.isArray(p.result?.files) ? p.result.files.slice(0, 500).flatMap((item: any) => {
+          if (!item || typeof item.name !== 'string' || item.name.length > 180 || /[\\/\0\r\n]/.test(item.name) || !['file', 'directory'].includes(item.type)) return [];
+          return [{ name: item.name, type: item.type, size: Number.isSafeInteger(item.size) && item.size >= 0 ? item.size : null,
+            modifiedAt: typeof item.modifiedAt === 'string' && Number.isFinite(Date.parse(item.modifiedAt)) ? item.modifiedAt : null }];
+        }) : [];
+        result = { files, truncated: (p.result?.files?.length ?? 0) > 500 };
+      } else if (operation.kind === 'UPLOAD' && ok) {
+        const uploaded = p.result;
+        ok = uploaded?.verified === true && uploaded.name === operation.file_name && uploaded.size === operation.expected_size &&
+          typeof uploaded.sha256 === 'string' && uploaded.sha256.toLowerCase() === String(operation.expected_sha256).toLowerCase();
+        if (ok) result = { name: uploaded.name, size: uploaded.size, sha256: uploaded.sha256, verified: true };
+      }
+      const errorCode = ok ? null : typeof p.error === 'string' && /^[A-Z0-9_]{2,80}$/.test(p.error) ? p.error : operation.kind === 'UPLOAD' ? 'P2S_FILE_INTEGRITY_MISMATCH' : 'P2S_FTPS_ERROR';
+      const timestamp = now();
+      await db.batch([
+        stmt(db, `UPDATE printer_file_operations SET status=?,result_json=?,error_code=?,progress_bytes=CASE WHEN ?='DONE' THEN progress_total ELSE progress_bytes END,updated_at=?,completed_at=? WHERE id=? AND status='RUNNING'`, ok ? 'DONE' : 'FAILED', result ? JSON.stringify(result) : null, errorCode, ok ? 'DONE' : 'FAILED', timestamp, timestamp, operation.id),
+        stmt(db, `UPDATE gateway_commands SET status=?,error=?,acked_at=? WHERE id=? AND type IN ('printer.files.list','printer.file.upload')`, ok ? 'DONE' : 'FAILED', errorCode, timestamp, operation.id),
+        ...(operation.object_key ? [stmt(db, 'DELETE FROM files WHERE key=?', operation.object_key)] : []),
+        auditStmt(db, `gateway:${gatewayId}`, `printer.file.${operation.kind.toLowerCase()}.completed`, 'printer', operation.printer_id, { operationId: operation.id, status: ok ? 'DONE' : 'FAILED', fileName: operation.file_name ?? null, size: operation.expected_size ?? null, errorCode }),
+      ]);
+      if (operation.object_key) await env.FILES.delete(operation.object_key);
+      await writeDiagnosticLog(db, { level: ok ? 'INFO' : 'ERROR', service: 'gateway', event: `printer.file.${operation.kind.toLowerCase()}.completed`, actorId: `gateway:${gatewayId}`, errorCode, context: { operationId: operation.id, printerId: operation.printer_id, status: ok ? 'DONE' : 'FAILED' } });
+      return { invalidate: { roles: ['ADMIN'], keys: [`printer:${operation.printer_id}`] } };
+    }
     case 'printer.test_progress': {
       const test = await one<any>(db, 'SELECT printer_id,gateway_id,status,expires_at FROM printer_connection_tests WHERE id=?', p.testId);
       const columns: Record<string, string> = { network: 'network_result', tls: 'tls_result', identity: 'identity_result', mqttAuth: 'mqtt_auth_result', subscribe: 'subscribe_result', telemetry: 'telemetry_result' };
@@ -101,10 +136,12 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
           typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : null, test.id),
         auditStmt(db, `gateway:${gatewayId}`, 'printer.connection_test.completed', 'printer', test.printer_id, { testId: test.id, status: probePass ? 'PASS' : 'FAIL', ...safe }),
       ]);
+      await writeDiagnosticLog(db, { level: probePass ? 'INFO' : 'ERROR', service: 'gateway', event: 'printer.connection_test.completed', actorId: `gateway:${gatewayId}`, errorCode: probePass ? null : (typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : 'P2S_PROBE_FAILED'), message: `Printer connection diagnostic ${probePass ? 'passed' : 'failed'}`, context: { testId: test.id, printerId: test.printer_id, ...safe } });
       return { invalidate: { roles: ['ADMIN'], keys: [`printer:${test.printer_id}`, 'printers'] } };
     }
     case 'command.ack': {
       await db.prepare("UPDATE gateway_commands SET status=?, acked_at=?, error=? WHERE id=?").bind(p.ok ? 'ACKED' : 'FAILED', now(), p.error ?? null, p.commandId).run();
+      if (!p.ok) await writeDiagnosticLog(db, { level: 'ERROR', service: 'gateway', event: 'command.ack_failed', actorId: `gateway:${gatewayId}`, errorCode: typeof p.error === 'string' && /^[A-Z0-9_]{2,80}$/.test(p.error) ? p.error : 'DEVICE_COMMAND_FAILED', context: { commandId: String(p.commandId ?? '').slice(0, 100) } });
       if (!p.ok) {
         const cmd = await one<any>(db, 'SELECT * FROM gateway_commands WHERE id=?', p.commandId);
         if (cmd?.type === 'printer.start' && cmd.task_id) {
@@ -216,10 +253,12 @@ async function onTelemetry(env: Env, storeId: string, p: { printerId: string; re
   else if (severe) status = 'ERROR';
   else if (gs === 'RUNNING' || gs === 'PREPARE') status = 'PRINTING';
   else if (gs === 'PAUSE') status = 'PAUSED';
-  else if (pr.status === 'RESERVED') status = 'RESERVED';
-  else if (pr.needs_bed_clear) status = 'NEEDS_BED_CLEAR';
-  else if (pr.status === 'ERROR' && pr.current_task_id == null && !severe && ['IDLE', 'FINISH', 'FAILED', ''].includes(gs)) status = pr.needs_bed_clear ? 'NEEDS_BED_CLEAR' : 'IDLE';
-  else status = 'IDLE';
+  else if (gs === 'FAILED') status = 'ERROR';
+  else if (['IDLE', 'FINISH'].includes(gs)) {
+    if (pr.status === 'RESERVED') status = 'RESERVED';
+    else if (pr.needs_bed_clear) status = 'NEEDS_BED_CLEAR';
+    else status = 'IDLE';
+  } else status = pr.status;
   const { printerId, online, ...tel } = p;
   const parsedReportAt = typeof p.reportedAt === 'string' ? Date.parse(p.reportedAt) : NaN;
   const hasReportTimestamp = Object.prototype.hasOwnProperty.call(p, 'reportedAt');

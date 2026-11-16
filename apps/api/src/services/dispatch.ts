@@ -9,8 +9,13 @@ export interface PrinterRow {
 }
 export interface Telemetry {
   gcodeState?: string; progress?: number; remainingMin?: number; layer?: number; totalLayers?: number; nozzle?: number; bed?: number;
+  nozzleTarget?: number | null; bedTarget?: number | null; chamberTemperature?: number | null;
+  partFanSpeed?: number | null; auxiliaryFanSpeed?: number | null; chamberFanSpeed?: number | null;
+  speedLevel?: number | null; speedMultiplier?: number | null; currentStage?: string | number | null; gcodeFile?: string | null;
   ams?: { slot: number; hex: string; material: string; remain?: number }[]; hms?: { code: string; severity: 'fatal' | 'serious' | 'common' | 'info'; text?: string }[];
-  jobName?: string; firmware?: string;
+  amsDevices?: unknown[]; externalSpool?: unknown; airduct?: unknown; wifiSignal?: string | null; camera?: unknown;
+  functions?: unknown; sdcard?: unknown; fieldMeta?: Record<string, { source: string; observedAt: string; type: string }>;
+  source?: string; jobName?: string; firmware?: string;
   chamberLight?: 'on' | 'off';
 }
 export const telemetryOf = (p: PrinterRow): Telemetry => (p.telemetry_json ? JSON.parse(p.telemetry_json) : {});

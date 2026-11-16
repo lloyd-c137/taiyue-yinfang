@@ -9,7 +9,7 @@ const CA_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'printer
 const REPORT_TOPIC = (serial) => `device/${serial}/report`;
 const REQUEST_TOPIC = (serial) => `device/${serial}/request`;
 
-function checkP2SIdentity(serial, certificate) {
+export function checkP2SIdentity(serial, certificate) {
   const standardError = tls.checkServerIdentity(serial, certificate);
   if (!standardError) return undefined;
   // Bambu's documented printer certificate identity is its serial in CN.
@@ -82,25 +82,116 @@ function number(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function parseTelemetry(message) {
+const TRACKED_FIELDS = new Set([
+  'gcode_state', 'mc_percent', 'mc_remaining_time', 'layer_num', 'total_layer_num', 'stg_cur', 'subtask_name', 'gcode_file',
+  'nozzle_temper', 'nozzle_target_temper', 'bed_temper', 'bed_target_temper', 'spd_lvl', 'spd_mag', 'lights_report',
+  'cooling_fan_speed', 'big_fan1_speed', 'big_fan2_speed', 'device', 'ams', 'vir_slot', 'hms', 'mc_print_error_code',
+  'print_error', 'wifi_signal', 'ipcam', 'fun', 'sdcard', 'fan_gear',
+]);
+
+/** MQTT reports are deltas: recurse into objects, replace arrays as snapshots, and retain omitted values. */
+export function mergeP2SDelta(previous, delta) {
+  if (!delta || typeof delta !== 'object' || Array.isArray(delta)) return previous;
+  const merged = { ...previous };
+  for (const [key, value] of Object.entries(delta)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) merged[key] = structuredClone(value);
+    else if (value && typeof value === 'object') merged[key] = mergeP2SDelta(merged[key] && typeof merged[key] === 'object' && !Array.isArray(merged[key]) ? merged[key] : {}, value);
+    else merged[key] = value;
+  }
+  return merged;
+}
+
+function reportObject(message) {
   let payload;
   try { payload = JSON.parse(message.toString()); } catch { return null; }
   const print = payload?.print?.print ?? payload?.print ?? payload;
-  const keys = ['gcode_state', 'mc_percent', 'nozzle_temper', 'bed_temper', 'mc_remaining_time', 'mc_print_error_code', 'print_error', 'lights_report'];
-  if (!print || !keys.some((key) => Object.hasOwn(print, key))) return null;
+  if (!print || typeof print !== 'object' || Array.isArray(print)) return null;
+  const hasTrackedField = Object.keys(print).some((key) => TRACKED_FIELDS.has(key));
+  return hasTrackedField ? print : null;
+}
+
+function percent(value) {
+  const parsed = number(value);
+  if (parsed === null) return null;
+  // P2S reports an integer percentage, but clamp malformed firmware values.
+  return Math.max(0, Math.min(100, parsed));
+}
+
+function hmsItems(value) {
+  if (!Array.isArray(value)) return value ?? null;
+  const severities = { 1: 'fatal', 2: 'serious', 3: 'common', 4: 'info' };
+  return value.map((item) => {
+    if (!item || typeof item !== 'object') return { code: String(item), severity: 'unknown' };
+    const attr = number(item.attr), code = number(item.code);
+    const severityNumber = code == null ? null : ((Math.trunc(code) >>> 16) & 0xffff);
+    const padded = (n) => Math.max(0, Math.trunc(n)).toString(16).toUpperCase().padStart(4, '0');
+    const codeString = item.codeString ?? (attr != null && code != null ? `${padded(Math.trunc(attr) >>> 16)}_${padded(Math.trunc(attr) & 0xffff)}_${padded(severityNumber ?? 0)}_${padded(Math.trunc(code) & 0xffff)}` : String(item.code ?? 'UNKNOWN'));
+    return { code: String(codeString), severity: item.severity ?? severities[severityNumber] ?? 'unknown', text: item.msg ?? item.message ?? item.description ?? null, module: attr == null ? null : ((Math.trunc(attr) >>> 24) & 0xff) };
+  });
+}
+
+function normalizeP2SState(raw, observedAt, previousMeta = {}, changedFields = Object.keys(raw)) {
+  const device = raw.device && typeof raw.device === 'object' ? raw.device : {};
+  const ctcTemp = number(device.ctc?.info?.temp);
+  const lights = Array.isArray(raw.lights_report) ? raw.lights_report : [];
+  const lightMode = lights.find((light) => light?.node === 'chamber_light')?.mode;
+  const trayGroups = Array.isArray(raw.ams?.ams) ? raw.ams.ams : [];
+  const trays = trayGroups.flatMap((group, amsIndex) => (Array.isArray(group?.tray) ? group.tray : []).map((tray, trayIndex) => ({
+    amsId: number(group?.id) ?? amsIndex,
+    slot: trayIndex,
+    globalSlot: (number(group?.id) ?? amsIndex) * 4 + trayIndex,
+    trayId: tray?.id ?? null,
+    material: tray?.tray_type ?? null,
+    color: tray?.tray_color ?? null,
+    hex: typeof tray?.tray_color === 'string' ? tray.tray_color.replace(/^#/, '').slice(0, 6) : null,
+    remainingPercent: percent(tray?.remain),
+    remain: percent(tray?.remain),
+    loaded: Boolean(tray?.tray_type || tray?.tray_uuid || tray?.tag_uid),
+    tagUid: tray?.tag_uid ?? null,
+  })));
+  const meta = { ...previousMeta };
+  for (const key of changedFields) if (TRACKED_FIELDS.has(key)) meta[key] = { source: 'mqtt.report', observedAt, type: Array.isArray(raw[key]) ? 'array' : raw[key] === null ? 'null' : typeof raw[key] };
   const status = {
-    deviceState: typeof print.gcode_state === 'string' ? print.gcode_state : null,
-    progressPercent: number(print.mc_percent),
-    nozzleTemperatureC: number(print.nozzle_temper),
-    bedTemperatureC: number(print.bed_temper),
-    remainingMinutes: number(print.mc_remaining_time),
-    errorCode: print.mc_print_error_code ?? print.print_error ?? null,
+    deviceState: typeof raw.gcode_state === 'string' ? raw.gcode_state : undefined,
+    progressPercent: percent(raw.mc_percent),
+    remainingMinutes: number(raw.mc_remaining_time),
+    layer: number(raw.layer_num),
+    totalLayers: number(raw.total_layer_num),
+    currentStage: raw.stg_cur ?? null,
+    taskName: raw.subtask_name ?? null,
+    gcodeFile: raw.gcode_file ?? null,
+    nozzleTemperatureC: number(raw.nozzle_temper),
+    nozzleTargetTemperatureC: number(raw.nozzle_target_temper),
+    bedTemperatureC: number(raw.bed_temper),
+    bedTargetTemperatureC: number(raw.bed_target_temper),
+    chamberTemperatureC: ctcTemp,
+    speedLevel: number(raw.spd_lvl),
+    speedMultiplier: number(raw.spd_mag),
+    errorCode: raw.mc_print_error_code ?? raw.print_error ?? null,
+    partFanSpeed: number(raw.cooling_fan_speed),
+    auxiliaryFanSpeed: number(raw.big_fan1_speed),
+    chamberFanSpeed: number(raw.big_fan2_speed),
+    chamberLight: ['on', 'off', 'flashing'].includes(lightMode) ? lightMode : undefined,
+    airduct: device.airduct ?? null,
+    ams: { devices: trayGroups.map((group, index) => ({ id: number(group?.id) ?? index, humidity: number(group?.humidity), humidityIndex: number(group?.humidity_index), temperatureC: number(group?.temp), trays: (group?.tray || []).map((tray, slot) => ({ slot, material: tray?.tray_type ?? null, color: tray?.tray_color ?? null, remainingPercent: percent(tray?.remain), tagUid: tray?.tag_uid ?? null, loaded: Boolean(tray?.tray_type || tray?.tray_uuid || tray?.tag_uid) })) })), trays: trays.map((tray) => ({ ...tray, slot: tray.globalSlot })), externalSpool: raw.vir_slot && typeof raw.vir_slot === 'object' ? { ...raw.vir_slot, slot: 254, globalSlot: 254 } : raw.vir_slot ?? null },
+    hms: hmsItems(raw.hms),
+    wifiSignal: raw.wifi_signal ?? null,
+    camera: raw.ipcam ?? null,
+    functions: raw.fun ?? null,
+    sdcard: raw.sdcard ?? null,
+    fieldMeta: meta,
+    source: 'mqtt.report',
   };
-  const chamberLight = Array.isArray(print.lights_report)
-    ? print.lights_report.find((light) => light?.node === 'chamber_light')?.mode
-    : undefined;
-  if (['on', 'off', 'flashing'].includes(chamberLight)) status.chamberLight = chamberLight;
-  return status;
+  // Do not turn a valid prior value into null just because a delta omitted its field.
+  return Object.fromEntries(Object.entries(status).filter(([, value]) => value !== undefined));
+}
+
+export function parseP2STelemetry(message) {
+  const raw = reportObject(message);
+  if (!raw) return null;
+  const observedAt = new Date().toISOString();
+  return normalizeP2SState(raw, observedAt);
 }
 
 function errorCategory(error) {
@@ -126,6 +217,8 @@ export class P2SClient {
   #retry = 0;
   #subscribed = false;
   #commandSequence = 0;
+  #lastPushAllAt = 0;
+  #rawState = {};
   #listeners = new Set();
   #status = {
     online: false,
@@ -137,6 +230,8 @@ export class P2SClient {
     remainingMinutes: null,
     errorCode: null,
     chamberLight: null,
+    partFanSpeed: null,
+    auxiliaryFanSpeed: null,
     updatedAt: null,
     stale: true,
     lastError: null,
@@ -169,7 +264,8 @@ export class P2SClient {
     if (mode !== 'on' && mode !== 'off') throw Object.assign(new Error('INVALID_LIGHT_MODE'), { code: 'INVALID_LIGHT_MODE' });
     const before = this.getStatus();
     if (!before.online || before.stale) throw Object.assign(new Error('DEVICE_OFFLINE_OR_STALE'), { code: 'DEVICE_OFFLINE_OR_STALE' });
-    if (!['IDLE', 'FINISH'].includes(before.deviceState)) throw Object.assign(new Error('PRINTER_BUSY'), { code: 'PRINTER_BUSY' });
+    // FAILED is a terminal print-job state; the cloud task lock is checked separately.
+    if (!['IDLE', 'FINISH', 'FAILED'].includes(before.deviceState)) throw Object.assign(new Error('PRINTER_BUSY'), { code: 'PRINTER_BUSY' });
     if (!['on', 'off'].includes(before.chamberLight)) throw Object.assign(new Error('LIGHT_STATE_UNAVAILABLE'), { code: 'LIGHT_STATE_UNAVAILABLE' });
     if (!this.#client || !this.#subscribed) throw Object.assign(new Error('MQTT_NOT_READY'), { code: 'MQTT_NOT_READY' });
 
@@ -250,9 +346,9 @@ export class P2SClient {
   async refreshStatus(timeoutMs = 12_000) {
     if (!this.#client || !this.#connected || !this.#subscribed) throw Object.assign(new Error('MQTT_NOT_READY'), { code: 'MQTT_NOT_READY' });
     const before = Date.parse(this.#status.updatedAt || '') || 0;
-    this.#client.publish(REQUEST_TOPIC(this.#serial), JSON.stringify({
-      pushing: { sequence_id: String(++this.#commandSequence), command: 'pushall', version: 1, push_target: 1 },
-    }), { qos: 0 }, (error) => { if (error) this.#status.lastError = 'PROTOCOL'; });
+    // P2S limits full-state requests. A connected session gets one pushall at connect;
+    // manual refreshes are coalesced to at most one per five minutes.
+    if (Date.now() - this.#lastPushAllAt >= 300_000) this.#requestFullState();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { off(); reject(Object.assign(new Error('TELEMETRY_TIMEOUT'), { code: 'TELEMETRY_TIMEOUT' })); }, timeoutMs);
       const off = this.onStatus((status) => {
@@ -353,22 +449,21 @@ export class P2SClient {
           }
           this.#subscribed = true;
           this.#emit();
-          client.publish(REQUEST_TOPIC(this.#serial), JSON.stringify({
-            pushing: { sequence_id: '0', command: 'pushall', version: 1, push_target: 1 },
-          }), { qos: 0 }, (publishError) => {
-            if (publishError) failed(publishError);
-          });
+          this.#requestFullState(client, (publishError) => { if (publishError) failed(publishError); });
           if (!settled) { settled = true; resolve(); }
         });
       });
       client.on('message', (topic, message) => {
         if (topic !== REPORT_TOPIC(this.#serial)) return;
-        const fields = parseTelemetry(message);
-        if (!fields) return;
+        const delta = reportObject(message);
+        if (!delta) return;
+        this.#rawState = mergeP2SDelta(this.#rawState, delta);
+        const observedAt = new Date().toISOString();
+        const fields = normalizeP2SState(this.#rawState, observedAt, this.#status.fieldMeta || {}, Object.keys(delta));
         this.#status = {
           ...this.#status,
           ...fields,
-          updatedAt: new Date().toISOString(),
+          updatedAt: observedAt,
           connectionState: 'CONNECTED',
           lastError: null,
         };
@@ -389,5 +484,13 @@ export class P2SClient {
         this.#scheduleReconnect();
       });
     });
+  }
+
+  #requestFullState(client = this.#client, callback = () => {}) {
+    if (!client || !this.#connected || !this.#subscribed) return;
+    this.#lastPushAllAt = Date.now();
+    client.publish(REQUEST_TOPIC(this.#serial), JSON.stringify({
+      pushing: { sequence_id: String(++this.#commandSequence), command: 'pushall', version: 1, push_target: 1 },
+    }), { qos: 0, retain: false }, callback);
   }
 }
