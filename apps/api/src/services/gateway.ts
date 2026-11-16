@@ -71,6 +71,14 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
   const p = msg.payload ?? {};
   switch (msg.type) {
     case 'telemetry': return onTelemetry(env, storeId, p);
+    case 'printer.test_progress': {
+      const test = await one<any>(db, 'SELECT printer_id,gateway_id,status,expires_at FROM printer_connection_tests WHERE id=?', p.testId);
+      const columns: Record<string, string> = { network: 'network_result', tls: 'tls_result', identity: 'identity_result', mqttAuth: 'mqtt_auth_result', subscribe: 'subscribe_result', telemetry: 'telemetry_result' };
+      const column = columns[p.stage];
+      if (!test || test.gateway_id !== gatewayId || p.printerId !== test.printer_id || test.status !== 'RUNNING' || Date.parse(test.expires_at) <= Date.now() || !column || !['PASS', 'FAIL', 'NOT_TESTED'].includes(p.status)) return { invalidate: null };
+      await db.prepare(`UPDATE printer_connection_tests SET ${column}=? WHERE id=? AND status='RUNNING'`).bind(p.status, p.testId).run();
+      return { invalidate: null };
+    }
     case 'printer.test_result': {
       const test = await one<any>(db, 'SELECT id, printer_id, gateway_id, status, expires_at FROM printer_connection_tests WHERE id=?', p.testId);
       if (!test || test.gateway_id !== gatewayId || p.printerId !== test.printer_id || !['QUEUED', 'RUNNING'].includes(test.status) || Date.parse(test.expires_at) <= Date.now()) return { invalidate: null };

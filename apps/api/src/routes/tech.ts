@@ -223,8 +223,36 @@ const gatewayReloadStmt = (db: D1Database, printerId: string) => {
     commandId, `printer-config:${printerId}:${commandId}`, now());
 };
 
-tech.get('/gateways', async (c) => c.json({ items: await all<any>(c.env.DB,
-  "SELECT id,name,store_id,last_seen_at FROM gateways WHERE store_id=? AND revoked_at IS NULL ORDER BY created_at", c.env.STORE_ID) }));
+tech.get('/gateways', async (c) => {
+  const items = await all<any>(c.env.DB, "SELECT id,name,store_id,version,last_seen_at FROM gateways WHERE store_id=? AND revoked_at IS NULL ORDER BY created_at", c.env.STORE_ID);
+  return c.json({ items: items.map((item) => ({ ...item, nodeCompatible: String(item.version ?? '').startsWith('node-p2s-connector/'), online: !!item.last_seen_at && Date.now() - Date.parse(item.last_seen_at) < 30_000 })) });
+});
+
+tech.post('/gateway-pairings', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const body = await c.req.json<any>().catch(() => null);
+  if (!body || Object.keys(body).some((key) => key !== 'name') || (body.name !== undefined && (typeof body.name !== 'string' || body.name.length > 80))) {
+    return jsonError(400, 'INVALID_GATEWAY_CONFIG', '网关名称格式不正确');
+  }
+  const storeId = c.env.STORE_ID;
+  const online = await one<any>(c.env.DB, "SELECT id,name FROM gateways WHERE store_id=? AND revoked_at IS NULL AND last_seen_at>? ORDER BY last_seen_at DESC LIMIT 1", storeId, new Date(Date.now() - 30_000).toISOString());
+  if (online) return c.json({ code: 'GATEWAY_ALREADY_ONLINE', gateway: online }, 409);
+  await c.env.DB.prepare('DELETE FROM gateway_pairings WHERE store_id=? AND used_at IS NULL AND expires_at<=?').bind(storeId, now()).run();
+  const pending = await one<any>(c.env.DB, 'SELECT id,expires_at FROM gateway_pairings WHERE store_id=? AND used_at IS NULL AND expires_at>? LIMIT 1', storeId, now());
+  if (pending) return jsonError(409, 'GATEWAY_PAIRING_PENDING', '已有一个有效配对码；等待其过期后可重新创建');
+  const pairingId = id(), code = randomToken(24), timestamp = now(), expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare('INSERT INTO gateway_pairings(id,store_id,code_hash,name,created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?)')
+        .bind(pairingId, storeId, await sha256Hex(code), body?.name?.trim() || 'Mac LAN Connector', `tech:${c.get('techOwner').id}`, timestamp, expiresAt),
+      auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'gateway.pairing.created', 'gateway_pairing', pairingId, { expiresAt }),
+    ]);
+  } catch (error) {
+    if (/UNIQUE/i.test(String((error as any)?.message))) return jsonError(409, 'GATEWAY_PAIRING_PENDING', '已有一个有效配对码');
+    throw error;
+  }
+  return c.json({ pairingId, code, expiresAt }, 201);
+});
 
 tech.post('/devices', async (c) => {
   if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');

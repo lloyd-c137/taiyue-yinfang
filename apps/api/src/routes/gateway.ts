@@ -1,12 +1,37 @@
 import { Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
-import { Env, ApiError, one, now } from '../lib/core';
-import { sha256Hex } from '../lib/crypto';
+import { Env, ApiError, one, now, id, auditStmt } from '../lib/core';
+import { sha256Hex, randomToken, hmacHex, encrypt } from '../lib/crypto';
 import { hubStub } from '../lib/hub';
 import { loadSession, COOKIE } from '../lib/auth';
 
 type H = { Bindings: Env };
 export const gateway = new Hono<H>();
+
+/** One-use, short-lived local pairing code. It is exchanged for the normal Gateway bearer token. */
+gateway.post('/pair', async (c) => {
+  const body = await c.req.json<any>().catch(() => null);
+  if (!body || Object.keys(body).length !== 1 || typeof body.code !== 'string' || !/^[A-Za-z0-9_-]{32}$/.test(body.code)) {
+    throw new ApiError(400, 'INVALID_PAIRING_CODE', 'invalid pairing code');
+  }
+  const timestamp = now(), codeHash = await sha256Hex(body.code), gatewayId = id();
+  const token = `tyg_${randomToken(32)}`;
+  const signKey = await hmacHex(token, 'taiyue-cmd');
+  const encryptedSignKey = await encrypt(c.env.DATA_KEY, signKey);
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE gateway_pairings SET used_at=?,gateway_id=? WHERE code_hash=? AND used_at IS NULL AND expires_at>? AND
+      NOT EXISTS (SELECT 1 FROM gateways g WHERE g.store_id=gateway_pairings.store_id AND g.revoked_at IS NULL AND g.last_seen_at>?)
+      RETURNING store_id,name`).bind(timestamp, gatewayId, codeHash, timestamp, new Date(Date.now() - 30_000).toISOString()),
+    c.env.DB.prepare(`INSERT INTO gateways(id,store_id,name,token_hash,sign_key_enc,created_at)
+      SELECT ?,store_id,name,?,?,? FROM gateway_pairings WHERE code_hash=? AND used_at=? AND gateway_id=?`)
+      .bind(gatewayId, await sha256Hex(token), encryptedSignKey, timestamp, codeHash, timestamp, gatewayId),
+    c.env.DB.prepare(`INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail_json,ip,created_at)
+      SELECT ?,created_by,'gateway.paired','gateway',?,'{}',NULL,? FROM gateway_pairings WHERE code_hash=? AND used_at=? AND gateway_id=?`)
+      .bind(id(), gatewayId, timestamp, codeHash, timestamp, gatewayId),
+  ]);
+  if (!result[1]?.meta?.changes) throw new ApiError(401, 'PAIRING_EXPIRED_OR_USED', 'pairing code expired, was used, or a Gateway is already online');
+  return c.json({ gatewayId, token }, 201, { 'cache-control': 'no-store' });
+});
 
 async function gw(c: any) {
   const auth = c.req.header('authorization') ?? '';
