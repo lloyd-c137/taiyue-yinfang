@@ -27,6 +27,17 @@ export const conflict = (msg: string, code = 'CONFLICT', details?: unknown) => n
 export const unprocessable = (msg: string, code = 'UNPROCESSABLE', details?: unknown) => new ApiError(422, code, msg, details);
 
 export const now = () => new Date().toISOString();
+
+export function sameOriginRequest(request: Request, appEnv?: string) {
+  const origin = request.headers.get('origin');
+  if (!origin) return false;
+  try {
+    const source = new URL(origin), target = new URL(request.url);
+    if (source.origin === target.origin) return true;
+    const loopbacks = new Set(['localhost', '127.0.0.1', '::1']);
+    return appEnv === 'dev' && source.protocol === target.protocol && loopbacks.has(source.hostname) && loopbacks.has(target.hostname);
+  } catch { return false; }
+}
 export const id = () => ulid();
 
 /** 门店时区的日期 YYYY-MM-DD 与 YYMMDD */

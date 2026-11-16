@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { Env, ApiError, all, auditStmt, id, now, one, stmt } from '../lib/core';
+import { Env, ApiError, all, auditStmt, id, now, one, stmt, sameOriginRequest } from '../lib/core';
 import { randomToken, sha256Hex, verifyPassword, encrypt } from '../lib/crypto';
 import { hubCall, kick } from '../lib/hub';
 
@@ -23,7 +23,7 @@ const tableSpec: Record<string, { label: string; columns: string[]; search: stri
 };
 
 function jsonError(status: number, code: string, message: string) { return new Response(JSON.stringify({ code, messageKey: `errors.${code}`, message }), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } }); }
-function sameOrigin(c: any) { const origin = c.req.header('origin'); return !!origin && new URL(origin).origin === new URL(c.req.url).origin; }
+function sameOrigin(c: any) { return sameOriginRequest(c.req.raw, c.env.APP_ENV); }
 
 async function currentSession(c: any): Promise<TechSessionRow | null> {
   const token = getCookie(c, COOKIE);

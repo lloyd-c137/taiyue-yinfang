@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { ZodError } from 'zod';
-import { Env, Actor, ApiError, id, now, one } from './lib/core';
+import { Env, Actor, ApiError, id, now, one, sameOriginRequest } from './lib/core';
 import { auth } from './routes/auth';
 import { people } from './routes/people';
 import { catalog } from './routes/catalog';
@@ -29,8 +29,7 @@ app.use('*', async (c, next) => {
 app.use('/api/*', async (c, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && c.req.path !== '/api/v1/auth/setup') {
     if (c.req.header('x-requested-with') !== 'taiyue') throw new ApiError(403, 'CSRF', '请求来源不对');
-    const origin = c.req.header('origin');
-    if (origin && new URL(origin).host !== new URL(c.req.url).host) throw new ApiError(403, 'CSRF', '请求来源不对');
+    if (c.req.header('origin') && !sameOriginRequest(c.req.raw, c.env.APP_ENV)) throw new ApiError(403, 'CSRF', '请求来源不对');
   }
   await next();
 });
