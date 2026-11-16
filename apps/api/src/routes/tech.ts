@@ -239,22 +239,26 @@ tech.get('/gateways', async (c) => {
 tech.post('/devices/connect', async (c) => {
   if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
   const b = await c.req.json<any>().catch(() => null);
-  const fields = ['lanIp', 'serial', 'accessCode', 'connectorId', 'connectorChallenge', 'connectorPublicKey'];
-  const allowedFields = [...fields, 'printerId'];
+  const fields = ['lanIp', 'serial', 'connectorId', 'connectorChallenge', 'connectorPublicKey'];
+  const allowedFields = [...fields, 'printerId', 'accessCode'];
   if (!b || Object.keys(b).some((key) => !allowedFields.includes(key)) || fields.some((key) => typeof b[key] !== 'string') ||
       !/^[A-Za-z0-9]{10,32}$/.test(b.serial) || !validP2SIp(b.lanIp, c.env.P2S_ALLOWED_PUBLIC_IPS) ||
-      !b.accessCode || b.accessCode.length > 64 || !/^[0-9a-f-]{36}$/i.test(b.connectorId) || !/^[A-Za-z0-9_-]{32,64}$/.test(b.connectorChallenge)) {
+      !/^[0-9a-f-]{36}$/i.test(b.connectorId) || !/^[A-Za-z0-9_-]{32,64}$/.test(b.connectorChallenge)) {
     return jsonError(400, 'INVALID_PRINTER_CONFIG', 'P2S 地址、序列号或访问码格式不正确；目标 IP 必须在服务端允许列表中');
+  }
+  if (b.accessCode !== undefined && (typeof b.accessCode !== 'string' || b.accessCode.length < 1 || b.accessCode.length > 64)) {
+    return jsonError(400, 'INVALID_CREDENTIAL', '访问码格式不正确');
   }
   if (b.printerId !== undefined && (typeof b.printerId !== 'string' || b.printerId.length > 80)) {
     return jsonError(400, 'INVALID_PRINTER_CONFIG', 'P2S 配置格式不正确');
   }
   const owner = c.get('techOwner'), timestamp = now();
   const existing = b.printerId
-    ? await one<any>(c.env.DB, 'SELECT p.id,p.serial,g.connector_id FROM printers p LEFT JOIN gateways g ON g.id=p.gateway_id WHERE p.id=? AND p.store_id=?', b.printerId, c.env.STORE_ID)
-    : await one<any>(c.env.DB, 'SELECT p.id,p.serial,g.connector_id FROM printers p LEFT JOIN gateways g ON g.id=p.gateway_id WHERE p.serial=? AND p.store_id=?', b.serial.trim(), c.env.STORE_ID);
+    ? await one<any>(c.env.DB, 'SELECT p.id,p.serial,p.access_code_enc,g.connector_id FROM printers p LEFT JOIN gateways g ON g.id=p.gateway_id WHERE p.id=? AND p.store_id=?', b.printerId, c.env.STORE_ID)
+    : await one<any>(c.env.DB, 'SELECT p.id,p.serial,p.access_code_enc,g.connector_id FROM printers p LEFT JOIN gateways g ON g.id=p.gateway_id WHERE p.serial=? AND p.store_id=?', b.serial.trim(), c.env.STORE_ID);
   if (b.printerId && (!existing || existing.serial !== b.serial.trim())) return jsonError(404, 'PRINTER_NOT_FOUND', '待连接设备不存在或序列号已变化');
   if (existing && existing.connector_id !== b.connectorId) return jsonError(409, 'PRINTER_EXISTS', '该序列号已关联到其他网关');
+  if (b.accessCode === undefined && !existing?.access_code_enc) return jsonError(400, 'ACCESS_CODE_REQUIRED', '首次连接请输入 P2S LAN 访问码');
   const printerId = existing?.id ?? id();
   const duplicate = await one<any>(c.env.DB, 'SELECT id FROM printers WHERE serial=? AND id<>?', b.serial.trim(), printerId);
   if (duplicate) return jsonError(409, 'PRINTER_EXISTS', '该序列号已登记');
@@ -262,7 +266,7 @@ tech.post('/devices/connect', async (c) => {
   const token = `tyg_${randomToken(32)}`;
   const signKey = await hmacHex(token, 'taiyue-cmd');
   const [accessCodeEnc, signKeyEnc, credentialEnvelope] = await Promise.all([
-    encrypt(c.env.DATA_KEY, b.accessCode), encrypt(c.env.DATA_KEY, signKey),
+    b.accessCode === undefined ? Promise.resolve(existing.access_code_enc) : encrypt(c.env.DATA_KEY, b.accessCode), encrypt(c.env.DATA_KEY, signKey),
     sealGatewayCredential(b.connectorPublicKey, { challenge: b.connectorChallenge, gatewayId, token }),
   ]);
   const isNewGateway = !(await one(c.env.DB, 'SELECT id FROM gateways WHERE id=?', gatewayId));

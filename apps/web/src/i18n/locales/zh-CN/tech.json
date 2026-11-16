@@ -76,7 +76,7 @@
   "lanIp": "局域网 IP",
   "serial": "序列号",
   "accessCode": "LAN 访问码",
-  "accessCodeHint": "访问码仅加密保存，不会再次显示。",
+  "accessCodeHint": "首次连接需要输入访问码；已保存设备重试时可留空。访问码仅加密保存。",
   "p2sOnly": "第一版仅支持 Bambu Lab P2S。",
   "enterName": "例如：P2S · 门店主机",
   "testQueued": "连接测试已排队",

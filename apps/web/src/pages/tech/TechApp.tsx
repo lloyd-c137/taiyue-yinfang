@@ -242,8 +242,10 @@ function AddPrinter() {
         if (!response.ok) throw new Error();
         local = await response.json();
       } catch { throw new Error(t('connectorUnavailable')); }
+      const { accessCode, ...printerConfig } = form;
       const created = await request<any>('/devices/connect', { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: JSON.stringify({
-        ...form,
+        ...printerConfig,
+        ...(accessCode ? { accessCode } : {}),
         connectorId: local.connectorId,
         connectorChallenge: local.challenge,
         connectorPublicKey: local.publicKey,
@@ -288,7 +290,7 @@ function AddPrinter() {
       </div>
       {error && <div className="tc-error-line" role="alert">{error}</div>}{notice && <div className="tc-success-line" role="status">{notice}</div>}
       <div className="tc-command-buttons">
-        <button className="tc-button primary" disabled={busy || !form.lanIp || !form.serial || !form.accessCode} onClick={() => void connectPrinter()}>{busy ? t('connectingPrinter') : t('connectPrinter')}</button>
+        <button className="tc-button primary" disabled={busy || !form.lanIp || !form.serial} onClick={() => void connectPrinter()}>{busy ? t('connectingPrinter') : t('connectPrinter')}</button>
       </div>
       {(printerId || test) && <div className="tc-probe-results"><b>{test?.status ?? t('notTested')}</b><div className="tc-probe-grid">{[['network_result', t('network')], ['tls_result', t('tlsIdentity')], ['identity_result', t('serial')], ['mqtt_auth_result', t('mqttAuth')], ['subscribe_result', t('subscribe')], ['telemetry_result', t('status')]].map(([key, label]) => <span key={key}>{label}<b>{diagnostic(key)}</b></span>)}</div>{test?.error_code && <code>{test.error_code}</code>}</div>}
     </Panel>

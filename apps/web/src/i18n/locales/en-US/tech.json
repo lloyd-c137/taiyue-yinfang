@@ -76,7 +76,7 @@
   "lanIp": "LAN IP",
   "serial": "Serial number",
   "accessCode": "LAN access code",
-  "accessCodeHint": "The access code is encrypted at rest and is never shown again.",
+  "accessCodeHint": "Enter the access code for first connection. Leave it blank when retrying a saved device; it remains encrypted.",
   "p2sOnly": "Only Bambu Lab P2S is supported in this release.",
   "enterName": "e.g. P2S · Store main",
   "testQueued": "Connection test queued",
