@@ -6,6 +6,7 @@ import { people } from './routes/people';
 import { catalog } from './routes/catalog';
 import { tasks } from './routes/tasks';
 import { admin } from './routes/admin';
+import { analytics } from './routes/analytics';
 import { gateway, realtime } from './routes/gateway';
 import { everyMinute, nightly } from './services/housekeeping';
 import { loadSession, COOKIE } from './lib/auth';
@@ -52,6 +53,7 @@ app.use('/api/v1/*', async (c, next) => {
 app.get('/api/v1/health', (c) => c.json({ ok: true, env: c.env.APP_ENV }));
 app.route('/api/v1/auth', auth);
 app.route('/api/v1/realtime', realtime);
+app.route('/api/v1', analytics);
 app.route('/api/v1/admin', admin);
 app.route('/api/v1', people);
 app.route('/api/v1', catalog);

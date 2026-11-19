@@ -43,6 +43,8 @@ export async function everyMinute(env: Env) {
 /** 每晚：积分对账（流水推导 vs 钱包），不一致只告警、不自动修正 */
 export async function nightly(env: Env) {
   const db = env.DB;
+  // 埋点只留一年
+  await db.prepare("DELETE FROM events WHERE created_at < ?").bind(new Date(Date.now() - 365 * 86400_000).toISOString()).run();
   const bad = await all<{ user_id: string; balance: number; held: number; lb: number; lh: number }>(db, `SELECT w.user_id, w.balance, w.held,
       COALESCE(SUM(CASE WHEN l.kind IN ('GRANT','DEDUCT','CAPTURE','REFUND','REVERSAL') THEN l.amount END),0) AS lb,
       COALESCE(SUM(CASE WHEN l.kind IN ('HOLD','RELEASE','CAPTURE') THEN CASE l.kind WHEN 'CAPTURE' THEN l.amount ELSE l.amount END END),0) AS lh

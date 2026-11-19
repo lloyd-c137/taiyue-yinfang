@@ -27,6 +27,10 @@ admin.get('/today', async (c) => {
       bedClear: await n('SELECT COUNT(*) AS n FROM printers WHERE store_id=? AND needs_bed_clear=1', a.storeId),
       pickup: await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status='COMPLETED'", a.storeId),
       needFile: await n("SELECT COUNT(*) AS n FROM models WHERE status='NEEDS_FILE'"),
+      absent: await n(`SELECT COUNT(*) AS n FROM (SELECT l.user_id, MAX(l.created_at) AS last FROM point_ledger l JOIN users u ON u.id=l.user_id
+        WHERE u.store_id=? AND u.role='STUDENT' AND u.status='ACTIVE' AND l.kind IN ('GRANT','DEDUCT') AND NOT EXISTS (SELECT 1 FROM point_ledger r WHERE r.reverses_id=l.id)
+        GROUP BY l.user_id HAVING last < ?)`, a.storeId, new Date(Date.now() - (await getSettings(db)).absentAlertDays * 86400_000).toISOString()),
+      absentDays: (await getSettings(db)).absentAlertDays,
     },
     stats: {
       created: await n('SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND created_at >= ?', a.storeId, dayStart),

@@ -38,12 +38,13 @@ Cloudflare Workers ── D1 (业务数据) ── R2 (模型/字体/STL/封面)
 | 06 | [验收标准](docs/06-ACCEPTANCE.md) | 端到端场景、非功能指标、上线检查单 |
 | 07 | [开发路线图](docs/07-ROADMAP.md) | M0–M6 里程碑与关卡 |
 | 08 | [开发任务提示词](docs/08-CODEX-PROMPT.md) | 交给工程师 / AI 编码代理的实现指令 |
-| 09 | [决策、开放问题与风险](docs/09-DECISIONS.md) | D-001～D-027、待定问题、风险矩阵 |
+| 09 | [决策、开放问题与风险](docs/09-DECISIONS.md) | D-001～D-028、待定问题、风险矩阵 |
 | 10 | [门店网关](docs/10-STORE-GATEWAY.md) | 网关职责、协议、印章引擎移植、P2S 直连 |
 | 11 | [部署与运维](docs/11-OPERATIONS.md) | 环境、发布、备份、监控、安全与隐私 |
 | 12 | [易用性审计](docs/12-UX-AUDIT.md) | 零学习成本标准 U1–U10、逐页问题与修正 |
 | 13 | [产品结构](docs/13-PRODUCT-STRUCTURE.md) | 玩具把手（必选）+ 印章底座（可选），卡槽互换、制造与定价 |
 | 14 | [学生不登录与 MakerWorld 把手库](docs/14-TEACHER-ONLY-AND-MAKERWORLD.md) | V1.1：取消学生端、老师代办兑换、491 个模型导入与补文件流程 |
+| 15 | [数据与埋点](docs/15-ANALYTICS.md) | V1.2：上课记录与间隔、兑换记录、商城热度角标、埋点事件、后台数据页 |
 | — | [页面设计稿（画布）](https://claude.ai/artifact/1wwxFq2GzT5ZK17a7zFrDt) | V1.2：原则 + 产品结构图 + 设计语言 + 学生 10 页 + 老师 5 页 + 管理员 10 页 + 5 个可交互动效原型（生成器源码在 `design/canvas-generator/`）。V1.1 起学生页面已取消，设计稿中的学生页仅作参考 |
 | — | [MakerWorld 选品清单](data/makerworld-models.csv) | 把手库的 491 个模型；`scripts/gen_makerworld_migration.py` 生成迁移 0012 |
 | — | [上线初始配置](data/initial-config.json) | 门店、打印机、价格规则、取件设置的初始值 |

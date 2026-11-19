@@ -233,6 +233,27 @@ try:
     check(rep['kpi']['tasks'] >= 3 and rep['kpi']['granted'] >= 200, '数据看板来自真实数据')
     csv = adm.r('GET', '/admin/reports/export'); check(csv.status_code == 200 and '任务号' in csv.text, '导出表格')
     adm.ok('POST', f'/admin/printers/{p1}/bed-clear')
+
+    print('R 数据与埋点')
+    fl = 'e2e-flow-1'
+    tea.ok('POST', '/events', {'events': [{'name': 'shop_open', 'sessionId': fl, 'studentId': s2['id']}, {'name': 'shop_search', 'sessionId': fl, 'props': {'q': '独角兽', 'results': 0}},
+        {'name': 'model_pick', 'sessionId': fl, 'modelId': mid, 'props': {'position': 1, 'tag': 'classmates'}}, {'name': 'confirm_view', 'sessionId': fl, 'modelId': mid}]})
+    check(tea.r('POST', '/events', {'events': [{'name': 'hack'}]}).status_code == 400, '埋点只收约定好的事件名')
+    mates = next(x for x in tea.ok('GET', f"/models?forStudent={s2['id']}")['items'] if x['id'] == mid)
+    check(mates['classmates'] >= 1 and mates['popular30'] >= 1, f"商城显示真实热度：同班 {mates['classmates']} 人换过、本月换了 {mates['popular30']} 次")
+    check(tea.r('GET', f"/models?forStudent={other['id']}").status_code == 403, '老师不能看外班学生的商城数据')
+    an = adm.ok('GET', '/admin/analytics/students')
+    me1 = next(x for x in an['items'] if x['id'] == s1['id'])
+    check(me1['lastDay'] and me1['sessions'] >= 1 and me1['daysSince'] == 0, f"登分记为上课：{me1['name']} 今天上课，共 {me1['sessions']} 次")
+    check(me1['redemptions'] >= 1 and me1['lastRedeemAt'], '每个学生的兑换次数和上次兑换时间')
+    tl = adm.ok('GET', f"/admin/analytics/students/{s1['id']}")
+    check(tl['classes'] and tl['redemptions'] and tl['redemptions'][-1]['gapDays'] is None and tl['redemptions'][-1]['classesSincePrev'] >= 1, '学生时间线：每次上课、每次兑换、攒了几节课')
+    rd = adm.ok('GET', '/admin/analytics/redemptions')
+    check(rd['summary']['count'] >= 2 and any(x['first'] for x in rd['items']), f"兑换记录：{rd['summary']['count']} 次，含第一次兑换标记")
+    shop = adm.ok('GET', '/admin/analytics/shop')
+    check(shop['funnel'][0]['n'] >= 1 and any(x['q'] == '独角兽' and x['minResults'] == 0 for x in shop['searches']), '商城漏斗与「没找到」的搜索词')
+    check(tea.r('GET', '/admin/analytics/students').status_code == 403, '老师看不到后台数据')
+    ex = adm.r('GET', '/admin/analytics/export?type=classes'); check(ex.status_code == 200 and '上课日期' in ex.text and '林小悦' in ex.text, '导出上课记录')
     (ROOT / '.e2e-accounts.json').write_text(json.dumps({'teacher': t['login'], 'teacherPwd': 'teacher-pass-1', 'student': f'S{suffix}1', 'studentName': '林小悦',
         'student2': f'S{suffix}2', 'handle': mid, 'handleTitle': m['title'], 'p1': p1, 'p2': p2}, ensure_ascii=False))
     print(f'\n全部通过：{OK} 项')

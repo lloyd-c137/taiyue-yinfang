@@ -48,7 +48,24 @@ catalog.get('/models', requireRole('TEACHER', 'ADMIN'), async (c) => {
   const grade = (c.req.query('grade') ?? 'ALL') as 'LOW' | 'HIGH' | 'ALL';
   const rows = await all<any>(c.env.DB, `SELECT ${MODEL_COLS} FROM models WHERE kind='HANDLE' ${admin ? '' : "AND status='LISTED'"}
     ORDER BY CASE grade_band WHEN 'LOW' THEN 0 WHEN 'HIGH' THEN 1 ELSE 2 END, COALESCE(source_rank, 9999), title`);
-  return c.json({ items: rows.filter((m) => gradeMatches(m.gradeBand, grade)).map((m) => ({ ...m, autoList: !!m.autoList, price: handlePointsFor(rule, m.estGrams ?? 10, 'PLA', m.points), customPrice: m.points != null })) });
+  // 真实热度（不造假）：近 30 天兑换次数；选了学生时再算「同班几人换过（近 90 天）」和「他自己换过几次」
+  const since30 = new Date(Date.now() - 30 * 86400_000).toISOString(), since90 = new Date(Date.now() - 90 * 86400_000).toISOString();
+  const pop = new Map((await all<{ m: string; n: number }>(c.env.DB, `SELECT handle_model_id AS m, COUNT(*) AS n FROM print_tasks WHERE created_at >= ? AND status NOT IN ('CANCELLED','REJECTED') GROUP BY 1`, since30)).map((r) => [r.m, r.n]));
+  const sid = c.req.query('forStudent');
+  let mates = new Map<string, number>(), mine = new Map<string, number>();
+  if (sid) {
+    await assertCanActOnStudent(c.env.DB, a, sid);
+    mates = new Map((await all<{ m: string; n: number }>(c.env.DB, `SELECT t.handle_model_id AS m, COUNT(DISTINCT t.student_id) AS n FROM print_tasks t
+      WHERE t.created_at >= ? AND t.status NOT IN ('CANCELLED','REJECTED') AND t.student_id <> ?
+        AND t.student_id IN (SELECT user_id FROM class_members WHERE member_role='STUDENT' AND class_id IN (SELECT class_id FROM class_members WHERE user_id=? AND member_role='STUDENT'))
+      GROUP BY 1`, since90, sid, sid)).map((r) => [r.m, r.n]));
+    mine = new Map((await all<{ m: string; n: number }>(c.env.DB, `SELECT handle_model_id AS m, COUNT(*) AS n FROM print_tasks WHERE student_id=? AND status NOT IN ('CANCELLED','REJECTED') GROUP BY 1`, sid)).map((r) => [r.m, r.n]));
+  }
+  const items = rows.filter((m) => gradeMatches(m.gradeBand, grade)).map((m) => ({ ...m, autoList: !!m.autoList, price: handlePointsFor(rule, m.estGrams ?? 10, 'PLA', m.points), customPrice: m.points != null,
+    popular30: pop.get(m.id) ?? 0, classmates: mates.get(m.id) ?? 0, mine: mine.get(m.id) ?? 0 }));
+  // 前 3 名且至少换过 2 次才算「热门」
+  const top = [...items].filter((m) => m.popular30 >= 2).sort((x, y) => y.popular30 - x.popular30).slice(0, 3).map((m) => m.id);
+  return c.json({ items: items.map((m) => ({ ...m, hotRank: top.includes(m.id) ? top.indexOf(m.id) + 1 : null })) });
 });
 
 catalog.post('/admin/models', requireRole('ADMIN'), async (c) => {
