@@ -38,7 +38,7 @@ export const HELD_STATUSES: TaskStatus[] = ['PENDING_REVIEW', 'QUEUED', 'PREPARI
 /** 打印机上正在占用的状态。 */
 export const ACTIVE_ON_PRINTER: TaskStatus[] = ['STARTING', 'PRINTING', 'PAUSED'];
 
-/** 学生/老师看到的 5 种状态（+问题、取消）。 */
+/** 老师看到的 5 种状态（+问题、取消）。学生不登录。 */
 export type FriendlyStatus = 'wait' | 'queue' | 'print' | 'ready' | 'gone' | 'oops' | 'cancelled';
 export function friendlyStatus(s: TaskStatus): FriendlyStatus {
   switch (s) {
@@ -52,12 +52,12 @@ export function friendlyStatus(s: TaskStatus): FriendlyStatus {
   }
 }
 export const FRIENDLY_LABEL: Record<FriendlyStatus, string> = {
-  wait: '等老师同意', queue: '排队中', print: '打印中', ready: '可以取了', gone: '已取走',
-  oops: '出了点问题，老师在处理', cancelled: '已取消',
+  wait: '等老师同意', queue: '排队中', print: '打印中', ready: '做好了', gone: '已交给学生',
+  oops: '出了点问题，管理员在处理', cancelled: '已取消',
 };
 export const ADMIN_STATUS_LABEL: Record<TaskStatus, string> = {
   PENDING_REVIEW: '待审核', QUEUED: '排队中', PREPARING: '准备中', READY: '待开始', STARTING: '启动中',
-  PRINTING: '打印中', PAUSED: '已暂停', COMPLETED: '待取件', PICKED_UP: '已取件', EXCEPTION: '有问题',
+  PRINTING: '打印中', PAUSED: '已暂停', COMPLETED: '待交给学生', PICKED_UP: '已交给学生', EXCEPTION: '有问题',
   CANCELLED: '已取消', REJECTED: '已驳回', CLOSED: '已结束',
 };
 
@@ -106,3 +106,18 @@ export function humanFailure(code: string | null | undefined): string {
   };
   return map[code] ?? code;
 }
+
+// ---------- 把手库（MakerWorld 清单导入）----------
+/** 把手分类：导入时按名称关键词自动归类，管理员可改 */
+export const MODEL_CATEGORIES = ['动物', '恐龙和龙', '交通和太空', '机关玩具', '摆件'] as const;
+export type ModelCategory = (typeof MODEL_CATEGORIES)[number];
+/** 适合的年级档（来自清单「年级档」列） */
+export const GRADE_BANDS = [
+  { id: 'LOW', label: '1-2年级' },
+  { id: 'HIGH', label: '4-6年级' },
+  { id: 'BOTH', label: '两档都适合' },
+] as const;
+export type GradeBand = (typeof GRADE_BANDS)[number]['id'];
+export const gradeLabel = (g: string | null | undefined) => GRADE_BANDS.find((b) => b.id === g)?.label ?? '两档都适合';
+/** 老师按年级筛：选 1-2 年级时也包含「两档都适合」 */
+export const gradeMatches = (band: string | null | undefined, want: 'LOW' | 'HIGH' | 'ALL') => want === 'ALL' || band === want || band === 'BOTH' || !band;

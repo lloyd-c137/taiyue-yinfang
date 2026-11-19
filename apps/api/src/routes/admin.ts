@@ -26,7 +26,7 @@ admin.get('/today', async (c) => {
       problems: await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND (status='EXCEPTION' OR cancel_requested_at IS NOT NULL AND status IN ('STARTING','PRINTING','PAUSED') OR id IN (SELECT task_id FROM issues WHERE status='OPEN'))", a.storeId),
       bedClear: await n('SELECT COUNT(*) AS n FROM printers WHERE store_id=? AND needs_bed_clear=1', a.storeId),
       pickup: await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status='COMPLETED'", a.storeId),
-      reviews: await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status='PENDING_REVIEW'", a.storeId),
+      needFile: await n("SELECT COUNT(*) AS n FROM models WHERE status='NEEDS_FILE'"),
     },
     stats: {
       created: await n('SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND created_at >= ?', a.storeId, dayStart),
@@ -122,12 +122,12 @@ admin.post('/tasks/:id/resolve', async (c) => {
   };
   const note = b.note ? `：${b.note}` : '';
   if (t.status === 'EXCEPTION') {
-    let extra: D1PreparedStatement[] = []; let resolution = 'CLOSED'; let msg = '';
-    if (b.action === 'reprint') { extra = [...(t.captured ? [] : releaseStmts(db, t, a.id)), ...reprintStmts()]; resolution = 'REPRINTED'; msg = `重新给你打印：${label}`; }
-    else if (b.action === 'refund') { extra = t.captured ? ledgerStmts(db, t.student_id, 'REFUND', t.points_total, { taskId: t.id, actorId: a.id, reason: `退回：${label}`, key: `task:${t.id}:refund` }) : releaseStmts(db, t, a.id); resolution = 'REFUNDED'; msg = `${t.points_total} 分退回给你了：${label}`; }
-    else { if (!b.note) throw bad('写一句原因'); extra = t.captured ? [] : releaseStmts(db, t, a.id); msg = `${label} 已结束${note}`; }
+    let extra: D1PreparedStatement[] = []; let resolution = 'CLOSED';
+    if (b.action === 'reprint') { extra = [...(t.captured ? [] : releaseStmts(db, t, a.id)), ...reprintStmts()]; resolution = 'REPRINTED'; }
+    else if (b.action === 'refund') { extra = t.captured ? ledgerStmts(db, t.student_id, 'REFUND', t.points_total, { taskId: t.id, actorId: a.id, reason: `退回：${label}`, key: `task:${t.id}:refund` }) : releaseStmts(db, t, a.id); resolution = 'REFUNDED'; }
+    else { if (!b.note) throw bad('写一句原因'); extra = t.captured ? [] : releaseStmts(db, t, a.id); }
     await transition(db, t, 'resolve', { type: 'USER', id: a.id }, { set: { resolution }, note: `管理员处理：${{ reprint: '重新打印', refund: '退回积分', close: '就这样结束' }[b.action]}${note}`,
-      extra: [...extra, ...closeIssues, notifyStmt(db, t.student_id, 'task', msg, `/s/tasks/${t.id}`), auditStmt(db, a.id, `task.resolve.${b.action}`, 'print_task', t.id, b)] });
+      extra: [...extra, ...closeIssues, auditStmt(db, a.id, `task.resolve.${b.action}`, 'print_task', t.id, b)] });
   } else if (t.status === 'COMPLETED' || t.status === 'PICKED_UP') {
     if (!openIssues.length) throw conflict('这个打印没有待处理的问题');
     let extra: D1PreparedStatement[] = [];
@@ -135,7 +135,7 @@ admin.post('/tasks/:id/resolve', async (c) => {
     if (b.action === 'refund') { if (!t.captured) throw conflict('这个打印没有扣过分'); extra = ledgerStmts(db, t.student_id, 'REFUND', t.points_total, { taskId: t.id, actorId: a.id, reason: `退回：${label}`, key: `task:${t.id}:refund` }); }
     if (b.action === 'close' && !b.note) throw bad('写一句原因');
     await runBatch(db, [...extra, ...closeIssues, stmt(db, 'INSERT INTO task_events (id, task_id, from_status, to_status, actor_type, actor_id, note, created_at) VALUES (?,?,?,?,?,?,?,?)', id(), t.id, t.status, t.status, 'USER', a.id, `处理问题：${b.action}${note}`, now()),
-      notifyStmt(db, t.student_id, 'task', b.action === 'reprint' ? `重新给你打印：${label}` : b.action === 'refund' ? `${t.points_total} 分退回给你了` : `问题已处理${note}`, `/s/tasks/${t.id}`), auditStmt(db, a.id, `issue.resolve.${b.action}`, 'print_task', t.id, b)], { duplicate: '这个打印已经退过分了' });
+      auditStmt(db, a.id, `issue.resolve.${b.action}`, 'print_task', t.id, b)], { duplicate: '这个打印已经退过分了' });
   } else throw conflict('现在不能这样处理');
   invalidate(c.env, a.storeId, { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'wallet', 'dispatch', 'today'] }, wu(c));
   if (b.action === 'reprint') kick(c.env, a.storeId, wu(c));
@@ -150,7 +150,7 @@ admin.post('/tasks/:id/cancel-request', async (c) => {
   if (!t.cancel_requested_at) throw conflict('没有取消申请');
   if (decision === 'continue') {
     await db.batch([stmt(db, 'UPDATE print_tasks SET cancel_requested_at=NULL, updated_at=? WHERE id=?', now(), t.id),
-      notifyStmt(db, t.student_id, 'task', `已经在打印了，会继续打完：${itemLabel(t)}`, `/s/tasks/${t.id}`), auditStmt(db, a.id, 'task.cancel_request.continue', 'print_task', t.id)]);
+      auditStmt(db, a.id, 'task.cancel_request.continue', 'print_task', t.id)]);
   } else {
     if (!t.printer_id) throw conflict('找不到打印机');
     await db.batch([enqueueStmt(db, 'printer.stop', { printerId: t.printer_id, taskId: t.id, code: 'STOPPED_BY_ADMIN' }, { taskId: t.id, printerId: t.printer_id, dedupe: `stop:${t.id}:${Date.now()}` }),

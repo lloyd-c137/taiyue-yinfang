@@ -36,7 +36,7 @@ export async function everyMinute(env: Env) {
   // 过期的非启动指令
   await db.prepare("UPDATE gateway_commands SET status='EXPIRED' WHERE status IN ('PENDING','SENT') AND type NOT IN ('printer.start') AND created_at < ?").bind(new Date(Date.now() - 24 * 3600_000).toISOString()).run();
   await db.prepare('DELETE FROM idempotency WHERE created_at < ?').bind(new Date(Date.now() - 24 * 3600_000).toISOString()).run();
-  if (changed) await invalidate(env, storeId, { roles: ['ADMIN', 'TEACHER', 'STUDENT'], keys: ['tasks', 'dispatch', 'printers', 'today'] });
+  if (changed) await invalidate(env, storeId, { roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'dispatch', 'printers', 'today'] });
   await kick(env, storeId);
 }
 

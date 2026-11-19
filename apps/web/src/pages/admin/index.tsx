@@ -1,15 +1,16 @@
 import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { COLORS, PRINTER_LABEL, PrinterStatus, TaskStatus, PricingRule, colorById, humanFailure } from '@taiyue/shared';
+import { COLORS, PRINTER_LABEL, PrinterStatus, TaskStatus, PricingRule, colorById, humanFailure, MODEL_CATEGORIES, GRADE_BANDS, gradeLabel, gradeMatches } from '@taiyue/shared';
 import { api, ApiErr, fileUrl } from '../../lib/api';
 import { useMe, logout } from '../../lib/auth';
 import { AdminPill, Avatar, Coin, Empty, Feedback, HandleImg, Icon, Loading, Mascot, Modal, Toast, timeAgo } from '../../components/ui';
 import { itemName } from '../shared/TaskDetail';
+import { Model } from '../shared/catalog';
 
 const NAV = [
   { to: '/a', icon: 'home', label: '今天', end: true, badge: 'today' }, { to: '/a/print', icon: 'printer', label: '打印', badge: 'problems' },
-  { to: '/a/pickup', icon: 'gift', label: '取件' }, { to: '/a/points', icon: 'coins', label: '积分' },
+  { to: '/a/pickup', icon: 'gift', label: '发成品' }, { to: '/a/points', icon: 'coins', label: '积分' },
   { to: '/a/catalog', icon: 'cube', label: '模型和价格' }, { to: '/a/printers', icon: 'wrench', label: '打印机' }, { to: '/a/accounts', icon: 'users', label: '账号和设置' },
 ];
 
@@ -57,8 +58,8 @@ export function Today() {
     [d.todo.ready, '个打印等着开始', '去开始', 'btn-g', '#E0F2FD', '#0B66A0', '/a/print'],
     [d.todo.problems, '个打印出了问题', '去处理', 'btn-r', '#FDE3E1', '#B42A22', '/a/print?tab=problem'],
     [d.todo.bedClear, '台打印机等着清理平台', '去清理', 'btn-b', '#FFF0D5', '#9A5200', '/a/printers'],
-    [d.todo.pickup, '件成品等学生来取', '去发放', 'btn-b', '#E3F6DC', '#2B6E1C', '/a/pickup'],
-    [d.todo.reviews, '个学生的打印等老师同意', '去看', 'btn-p', '#F1E8FD', '#6B3FB0', '/a/print?tab=all'],
+    [d.todo.pickup, '件成品等着交给学生', '去发放', 'btn-b', '#E3F6DC', '#2B6E1C', '/a/pickup'],
+    [d.todo.needFile ?? 0, '个模型还缺文件（补上才能兑换）', '去补', 'btn-w', '#FFF6D6', '#8A5D00', '/a/catalog?tab=models'],
   ];
   const todo = rows.filter((r) => r[0] > 0);
   return (
@@ -71,7 +72,7 @@ export function Today() {
         </div>}
       <h2 className="sec" style={{ fontSize: 22, marginTop: 10 }}>今天的情况</h2>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: 16 }}>
-        <div className="card kpi"><span className="lbl">提交了</span><b>{d.stats.created} 件</b></div><div className="card kpi"><span className="lbl">打好了</span><b>{d.stats.finished} 件</b></div>
+        <div className="card kpi"><span className="lbl">兑换了</span><b>{d.stats.created} 件</b></div><div className="card kpi"><span className="lbl">打好了</span><b>{d.stats.finished} 件</b></div>
         <div className="card kpi"><span className="lbl">发出积分</span><b>{d.stats.granted} 分</b></div><div className="card kpi"><span className="lbl">打印机在用</span><b>{d.stats.printersBusy} / {d.stats.printersTotal} 台</b></div>
       </div>
       <Link to="/a/data" className="link" style={{ alignSelf: 'flex-start' }}>看完整数据 <Icon n="chev" s={18} /></Link>
@@ -139,7 +140,7 @@ export function Print() {
               <span className="note row" style={{ gap: 8 }}><span style={{ width: 16, height: 16, borderRadius: '50%', background: colorById(t.handle.color)?.hex }} />{colorById(t.handle.color)?.name}{t.base && <>{' + '}<span style={{ width: 16, height: 16, borderRadius: '50%', background: colorById(t.base.color)?.hex }} />{colorById(t.base.color)?.name}</>}<span>· {t.taskNo}</span></span>
               {t.failureText && <span className="err">{t.failureText}</span>}
               {t.issues?.map((i: any) => <span key={i.id} className="note" style={{ color: '#B42A22' }}>{i.reporter}说：{i.description ?? '有问题'}</span>)}
-              {t.cancelRequested && ['STARTING', 'PRINTING', 'PAUSED'].includes(t.status) && <span className="err">学生申请取消（正在打印）</span>}
+              {t.cancelRequested && ['STARTING', 'PRINTING', 'PAUSED'].includes(t.status) && <span className="err">老师申请取消（正在打印）</span>}
             </div>
             {t.status === 'READY' && t.suggestion?.ok && <><button className="link" style={{ color: '#2B6E1C' }} onClick={() => setPick(t)}>用 {t.suggestion.printerName}</button><button className="btn btn-g" onClick={() => setStart({ task: t, printerId: t.suggestion.printerId, printerName: t.suggestion.printerName })}><Icon n="play" s={20} />开始打印</button></>}
             {t.status === 'READY' && t.suggestion && !t.suggestion.ok && <><span className="pill p-amber" style={{ height: 36, fontSize: 15 }}><Icon n="alert" s={16} w={2.8} />{t.suggestion.problem?.detail ?? t.suggestion.problem?.label}</span><button className="btn btn-w" onClick={() => recheck.mutate()}>{t.suggestion.problem?.fix ?? '再看一下'}</button></>}
@@ -205,63 +206,51 @@ function Resolve({ t, onClose, onDone }: { t: any; onClose: () => void; onDone: 
       <p className="note">{t.failureText ?? (t.issues?.[0] ? `${t.issues[0].reporter}说：${t.issues[0].description ?? '有问题'}` : '')}</p>
       <b className="big">怎么处理？</b>
       {opts.map(([k, title, sub, icon]) => <button key={k} className={`choice${action === k ? ' on' : ''}`} aria-pressed={action === k} onClick={() => setAction(k)} style={{ padding: 16, fontSize: 18 }}><Icon n={icon} s={26} /><span className="col" style={{ flex: 1, gap: 2 }}><span>{title}{k === (machine || t.issues?.length ? 'reprint' : 'refund') && <span className="pill p-bam" style={{ marginLeft: 8 }}>推荐</span>}</span><span className="note" style={{ fontSize: 15 }}>{sub}</span></span></button>)}
-      <div className="field"><label htmlFor="rn">给学生和老师留句话{action === 'close' ? '' : '（可以不填）'}</label><input id="rn" className="input" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} /></div>
+      <div className="field"><label htmlFor="rn">给老师留句话{action === 'close' ? '' : '（可以不填）'}</label><input id="rn" className="input" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} /></div>
       {err && <p className="err">{err}</p>}
       <button className="btn btn-g" disabled={go.isPending || (action === 'close' && !note.trim())} onClick={() => go.mutate()}>{btnText}</button>
     </Modal>
   );
 }
 
-// ---------------- 取件（A-09）----------------
+// ---------------- 发成品（A-09）：学生不登录，按名字找到成品当面交给他 ----------------
 export function Pickup() {
   const qc = useQueryClient();
-  const [code, setCode] = useState(''), [found, setFound] = useState<any>(null), [err, setErr] = useState<string | null>(null), [ok, setOk] = useState<string | null>(null), [scan, setScan] = useState(false);
+  const [kw, setKw] = useState(''), [sel, setSel] = useState<string[]>([]), [ok, setOk] = useState<string | null>(null), [err, setErr] = useState<string | null>(null);
   const list = useQuery({ queryKey: ['tasks', 'ready'], queryFn: () => api<{ items: any[] }>('/tasks?status=COMPLETED') });
-  const lookup = async (c: string) => { setErr(null); try { setFound((await api<any>('/pickups/lookup', { body: { code: c }, idem: false })).task); } catch (e) { setFound(null); setErr((e as ApiErr).message); } };
-  useEffect(() => { if (code.length === 6) lookup(code); }, [code]);
-  const confirm = useMutation({ mutationFn: () => api('/pickups/confirm', { body: { taskIds: [found.id] } }), onSuccess: () => { setOk(`已交给${found.studentName}`); setFound(null); setCode(''); qc.invalidateQueries(); } });
+  const k = kw.trim().toLowerCase();
+  const items = (list.data?.items ?? []).filter((t) => !k || `${t.studentName}${t.studentLogin ?? ''}${t.studentClasses ?? ''}`.toLowerCase().includes(k));
+  const chosen = (list.data?.items ?? []).filter((t) => sel.includes(t.id));
+  const names = [...new Set(chosen.map((t) => t.studentName))];
+  const needPin = chosen.some((t) => t.base);
+  const confirm = useMutation({
+    mutationFn: () => api('/pickups/confirm', { body: { taskIds: sel } }),
+    onSuccess: () => { setOk(`已交给${names.join('、')}`); setSel([]); qc.invalidateQueries(); },
+    onError: (e: any) => setErr(e.message),
+  });
+  const toggle = (id: string) => setSel(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
   return (
     <>
-      <Head title="取件" sub="学生给你看取件码，输入或扫一下" />
-      <div className="row" style={{ flexWrap: 'wrap', gap: 14 }}>
-        <label htmlFor="pc" className="sr">取件码</label>
-        <input id="pc" className="input" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} autoFocus placeholder="6 位取件码" style={{ maxWidth: 360, height: 72, fontSize: 36, letterSpacing: 14, textAlign: 'center', background: '#fff', fontVariantNumeric: 'tabular-nums' }} />
-        <button className="btn btn-b" onClick={() => setScan(true)}><Icon n="scan" />扫一下</button>
-      </div>
-      {err && <p className="err">{err}</p>}
-      {found && <div className="card col a-fade" style={{ padding: 26, gap: 20, maxWidth: 720, borderColor: '#BFE6B2' }}>
-        <div className="row" style={{ gap: 24, flexWrap: 'wrap' }}><Avatar name={found.studentName} s={88} /><div><b style={{ fontSize: 30 }}>{found.studentName}</b><p className="note" style={{ fontSize: 17 }}>{found.studentClasses ?? ''} · {found.studentLogin}</p></div>
-          <div style={{ width: 110, marginLeft: 'auto' }}><HandleImg coverKey={found.handle.coverKey} title={found.handle.title} /></div>{found.proofKey && <img src={fileUrl(found.proofKey)} alt="印章校样" style={{ width: 96, height: 96, objectFit: 'contain' }} />}</div>
-        <p className="big" style={{ fontSize: 19 }}>{itemName(found)} · {found.quantity} 套</p>
-        {found.base && <div className="row" style={{ padding: '12px 14px', borderRadius: 14, background: '#FFF0D5', color: '#9A5200', fontWeight: 800 }}><Icon n="wrench" />交之前装好横销和卡簧（小零件别单独给孩子）</div>}
-        <div className="row"><button className="btn btn-g" style={{ flex: 2, minHeight: 60, fontSize: 20 }} disabled={confirm.isPending} onClick={() => confirm.mutate()}>交给{found.studentName}</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => { setFound(null); setCode(''); }}>不是这个人</button></div>
+      <Head title="发成品" sub="学生来了，点他的名字，当面交给他" />
+      <div style={{ position: 'relative', maxWidth: 520 }}><label htmlFor="pq" className="sr">找学生</label><input id="pq" className="input" autoFocus placeholder="输入名字、学号或班级" value={kw} onChange={(e) => setKw(e.target.value)} style={{ paddingLeft: 48, background: '#fff', height: 60, fontSize: 20 }} /><span style={{ position: 'absolute', left: 14, top: 18, color: '#6E6E6E' }}><Icon n="search" /></span></div>
+      {list.isLoading ? <Loading /> : !items.length ? <Empty text={k ? '没找到这个学生的成品' : '现在没有要发的成品'} /> :
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 14 }}>
+          {items.map((t) => { const on = sel.includes(t.id); return (
+            <button key={t.id} className={`choice${on ? ' on' : ''}`} aria-pressed={on} onClick={() => toggle(t.id)} style={{ padding: 14, alignItems: 'center' }}>
+              <Avatar name={t.studentName} s={52} />
+              <span className="col" style={{ flex: 1, gap: 2, textAlign: 'left' }}><b style={{ fontSize: 20 }}>{t.studentName}</b><span className="note" style={{ fontSize: 15 }}>{itemName(t)} · {t.quantity} 套 · {timeAgo(t.finishedAt)}做好</span></span>
+              <span style={{ width: 64 }}><HandleImg coverKey={t.handle?.coverKey} title={t.handle?.title ?? ''} /></span>
+              {t.proofKey && <img src={fileUrl(t.proofKey)} alt="印章校样" style={{ width: 52, height: 52, objectFit: 'contain' }} />}
+            </button>); })}
+        </div>}
+      {sel.length > 0 && <div className="card col a-fade" style={{ padding: 18, gap: 12, position: 'sticky', bottom: 16, borderColor: '#BFE6B2', maxWidth: 720 }}>
+        {needPin && <div className="row" style={{ padding: '12px 14px', borderRadius: 14, background: '#FFF0D5', color: '#9A5200', fontWeight: 800 }}><Icon n="wrench" />交之前装好横销和卡簧（小零件别单独给孩子）</div>}
+        <div className="row"><button className="btn btn-g" style={{ flex: 2, minHeight: 60, fontSize: 20 }} disabled={confirm.isPending} onClick={() => confirm.mutate()}>交给{names.join('、')}（{sel.length} 件）</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => setSel([])}>重选</button></div>
       </div>}
-      <section className="card" style={{ overflowX: 'auto' }}><div style={{ padding: '16px 16px 4px' }}><h2 className="sec">等着取的 · {list.data?.items.length ?? 0}</h2></div>
-        <table className="tbl"><thead><tr><th>学生</th><th>物品</th><th>做好了</th></tr></thead><tbody>
-          {list.data?.items.map((t) => <tr key={t.id}><td><span className="row"><Avatar name={t.studentName} s={32} />{t.studentName}</span></td><td>{itemName(t)}</td><td className="muted">{timeAgo(t.finishedAt)}</td></tr>)}
-        </tbody></table></section>
-      {scan && <Scanner onClose={() => setScan(false)} onCode={(c) => { setScan(false); setCode(c); }} />}
       {ok && <Toast msg={ok} onDone={() => setOk(null)} />}
+      {err && <Toast msg={err} ok={false} onDone={() => setErr(null)} />}
     </>
   );
-}
-
-function Scanner({ onClose, onCode }: { onClose: () => void; onCode: (c: string) => void }) {
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    let stream: MediaStream | null = null, stop = false;
-    const video = document.getElementById('scanvideo') as HTMLVideoElement;
-    (async () => {
-      const BD = (window as any).BarcodeDetector;
-      if (!BD) { setErr('这个浏览器不能扫码，请手动输入取件码'); return; }
-      try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); } catch { setErr('没有摄像头权限，请手动输入取件码'); return; }
-      video.srcObject = stream; await video.play();
-      const det = new BD({ formats: ['qr_code'] });
-      while (!stop) { try { const r = await det.detect(video); const m = r[0]?.rawValue?.match(/^TY:(\d{6})$/); if (m) { onCode(m[1]); return; } } catch { /* 下一帧 */ } await new Promise((res) => setTimeout(res, 300)); }
-    })();
-    return () => { stop = true; stream?.getTracks().forEach((t) => t.stop()); };
-  }, [onCode]);
-  return <Modal label="扫取件码" onClose={onClose}><h2 style={{ fontSize: 22, fontWeight: 900 }}>对准学生手机上的二维码</h2>{err ? <p className="err">{err}</p> : <video id="scanvideo" playsInline muted style={{ width: '100%', borderRadius: 14, background: '#000' }} />}<button className="btn btn-w" onClick={onClose}>关上</button></Modal>;
 }
 
 // ---------------- 积分（A-05）----------------
@@ -292,11 +281,11 @@ export function Points() {
 // ---------------- 模型和价格（A-03 / A-04）----------------
 export function Catalog() {
   const [sp, setSp] = useSearchParams();
-  const tab = sp.get('tab') ?? 'price';
+  const tab = sp.get('tab') ?? 'models';
   return (
     <>
       <Head title="模型和价格" />
-      <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['price', '价格'], ['models', '把手'], ['fonts', '字体']]} />
+      <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['models', '把手（模型）'], ['price', '价格'], ['fonts', '字体']]} />
       {tab === 'price' ? <PricingTab /> : tab === 'models' ? <ModelsTab /> : <FontsTab />}
     </>
   );
@@ -335,51 +324,109 @@ function PricingTab() {
   );
 }
 
+const MODEL_STATUS: Record<string, [string, string]> = {
+  NEEDS_FILE: ['p-gold', '缺文件'], VALIDATING: ['p-wis', '正在检查'], READY: ['p-sky', '检查通过，未上架'], LISTED: ['p-bam', '在把手库里'],
+  UNLISTED: ['p-gray', '已下架'], INVALID: ['p-red', '没通过检查'], DRAFT: ['p-gray', '草稿'],
+};
+const MODEL_PAGE = 60;
+
 function ModelsTab() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['models', 'all'], queryFn: () => api<{ items: any[] }>('/models?all=1'), refetchInterval: (qq) => (qq.state.data?.items.some((m: any) => m.status === 'VALIDATING') ? 4000 : false) });
-  const [add, setAdd] = useState(false), [edit, setEdit] = useState<any>(null), [toast, setToast] = useState<{ m: string; ok: boolean } | null>(null);
+  const q = useQuery({ queryKey: ['models', 'all'], queryFn: () => api<{ items: Model[] }>('/models?all=1'), refetchInterval: (qq) => (qq.state.data?.items.some((m) => m.status === 'VALIDATING') ? 4000 : false) });
+  const [view, setView] = useState('NEEDS_FILE'), [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>('ALL'), [kw, setKw] = useState(''), [shown, setShown] = useState(MODEL_PAGE);
+  const [add, setAdd] = useState(false), [edit, setEdit] = useState<Model | null>(null), [upload, setUpload] = useState<Model | null>(null), [toast, setToast] = useState<{ m: string; ok: boolean } | null>(null);
   const act = useMutation({ mutationFn: (p: { id: string; a: string }) => api(`/admin/models/${p.id}/${p.a}`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['models'] }), onError: (e: any) => setToast({ m: e.message, ok: false }) });
-  const st: Record<string, [string, string]> = { VALIDATING: ['p-wis', '正在检查'], READY: ['p-sky', '检查通过，未上架'], LISTED: ['p-bam', '在把手库里'], UNLISTED: ['p-gray', '已下架'], INVALID: ['p-red', '没通过'], DRAFT: ['p-gray', '草稿'] };
+  const all = q.data?.items ?? [];
+  const groups: [string, string, (m: Model) => boolean][] = [
+    ['NEEDS_FILE', '缺文件', (m) => m.status === 'NEEDS_FILE'],
+    ['WORK', '检查中 / 没通过 / 未上架', (m) => ['VALIDATING', 'INVALID', 'READY', 'UNLISTED', 'DRAFT'].includes(m.status)],
+    ['LISTED', '在把手库里', (m) => m.status === 'LISTED'],
+    ['ALL', '全部', () => true],
+  ];
+  const inView = all.filter(groups.find((g) => g[0] === view)![2]).filter((m) => gradeMatches(m.gradeBand, grade) && (grade === 'ALL' || m.gradeBand === grade || m.gradeBand === 'BOTH'));
+  const k = kw.trim().toLowerCase();
+  const items = k ? inView.filter((m) => m.title.toLowerCase().includes(k) || (m.sourceAuthor ?? '').toLowerCase().includes(k)) : inView;
+  const reset = () => setShown(MODEL_PAGE);
   return (
     <>
-      <div className="row"><button className="btn btn-g" onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一个把手</button><span className="note">上传玩具造型，系统会自动装上卡扣，能装到所有底座上</span></div>
-      {q.isLoading ? <Loading /> : <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 16 }}>
-        {q.data!.items.map((m) => (
-          <div key={m.id} className="card col" style={{ padding: 14, gap: 10 }}>
+      <div className="card col" style={{ padding: 18, gap: 8, background: '#FFF6D6', borderColor: '#F3D98C' }}>
+        <b style={{ fontSize: 18, color: '#8A5D00' }}>怎么把模型放进把手库</b>
+        <span className="big" style={{ fontSize: 16, color: '#8A5D00' }}>① 点「去 MakerWorld 下载」，下载 STL 或 3MF，顺手存一张模型照片　② 回来点「上传文件」，选文件和照片　③ 系统自动装上卡扣，检查通过后自动放进把手库</span>
+        <span className="note" style={{ fontSize: 14 }}>模型版权归原作者。请按 MakerWorld 上每个模型的授权使用；不允许商用或二次分发的，只在店内给学生打印。</span>
+      </div>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <Tabs value={view} onChange={(v) => { setView(v); reset(); }} names={groups.map(([k2, l, f]) => [k2, `${l} · ${all.filter(f).length}`] as [string, string])} />
+        <button className="btn btn-w btn-sm" style={{ marginLeft: 'auto' }} onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一个清单外的把手</button>
+      </div>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <Tabs value={grade} onChange={(v) => { setGrade(v as any); reset(); }} names={[['ALL', '全部年级'], ['LOW', '1-2年级'], ['HIGH', '4-6年级']]} />
+        <div style={{ position: 'relative', flex: 1, minWidth: 240 }}><label htmlFor="mq" className="sr">搜模型</label><input id="mq" className="input" placeholder="搜名字或作者" value={kw} onChange={(e) => { setKw(e.target.value); reset(); }} style={{ paddingLeft: 48, background: '#fff', height: 48 }} /><span style={{ position: 'absolute', left: 14, top: 12, color: '#6E6E6E' }}><Icon n="search" /></span></div>
+      </div>
+      {q.isLoading ? <Loading /> : items.length === 0 ? <Empty text={view === 'NEEDS_FILE' ? '没有缺文件的模型了' : '这里没有模型'} /> : <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 16 }}>
+        {items.slice(0, shown).map((m) => (
+          <div key={m.id} className="card col" style={{ padding: 14, gap: 8 }}>
             <HandleImg coverKey={m.coverKey} title={m.title} />
-            <div className="spread"><b style={{ fontSize: 18 }}>{m.title}</b><span className="coin"><Coin s={18} />{m.price}</span></div>
-            <span className={`pill ${st[m.status][0]}`}>{st[m.status][1]}</span>
+            <b className="clamp2" style={{ fontSize: 17 }} title={m.title}>{m.title}</b>
+            <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}><span className={`pill ${MODEL_STATUS[m.status][0]}`}>{MODEL_STATUS[m.status][1]}</span><span className="pill p-gray">{gradeLabel(m.gradeBand)}</span><span className="pill p-gray">{m.category}</span></div>
+            {m.sourceAuthor && <span className="note" style={{ fontSize: 14 }}>作者 {m.sourceAuthor}{m.sourceRating ? ` · ${m.sourceRating.toFixed(2)} 分` : ''}</span>}
             {m.status === 'INVALID' && <span className="err" style={{ fontSize: 14 }}>{m.invalidReason}</span>}
-            {m.estSeconds && <span className="note" style={{ fontSize: 14 }}>约 {Math.round(m.estSeconds / 60)} 分钟 · {m.estGrams} 克</span>}
-            <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+            {m.status === 'VALIDATING' && m.autoList && <span className="note" style={{ fontSize: 14 }}>通过后自动上架</span>}
+            {m.estSeconds ? <span className="note" style={{ fontSize: 14 }}>约 {Math.round(m.estSeconds / 60)} 分钟 · {m.estGrams} 克 · <Coin s={14} />{m.price} 分</span> : null}
+            <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginTop: 'auto' }}>
+              {m.sourceUrl && ['NEEDS_FILE', 'INVALID'].includes(m.status) && <a className="btn btn-w btn-sm" href={m.sourceUrl} target="_blank" rel="noopener noreferrer"><Icon n="download" />去 MakerWorld 下载</a>}
+              {m.status !== 'VALIDATING' && m.status !== 'LISTED' && <button className="btn btn-b btn-sm" onClick={() => setUpload(m)}><Icon n="upload" />{m.status === 'NEEDS_FILE' ? '上传文件' : '换文件'}</button>}
               {['READY', 'UNLISTED'].includes(m.status) && <button className="btn btn-g btn-sm" onClick={() => act.mutate({ id: m.id, a: 'list' })}>放到把手库</button>}
               {m.status === 'LISTED' && <button className="btn btn-w btn-sm" onClick={() => act.mutate({ id: m.id, a: 'unlist' })}>下架</button>}
-              {m.status === 'INVALID' && <button className="btn btn-w btn-sm" onClick={() => act.mutate({ id: m.id, a: 'validate' })}>再检查一次</button>}
+              {m.status === 'INVALID' && m.sourceUrl == null && <button className="btn btn-w btn-sm" onClick={() => act.mutate({ id: m.id, a: 'validate' })}>再检查一次</button>}
               <button className="btn btn-w btn-sm" onClick={() => setEdit(m)}>改</button>
             </div>
           </div>))}
       </div>}
+      {items.length > shown && <button className="btn btn-w" style={{ alignSelf: 'center' }} onClick={() => setShown(shown + MODEL_PAGE)}>再显示 {Math.min(MODEL_PAGE, items.length - shown)} 个（还有 {items.length - shown} 个）</button>}
       {add && <AddModel onClose={() => setAdd(false)} onDone={() => { setAdd(false); setToast({ m: '上传好了，正在检查（约 1 分钟）', ok: true }); qc.invalidateQueries({ queryKey: ['models'] }); }} />}
+      {upload && <UploadModelFile m={upload} onClose={() => setUpload(null)} onDone={(auto) => { setUpload(null); setToast({ m: auto ? '上传好了，检查通过后自动上架（约 1 分钟）' : '上传好了，正在检查（约 1 分钟）', ok: true }); qc.invalidateQueries({ queryKey: ['models'] }); }} />}
       {edit && <EditModel m={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); qc.invalidateQueries({ queryKey: ['models'] }); }} />}
       {toast && <Toast msg={toast.m} ok={toast.ok} onDone={() => setToast(null)} />}
     </>
   );
 }
 
-function AddModel({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [file, setFile] = useState<File | null>(null), [cover, setCover] = useState<File | null>(null), [title, setTitle] = useState(''), [cat, setCat] = useState('动物'), [lic, setLic] = useState(''), [err, setErr] = useState<string | null>(null);
+function UploadModelFile({ m, onClose, onDone }: { m: Model; onClose: () => void; onDone: (autoList: boolean) => void }) {
+  const [file, setFile] = useState<File | null>(null), [cover, setCover] = useState<File | null>(null), [auto, setAuto] = useState(true), [err, setErr] = useState<string | null>(null);
+  const needCover = auto && !m.coverKey && !cover;
   const go = useMutation({
-    mutationFn: () => { const f = new FormData(); f.set('file', file!); if (cover) f.set('cover', cover); f.set('title', title); f.set('category', cat); f.set('licenseNote', lic); return api('/admin/models', { form: f }); },
+    mutationFn: () => { const f = new FormData(); f.set('file', file!); if (cover) f.set('cover', cover); f.set('autoList', auto ? '1' : '0'); return api(`/admin/models/${m.id}/file`, { form: f }); },
+    onSuccess: () => onDone(auto), onError: (e: any) => setErr(e.message),
+  });
+  return (
+    <Modal label="上传模型文件" onClose={onClose}>
+      <h2 style={{ fontSize: 22, fontWeight: 900 }}>{m.title}</h2>
+      {m.sourceUrl && <a className="link" href={m.sourceUrl} target="_blank" rel="noopener noreferrer" style={{ alignSelf: 'flex-start' }}><Icon n="download" />还没下载？去 MakerWorld 下载</a>}
+      <div className="field"><label htmlFor="uf">造型文件（STL 或 3MF；多零件的选「把手」那一个，底部要是平的）</label><input id="uf" type="file" accept=".stl,.3mf" className="input" style={{ height: 'auto', padding: 12 }} onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></div>
+      <div className="field"><label htmlFor="uc">照片（老师挑把手时看的）{m.coverKey ? '，已经有了可以不选' : ''}</label><input id="uc" type="file" accept="image/png,image/jpeg,image/webp" className="input" style={{ height: 'auto', padding: 12 }} onChange={(e) => setCover(e.target.files?.[0] ?? null)} /></div>
+      <label className="row" style={{ gap: 10, fontWeight: 800 }}><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} style={{ width: 22, height: 22 }} />检查通过后自动放进把手库</label>
+      {needCover && file && <p className="err">要自动上架的话，请同时选一张照片</p>}
+      {err && <p className="err">{err}</p>}
+      <button className="btn btn-g" disabled={!file || needCover || go.isPending} onClick={() => go.mutate()}>{go.isPending ? '正在上传…' : '上传并检查'}</button>
+      <p className="note" style={{ fontSize: 14 }}>系统会把 QD18 卡扣装到模型底部。底部太小、不是平的或模型不封闭，会提示「没通过检查」，可以换个文件再试。</p>
+    </Modal>
+  );
+}
+
+function AddModel({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [file, setFile] = useState<File | null>(null), [cover, setCover] = useState<File | null>(null), [title, setTitle] = useState(''), [cat, setCat] = useState<string>('动物'), [grade, setGrade] = useState('BOTH'), [lic, setLic] = useState(''), [err, setErr] = useState<string | null>(null);
+  const go = useMutation({
+    mutationFn: () => { const f = new FormData(); f.set('file', file!); if (cover) f.set('cover', cover); f.set('title', title); f.set('category', cat); f.set('gradeBand', grade); f.set('licenseNote', lic); return api('/admin/models', { form: f }); },
     onSuccess: onDone, onError: (e: any) => setErr(e.message),
   });
   return (
     <Modal label="加一个把手" onClose={onClose}>
-      <h2 style={{ fontSize: 24, fontWeight: 900 }}>加一个把手</h2>
+      <h2 style={{ fontSize: 24, fontWeight: 900 }}>加一个清单外的把手</h2>
       <div className="field"><label htmlFor="mf">造型文件（STL 或 3MF，底部要是平的）</label><input id="mf" type="file" accept=".stl,.3mf" className="input" style={{ height: 'auto', padding: 12 }} onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></div>
-      <div className="field"><label htmlFor="mc">照片（学生挑把手时看的）</label><input id="mc" type="file" accept="image/png,image/jpeg,image/webp" className="input" style={{ height: 'auto', padding: 12 }} onChange={(e) => setCover(e.target.files?.[0] ?? null)} /></div>
-      <div className="field"><label htmlFor="mt">叫什么</label><input id="mt" className="input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={20} placeholder="比如：小熊" /></div>
-      <div className="col" style={{ gap: 8 }}><span className="lbl">放在哪一类</span><div className="row">{['动物', '交通', '经典'].map((c) => <button key={c} className={`chip${cat === c ? ' on' : ''}`} onClick={() => setCat(c)}>{c}</button>)}</div></div>
+      <div className="field"><label htmlFor="mc">照片（老师挑把手时看的）</label><input id="mc" type="file" accept="image/png,image/jpeg,image/webp" className="input" style={{ height: 'auto', padding: 12 }} onChange={(e) => setCover(e.target.files?.[0] ?? null)} /></div>
+      <div className="field"><label htmlFor="mt">叫什么</label><input id="mt" className="input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={40} placeholder="比如：小熊" /></div>
+      <div className="col" style={{ gap: 8 }}><span className="lbl">放在哪一类</span><div className="row" style={{ flexWrap: 'wrap' }}>{MODEL_CATEGORIES.map((c) => <button key={c} className={`chip${cat === c ? ' on' : ''}`} onClick={() => setCat(c)}>{c}</button>)}</div></div>
+      <div className="col" style={{ gap: 8 }}><span className="lbl">适合几年级</span><div className="row" style={{ flexWrap: 'wrap' }}>{GRADE_BANDS.map((g) => <button key={g.id} className={`chip${grade === g.id ? ' on' : ''}`} onClick={() => setGrade(g.id)}>{g.label}</button>)}</div></div>
       <div className="field"><label htmlFor="ml">哪来的（必填，防止侵权）</label><input id="ml" className="input" value={lic} onChange={(e) => setLic(e.target.value)} placeholder="比如：本店原创设计" maxLength={100} /></div>
       {err && <p className="err">{err}</p>}
       <button className="btn btn-g" disabled={!file || !title || !lic || go.isPending} onClick={() => go.mutate()}>{go.isPending ? '正在上传…' : '上传并检查'}</button>
@@ -387,20 +434,23 @@ function AddModel({ onClose, onDone }: { onClose: () => void; onDone: () => void
   );
 }
 
-function EditModel({ m, onClose, onDone }: { m: any; onClose: () => void; onDone: () => void }) {
-  const [title, setTitle] = useState(m.title), [custom, setCustom] = useState<boolean>(m.customPrice), [points, setPoints] = useState<number>(m.price), [cover, setCover] = useState<File | null>(null), [err, setErr] = useState<string | null>(null);
+function EditModel({ m, onClose, onDone }: { m: Model; onClose: () => void; onDone: () => void }) {
+  const [title, setTitle] = useState(m.title), [cat, setCat] = useState(m.category), [grade, setGrade] = useState<string>(m.gradeBand), [custom, setCustom] = useState<boolean>(m.customPrice), [points, setPoints] = useState<number>(m.price), [cover, setCover] = useState<File | null>(null), [err, setErr] = useState<string | null>(null);
   const go = useMutation({
-    mutationFn: async () => { if (cover) { const f = new FormData(); f.set('cover', cover); await api(`/admin/models/${m.id}/cover`, { form: f }); } return api(`/admin/models/${m.id}`, { method: 'PATCH', body: { title, points: custom ? points : null } }); },
+    mutationFn: async () => { if (cover) { const f = new FormData(); f.set('cover', cover); await api(`/admin/models/${m.id}/cover`, { form: f }); } return api(`/admin/models/${m.id}`, { method: 'PATCH', body: { title, category: cat, gradeBand: grade, points: custom ? points : null } }); },
     onSuccess: onDone, onError: (e: any) => setErr(e.message),
   });
   return (
     <Modal label="改把手" onClose={onClose}>
-      <h2 style={{ fontSize: 24, fontWeight: 900 }}>改「{m.title}」</h2>
-      <div className="field"><label htmlFor="et">叫什么</label><input id="et" className="input" value={title} onChange={(e) => setTitle(e.target.value)} /></div>
+      <h2 style={{ fontSize: 22, fontWeight: 900 }}>改「{m.title}」</h2>
+      <div className="field"><label htmlFor="et">叫什么（老师挑的时候看到的名字）</label><input id="et" className="input" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} /></div>
+      <div className="col" style={{ gap: 8 }}><span className="lbl">分类</span><div className="row" style={{ flexWrap: 'wrap' }}>{MODEL_CATEGORIES.map((c) => <button key={c} className={`chip${cat === c ? ' on' : ''}`} onClick={() => setCat(c)}>{c}</button>)}</div></div>
+      <div className="col" style={{ gap: 8 }}><span className="lbl">适合几年级</span><div className="row" style={{ flexWrap: 'wrap' }}>{GRADE_BANDS.map((g) => <button key={g.id} className={`chip${grade === g.id ? ' on' : ''}`} onClick={() => setGrade(g.id)}>{g.label}</button>)}</div></div>
       <div className="col" style={{ gap: 8 }}><span className="lbl">要多少分</span>
         <div className="grid2"><button className={`choice${!custom ? ' on' : ''}`} onClick={() => setCustom(false)}>按规则自动算</button><button className={`choice${custom ? ' on' : ''}`} onClick={() => setCustom(true)}>自己定</button></div>
         {custom && <input className="input" type="number" min={1} value={points} onChange={(e) => setPoints(Number(e.target.value))} aria-label="积分" />}</div>
       <div className="field"><label htmlFor="ec">换照片（可以不换）</label><input id="ec" type="file" accept="image/*" className="input" style={{ height: 'auto', padding: 12 }} onChange={(e) => setCover(e.target.files?.[0] ?? null)} /></div>
+      {m.sourceUrl && <a className="link" href={m.sourceUrl} target="_blank" rel="noopener noreferrer" style={{ alignSelf: 'flex-start' }}>MakerWorld 原页面</a>}
       {err && <p className="err">{err}</p>}
       <button className="btn btn-g" disabled={go.isPending} onClick={() => go.mutate()}>保存</button>
     </Modal>
@@ -511,7 +561,7 @@ export function Accounts() {
 
 function People() {
   const qc = useQueryClient();
-  const [q, setQ] = useState(''), [role, setRole] = useState(''), [edit, setEdit] = useState<any>(null), [add, setAdd] = useState(false), [imp, setImp] = useState(false), [secret, setSecret] = useState<{ title: string; rows: { name: string; login: string; pwd: string }[] } | null>(null);
+  const [q, setQ] = useState(''), [role, setRole] = useState(''), [toast, setToast] = useState<string | null>(null), [edit, setEdit] = useState<any>(null), [add, setAdd] = useState(false), [imp, setImp] = useState(false), [secret, setSecret] = useState<{ title: string; rows: { name: string; login: string; pwd: string }[] } | null>(null);
   const list = useQuery({ queryKey: ['accounts', q, role], queryFn: () => api<{ items: any[] }>(`/admin/accounts?${new URLSearchParams({ ...(q ? { q } : {}), ...(role ? { role } : {}) })}`) });
   const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
   const roleName: Record<string, [string, string]> = { STUDENT: ['p-sky', '学生'], TEACHER: ['p-wis', '老师'], ADMIN: ['p-red', '管理员'] };
@@ -523,14 +573,15 @@ function People() {
         <button className="btn btn-w btn-sm" onClick={() => setImp(true)}><Icon n="upload" />从表格导入学生</button><button className="btn btn-g btn-sm" onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一个人</button>
       </div>
       <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>名字</th><th>账号</th><th>身份</th><th>班级</th><th>最近登录</th><th /></tr></thead><tbody>
-        {list.data?.items.map((u) => <tr key={u.id}><td><span className="row" style={{ fontSize: 17 }}><Avatar name={u.name} s={36} />{u.name}</span></td><td>{u.login}</td><td>{u.status === 'DISABLED' ? <span className="pill p-gray">已停用</span> : <span className={`pill ${roleName[u.role][0]}`}>{roleName[u.role][1]}</span>}</td><td>{u.classes ?? '—'}</td><td className="muted">{u.lastLoginAt ? timeAgo(u.lastLoginAt) : u.mustChange ? '还没登录过' : '—'}</td><td><button className="btn btn-w btn-sm" onClick={() => setEdit(u)}>管理</button></td></tr>)}
+        {list.data?.items.map((u) => <tr key={u.id}><td><span className="row" style={{ fontSize: 17 }}><Avatar name={u.name} s={36} />{u.name}</span></td><td>{u.login}</td><td>{u.status === 'DISABLED' ? <span className="pill p-gray">已停用</span> : <span className={`pill ${roleName[u.role][0]}`}>{roleName[u.role][1]}</span>}</td><td>{u.classes ?? '—'}</td><td className="muted">{u.role === 'STUDENT' ? '学生不用登录' : u.lastLoginAt ? timeAgo(u.lastLoginAt) : u.mustChange ? '还没登录过' : '—'}</td><td><button className="btn btn-w btn-sm" onClick={() => setEdit(u)}>管理</button></td></tr>)}
       </tbody></table></div>
       <div className="row" style={{ padding: '12px 16px', borderRadius: 14, background: '#FFF0D5', color: '#9A5200', fontWeight: 800, fontSize: 14 }}><Icon n="alert" />修改身份或停用后，这个人所有登录会立即失效；系统至少保留一名管理员</div>
-      {add && <AddPerson classes={classes.data?.items ?? []} onClose={() => setAdd(false)} onDone={(r) => { setAdd(false); setSecret({ title: '账号建好了', rows: [r] }); qc.invalidateQueries({ queryKey: ['accounts'] }); }} />}
-      {imp && <Import onClose={() => setImp(false)} onDone={(rows) => { setImp(false); setSecret({ title: `导入了 ${rows.length} 个学生`, rows }); qc.invalidateQueries({ queryKey: ['accounts'] }); }} />}
+      {add && <AddPerson classes={classes.data?.items ?? []} onClose={() => setAdd(false)} onDone={(r) => { setAdd(false); if (r.pwd) setSecret({ title: '账号建好了', rows: [{ ...r, pwd: r.pwd }] }); else setToast(`${r.name}加好了（学生不用登录）`); qc.invalidateQueries({ queryKey: ['accounts'] }); }} />}
+      {imp && <Import onClose={() => setImp(false)} onDone={(n) => { setImp(false); setToast(`导入了 ${n} 个学生（学生不用登录）`); qc.invalidateQueries({ queryKey: ['accounts'] }); }} />}
       {edit && <EditPerson u={edit} classes={classes.data?.items ?? []} onClose={() => setEdit(null)} onReset={(pwd) => { setSecret({ title: '密码重置好了', rows: [{ name: edit.name, login: edit.login, pwd }] }); setEdit(null); }} onDone={() => { setEdit(null); qc.invalidateQueries({ queryKey: ['accounts'] }); }} />}
+      {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
       {secret && <Modal label="临时密码" onClose={() => setSecret(null)}>
-        <h2 style={{ fontSize: 22, fontWeight: 900 }}>{secret.title}</h2><p className="note">临时密码只显示这一次。第一次登录会让他们自己改一个新密码。</p>
+        <h2 style={{ fontSize: 22, fontWeight: 900 }}>{secret.title}</h2><p className="note">临时密码只显示这一次。第一次登录会让他们自己改一个新密码。（学生不用登录，没有密码）</p>
         <div className="card" style={{ overflowX: 'auto', maxHeight: 320 }}><table className="tbl"><thead><tr><th>名字</th><th>账号</th><th>临时密码</th></tr></thead><tbody>{secret.rows.map((r) => <tr key={r.login}><td>{r.name}</td><td>{r.login}</td><td><code style={{ fontSize: 17 }}>{r.pwd}</code></td></tr>)}</tbody></table></div>
         <div className="row"><button className="btn btn-w" onClick={() => { const csv = '名字,账号,临时密码\n' + secret.rows.map((r) => `${r.name},${r.login},${r.pwd}`).join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = '临时密码.csv'; a.click(); }}><Icon n="download" />下载表格</button><button className="btn btn-g" style={{ flex: 1 }} onClick={() => setSecret(null)}>记下了</button></div>
       </Modal>}
@@ -542,9 +593,9 @@ function ClassPicker({ classes, value, onChange }: { classes: any[]; value: stri
   return <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>{classes.map((c) => { const on = value.includes(c.id); return <button key={c.id} className={`chip${on ? ' on' : ''}`} aria-pressed={on} onClick={() => onChange(on ? value.filter((x) => x !== c.id) : [...value, c.id])}>{c.name}</button>; })}{!classes.length && <span className="note">还没有班级，先到「班级」里加一个</span>}</div>;
 }
 
-function AddPerson({ classes, onClose, onDone }: { classes: any[]; onClose: () => void; onDone: (r: { name: string; login: string; pwd: string }) => void }) {
+function AddPerson({ classes, onClose, onDone }: { classes: any[]; onClose: () => void; onDone: (r: { name: string; login: string; pwd: string | null }) => void }) {
   const [f, setF] = useState({ login: '', displayName: '', role: 'STUDENT', classIds: [] as string[] }), [err, setErr] = useState<string | null>(null);
-  const go = useMutation({ mutationFn: () => api<{ tempPassword: string }>('/admin/accounts', { body: f }), onSuccess: (r) => onDone({ name: f.displayName, login: f.login, pwd: r.tempPassword }), onError: (e: any) => setErr(e.message) });
+  const go = useMutation({ mutationFn: () => api<{ tempPassword: string | null }>('/admin/accounts', { body: f }), onSuccess: (r) => onDone({ name: f.displayName, login: f.login, pwd: r.tempPassword }), onError: (e: any) => setErr(e.message) });
   return (
     <Modal label="加一个人" onClose={onClose}>
       <h2 style={{ fontSize: 24, fontWeight: 900 }}>加一个人</h2>
@@ -552,8 +603,9 @@ function AddPerson({ classes, onClose, onDone }: { classes: any[]; onClose: () =
       <div className="field"><label htmlFor="pn">名字</label><input id="pn" className="input" value={f.displayName} onChange={(e) => setF({ ...f, displayName: e.target.value })} /></div>
       <div className="field"><label htmlFor="pl">{f.role === 'STUDENT' ? '学号' : '工号 / 账号'}（字母、数字）</label><input id="pl" className="input" value={f.login} onChange={(e) => setF({ ...f, login: e.target.value.trim() })} /></div>
       {f.role !== 'ADMIN' && <div className="col" style={{ gap: 8 }}><span className="lbl">{f.role === 'TEACHER' ? '教哪些班' : '在哪个班'}</span><ClassPicker classes={classes} value={f.classIds} onChange={(v) => setF({ ...f, classIds: v })} /></div>}
+      {f.role === 'STUDENT' && <p className="note">学生不用登录，只用来记积分；兑换模型由老师代办</p>}
       {err && <p className="err">{err}</p>}
-      <button className="btn btn-g" disabled={!f.login || !f.displayName || go.isPending} onClick={() => go.mutate()}>建好账号</button>
+      <button className="btn btn-g" disabled={!f.login || !f.displayName || go.isPending} onClick={() => go.mutate()}>{f.role === 'STUDENT' ? '加好学生' : '建好账号'}</button>
     </Modal>
   );
 }
@@ -570,17 +622,18 @@ function EditPerson({ u, classes, onClose, onDone, onReset }: { u: any; classes:
       {err && <p className="err">{err}</p>}
       <button className="btn btn-g" disabled={save.isPending} onClick={() => save.mutate({ role: role !== u.role ? role : undefined, classIds: cls })}>保存</button>
       <div className="row" style={{ flexWrap: 'wrap' }}>
-        <button className="btn btn-w btn-sm" onClick={() => reset.mutate()}>重置密码</button>
+        {u.role !== 'STUDENT' && role !== 'STUDENT' && <button className="btn btn-w btn-sm" onClick={() => reset.mutate()}>{u.role === 'STUDENT' ? '设一个登录密码' : '重置密码'}</button>}
+        {u.role === 'STUDENT' && role !== 'STUDENT' && <span className="note">改成老师后保存，再回来点「重置密码」拿登录密码</span>}
         {u.status === 'ACTIVE' ? <button className="btn btn-wr btn-sm" onClick={() => save.mutate({ status: 'DISABLED' })}>停用</button> : <button className="btn btn-b btn-sm" onClick={() => save.mutate({ status: 'ACTIVE' })}>恢复</button>}
       </div>
     </Modal>
   );
 }
 
-function Import({ onClose, onDone }: { onClose: () => void; onDone: (rows: { name: string; login: string; pwd: string }[]) => void }) {
+function Import({ onClose, onDone }: { onClose: () => void; onDone: (n: number) => void }) {
   const [csv, setCsv] = useState(''), [rows, setRows] = useState<any[] | null>(null), [err, setErr] = useState<string | null>(null);
   const check = useMutation({ mutationFn: () => api<{ rows: any[]; ok: boolean }>('/admin/accounts/import', { body: { csv }, idem: false }), onSuccess: (r) => setRows(r.rows), onError: (e: any) => setErr(e.message) });
-  const commit = useMutation({ mutationFn: () => api<{ created: any[] }>('/admin/accounts/import', { body: { csv, commit: true } }), onSuccess: (r) => onDone(r.created.map((c) => ({ name: c.name, login: c.login, pwd: c.tempPassword }))), onError: (e: any) => setErr(e.message) });
+  const commit = useMutation({ mutationFn: () => api<{ created: any[] }>('/admin/accounts/import', { body: { csv, commit: true } }), onSuccess: (r) => onDone(r.created.length), onError: (e: any) => setErr(e.message) });
   const bad = rows?.some((r) => r.error);
   return (
     <Modal label="从表格导入学生" onClose={onClose}>
@@ -614,17 +667,14 @@ function SettingsTab() {
   const q = useQuery({ queryKey: ['settings'], queryFn: () => api<any>('/admin/settings') });
   const [s, setS] = useState<any>(null), [toast, setToast] = useState<string | null>(null);
   useEffect(() => { if (q.data && !s) setS(q.data); }, [q.data, s]);
-  const save = useMutation({ mutationFn: () => api('/admin/settings', { method: 'PUT', body: { reviewMode: s.reviewMode, reviewThresholdPoints: Number(s.reviewThresholdPoints), teacherDailyGrantLimit: Number(s.teacherDailyGrantLimit), pickupLocation: s.pickupLocation, pickupHours: s.pickupHours, printStartFrom: s.printStartFrom, printStartTo: s.printStartTo } }), onSuccess: () => { setToast('保存好了'); qc.invalidateQueries({ queryKey: ['settings'] }); } });
+  const save = useMutation({ mutationFn: () => api('/admin/settings', { method: 'PUT', body: { teacherDailyGrantLimit: Number(s.teacherDailyGrantLimit), pickupLocation: s.pickupLocation, pickupHours: s.pickupHours, printStartFrom: s.printStartFrom, printStartTo: s.printStartTo } }), onSuccess: () => { setToast('保存好了'); qc.invalidateQueries({ queryKey: ['settings'] }); } });
   if (!s) return <Loading />;
   const set = (k: string, v: any) => setS({ ...s, [k]: v });
   return (
     <div className="card col" style={{ padding: 24, maxWidth: 720, gap: 18 }}>
-      <div className="col" style={{ gap: 8 }}><span className="lbl">学生提交的打印要不要老师同意</span>
-        <div className="row" style={{ flexWrap: 'wrap' }}>{[['NONE', '不用同意'], ['THRESHOLD', '分数多的才要同意'], ['ALL', '都要同意']].map(([k, l]) => <button key={k} className={`chip${s.reviewMode === k ? ' on' : ''}`} onClick={() => set('reviewMode', k)}>{l}</button>)}</div>
-        {s.reviewMode === 'THRESHOLD' && <label className="row">超过 <input className="input" type="number" value={s.reviewThresholdPoints} onChange={(e) => set('reviewThresholdPoints', e.target.value)} style={{ width: 120 }} aria-label="审核阈值" /> 分要老师同意</label>}</div>
       <label className="row">每个老师每天最多发 <input className="input" type="number" value={s.teacherDailyGrantLimit} onChange={(e) => set('teacherDailyGrantLimit', e.target.value)} style={{ width: 140 }} aria-label="老师每日上限" /> 分</label>
-      <div className="field"><label htmlFor="pl2">取件地点</label><input id="pl2" className="input" value={s.pickupLocation} onChange={(e) => set('pickupLocation', e.target.value)} /></div>
-      <div className="field"><label htmlFor="ph2">取件时间</label><input id="ph2" className="input" value={s.pickupHours} onChange={(e) => set('pickupHours', e.target.value)} /></div>
+      <div className="field"><label htmlFor="pl2">成品放在哪</label><input id="pl2" className="input" value={s.pickupLocation} onChange={(e) => set('pickupLocation', e.target.value)} /></div>
+      <div className="field"><label htmlFor="ph2">什么时候可以发</label><input id="ph2" className="input" value={s.pickupHours} onChange={(e) => set('pickupHours', e.target.value)} /></div>
       <label className="row" style={{ flexWrap: 'wrap' }}>只在 <input className="input" type="time" value={s.printStartFrom} onChange={(e) => set('printStartFrom', e.target.value)} style={{ width: 140 }} aria-label="开始时间" /> 到 <input className="input" type="time" value={s.printStartTo} onChange={(e) => set('printStartTo', e.target.value)} style={{ width: 140 }} aria-label="结束时间" /> 允许开始打印（有人看着）</label>
       <button className="btn btn-g" style={{ alignSelf: 'flex-start' }} onClick={() => save.mutate()}>保存</button>
       {toast && <Toast msg={toast} onDone={() => setToast(null)} />}

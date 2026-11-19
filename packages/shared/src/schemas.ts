@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MODEL_CATEGORIES } from './domain';
 
 export const LoginReq = z.object({ login: z.string().trim().min(1).max(64), password: z.string().min(1).max(200) });
 export const MfaReq = z.object({ code: z.string().regex(/^\d{6}$/) });
@@ -25,10 +26,10 @@ export const SealDesignZ = z.object({
   fit_clearance: z.number().min(0.15).max(0.6), square_glyphs: z.boolean(), style: z.string().max(32),
   layers: z.array(SealLayerZ).min(1).max(12),
 });
-export const DesignSaveReq = z.object({ name: z.string().trim().min(1).max(20), design: SealDesignZ, studentId: z.string().optional() });
+export const DesignSaveReq = z.object({ name: z.string().trim().min(1).max(20), design: SealDesignZ, studentId: z.string().min(1) });
 
 export const TaskCreateReq = z.object({
-  studentId: z.string().optional(), // 老师/管理员代建时必填
+  studentId: z.string().min(1, '请选学生'), // 学生不登录，老师/管理员代为兑换
   handleModelId: z.string().min(1),
   handleColor: z.string().min(1),
   baseDesignId: z.string().nullable().optional(),
@@ -68,8 +69,9 @@ export const PricingSaveReq = z.object({
   materialPointsPerGram: z.record(z.number().min(0).max(100)),
 });
 export const ModelPatchReq = z.object({
-  title: z.string().trim().min(1).max(20).optional(),
-  category: z.enum(['动物', '交通', '经典']).optional(),
+  title: z.string().trim().min(1).max(80).optional(),
+  category: z.enum(MODEL_CATEGORIES).optional(),
+  gradeBand: z.enum(['LOW', 'HIGH', 'BOTH']).optional(),
   points: z.number().int().min(1).max(5000).nullable().optional(),
   licenseNote: z.string().trim().min(1).max(100).optional(),
 });

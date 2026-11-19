@@ -1,5 +1,5 @@
 import { nextStatus, TaskEvent, TaskStatus, PricingRule, DEFAULT_RULE, handlePointsFor, basePointsFor, quote, SealDesign, colorById, sealText, FRIENDLY_LABEL, friendlyStatus } from '@taiyue/shared';
-import { Env, one, all, stmt, id, now, conflict, unprocessable, notFound, bad, auditStmt, notifyStmt, getSettings, storeDate, storeTz, Actor } from '../lib/core';
+import { Env, one, all, stmt, id, now, conflict, unprocessable, notFound, bad, auditStmt, notifyStmt, storeDate, storeTz, Actor } from '../lib/core';
 import { ledgerStmts, guard, runBatch } from './ledger';
 
 export interface TaskRow {
@@ -73,9 +73,8 @@ export async function createTask(env: Env, actor: Actor, input: { studentId: str
   if (!input.baseDesignId && input.baseColor) throw bad('没有底座就不用选底座颜色');
   const pr = await price(db, input);
   if (pr.q.total !== input.expectedTotal) throw conflict(`价格刚刚变了，现在需要 ${pr.q.total} 分`, 'PRICE_CHANGED', { total: pr.q.total });
-  const settings = await getSettings(db);
-  const review = actor.role === 'STUDENT' && (settings.reviewMode === 'ALL' || (settings.reviewMode === 'THRESHOLD' && pr.q.total > settings.reviewThresholdPoints));
-  const status: TaskStatus = review ? 'PENDING_REVIEW' : 'QUEUED';
+  // 只有老师/管理员能兑换，提交后直接排队（不再有「等老师同意」）
+  const status: TaskStatus = 'QUEUED';
   const tz = await storeTz(db, actor.storeId);
   const day = storeDate(tz).short;
   const taskId = id();
@@ -85,23 +84,17 @@ export async function createTask(env: Env, actor: Actor, input: { studentId: str
     base: pr.design ? { id: pr.design.id, name: pr.design.name, design: pr.design.design, color: input.baseColor, points: pr.q.basePoints } : null,
     quantity: input.quantity,
   };
-  const student = await one<{ display_name: string }>(db, 'SELECT display_name FROM users WHERE id=?', input.studentId);
   const itemName = `${pr.model.title}${pr.design ? ` +「${sealText(pr.design.design)}」` : ''}`;
   const stmts = [
     stmt(db, `INSERT INTO print_tasks (id, task_no, store_id, student_id, created_by, created_by_role, handle_model_id, handle_color, base_design_id, base_color,
         snapshot_json, quantity, handle_points, base_points, points_total, rule_version, status, review_required, status_changed_at, created_at, updated_at)
       VALUES (?, 'TY-' || ? || '-' || printf('%04d', (SELECT COUNT(*) + 1 FROM print_tasks WHERE task_no LIKE ?)), ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       taskId, day, `TY-${day}-%`, actor.storeId, input.studentId, actor.id, actor.role, input.handleModelId, input.handleColor, input.baseDesignId ?? null, input.baseColor ?? null,
-      JSON.stringify(snapshot), input.quantity, pr.q.handlePoints, pr.q.basePoints, pr.q.total, pr.version, status, review ? 1 : 0, ts, ts, ts),
+      JSON.stringify(snapshot), input.quantity, pr.q.handlePoints, pr.q.basePoints, pr.q.total, pr.version, status, 0, ts, ts, ts),
     ...(pr.q.total > 0 ? ledgerStmts(db, input.studentId, 'HOLD', pr.q.total, { taskId, actorId: actor.id, reason: `预留：打印${itemName}`, key: `task:${taskId}:hold` }) : []),
-    stmt(db, 'INSERT INTO task_events (id, task_id, from_status, to_status, actor_type, actor_id, note, created_at) VALUES (?,?,?,?,?,?,?,?)', id(), taskId, null, status, 'USER', actor.id, actor.role === 'STUDENT' ? '学生提交' : `${actor.displayName} 帮忙提交`, ts),
-    auditStmt(db, actor.id, 'task.create', 'print_task', taskId, { total: pr.q.total, review }),
+    stmt(db, 'INSERT INTO task_events (id, task_id, from_status, to_status, actor_type, actor_id, note, created_at) VALUES (?,?,?,?,?,?,?,?)', id(), taskId, null, status, 'USER', actor.id, `${actor.displayName} 帮学生兑换`, ts),
+    auditStmt(db, actor.id, 'task.create', 'print_task', taskId, { total: pr.q.total }),
   ];
-  if (review) {
-    const teachers = await all<{ user_id: string }>(db, `SELECT DISTINCT t.user_id FROM class_members s JOIN class_members t ON t.class_id=s.class_id AND t.member_role='TEACHER' WHERE s.user_id=? AND s.member_role='STUDENT'`, input.studentId);
-    for (const t of teachers) stmts.push(notifyStmt(db, t.user_id, 'review', `${student?.display_name ?? ''}想打印${itemName}，等你同意`, `/t/reviews`));
-  }
-  if (actor.id !== input.studentId) stmts.push(notifyStmt(db, input.studentId, 'task', `${actor.displayName}帮你提交了打印：${itemName}`, `/s/tasks/${taskId}`));
   await runBatch(db, stmts, { insufficient: `积分不够，需要 ${pr.q.total} 分` });
   return { id: taskId, status, total: pr.q.total };
 }

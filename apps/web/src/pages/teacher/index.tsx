@@ -1,16 +1,16 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { SEAL_STYLES, SealDesign } from '@taiyue/shared';
-import { api } from '../../lib/api';
+import { SEAL_STYLES, SealDesign, MODEL_CATEGORIES, buildDesign, validateDesign, gradeMatches } from '@taiyue/shared';
+import { api, ApiErr } from '../../lib/api';
 import { useMe } from '../../lib/auth';
-import { Avatar, BrandBar, Coin, CoinFly, Empty, Feedback, FriendlyPill, HandleImg, Icon, Loading, Modal, SealPreview, Steps, Stepper, Swatches, Tabbar, Topbar, timeAgo } from '../../components/ui';
+import { Avatar, BrandBar, Coin, CoinFly, Confetti, Empty, Feedback, FriendlyPill, HandleImg, Icon, Loading, Modal, SealPreview, Steps, Stepper, Swatches, Tabbar, Topbar, fontStack, timeAgo } from '../../components/ui';
 import { TaskView, itemName } from '../shared/TaskDetail';
-import { useModels } from '../student/make';
+import { Model, useFonts, useModels, pickFont, shortTitle } from '../shared/catalog';
 
 export const TEACHER_TABS = [
   { to: '/t', icon: 'home', label: '工作台', end: true }, { to: '/t/points', icon: 'coins', label: '登分' },
-  { to: '/t/print', icon: 'printer', label: '帮打印' }, { to: '/t/handout', icon: 'gift', label: '发成品' },
+  { to: '/t/print', icon: 'printer', label: '帮兑换' }, { to: '/t/handout', icon: 'gift', label: '发成品' },
 ];
 
 interface Student { id: string; login: string; name: string; py: string; available: number; classes: string | null }
@@ -20,7 +20,6 @@ const useStudents = (classId: string | null, q: string) => useQuery({ queryKey: 
 export function TeacherHome() {
   const me = useMe();
   const tasks = useQuery({ queryKey: ['tasks', 'class'], queryFn: () => api<{ items: (TaskView & { studentName: string })[] }>('/tasks?limit=100') });
-  const reviews = useQuery({ queryKey: ['reviews'], queryFn: () => api<{ items: TaskView[] }>('/reviews') });
   const all = tasks.data?.items ?? [];
   const ready = all.filter((t) => t.friendly === 'ready');
   const oops = all.filter((t) => t.friendly === 'oops');
@@ -31,13 +30,13 @@ export function TeacherHome() {
       <BrandBar right={<Link to="/t/me" className="pill p-sky" style={{ height: 36, fontSize: 15, textDecoration: 'none' }}>{me.displayName}</Link>} />
       <main className="page" style={{ gap: 14 }}>
         <h1 style={{ fontSize: 26, fontWeight: 900 }}>{me.displayName}老师，{hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好'}</h1>
-        {(ready.length > 0 || (reviews.data?.items.length ?? 0) > 0) && <h2 className="sec">需要你做的</h2>}
+        {ready.length > 0 && <h2 className="sec">需要你做的</h2>}
         {ready.length > 0 && <Link to="/t/handout" className="card todo" style={{ textDecoration: 'none', color: '#3C3C3C', borderColor: '#F6D49A' }}><span className="n" style={{ background: '#FFF0D5', color: '#9A5200' }}>{ready.length}</span><b style={{ flex: 1, fontSize: 18 }}>件成品等着发给学生</b><span className="btn btn-sm" style={{ background: '#F29A1F', color: '#3C2600', boxShadow: '0 4px 0 #C77A0E' }}>去发</span></Link>}
-        {(reviews.data?.items.length ?? 0) > 0 && <Link to="/t/reviews" className="card todo" style={{ textDecoration: 'none', color: '#3C3C3C', borderColor: '#D9C4F7' }}><span className="n" style={{ background: '#F1E8FD', color: '#6B3FB0' }}>{reviews.data!.items.length}</span><b style={{ flex: 1, fontSize: 18 }}>个打印要你同意</b><span className="btn btn-p btn-sm">去看</span></Link>}
         <div className="grid2" style={{ marginTop: 4 }}>
           <Link to="/t/points" className="btn btn-g" style={{ minHeight: 96, flexDirection: 'column', gap: 6, fontSize: 19 }}><Icon n="coins" s={32} />登分</Link>
-          <Link to="/t/print" className="btn btn-b" style={{ minHeight: 96, flexDirection: 'column', gap: 6, fontSize: 19 }}><Icon n="printer" s={32} />帮学生打印</Link>
+          <Link to="/t/print" className="btn btn-b" style={{ minHeight: 96, flexDirection: 'column', gap: 6, fontSize: 19 }}><Icon n="printer" s={32} />帮学生兑换</Link>
         </div>
+        <p className="note" style={{ fontSize: 15 }}>学生不用登录：想兑换模型的同学来找你，你帮他挑、帮他下单，做好后在「发成品」交给他。</p>
         {oops.map((t) => <Link key={t.id} to={`/t/tasks/${t.id}`} className="card row" style={{ padding: '14px 16px', background: '#FDE3E1', borderColor: '#F4B9B4', color: '#B42A22', textDecoration: 'none' }}><Icon n="alert" s={26} /><b style={{ flex: 1, fontSize: 16 }}>{t.studentName}的{itemName(t)}没打好，管理员在处理</b></Link>)}
         <div className="spread"><h2 className="sec">本班在做的</h2><Link to="/t/tasks" className="link">全部 · 搜索</Link></div>
         {tasks.isLoading ? <Loading /> : active.length === 0 ? <p className="note">现在没有在做的</p> : active.map((t) => (
@@ -137,52 +136,125 @@ export function TeacherPoints({ embedded = false }: { embedded?: boolean }) {
   );
 }
 
+const GRADE_KEY = 'taiyue.grade';
+const PAGE = 40;
+
+/** 挑把手：先按年级、再按分类，也可以直接搜名字 */
+function HandlePicker({ value, onChange, available }: { value: string | null; onChange: (m: Model) => void; available: number }) {
+  const models = useModels();
+  const [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>(() => (localStorage.getItem(GRADE_KEY) as any) || 'ALL');
+  const [cat, setCat] = useState('全部'), [q, setQ] = useState(''), [shown, setShown] = useState(PAGE);
+  const all = models.data?.items ?? [];
+  const inGrade = all.filter((m) => gradeMatches(m.gradeBand, grade));
+  const cats = MODEL_CATEGORIES.filter((c) => inGrade.some((m) => m.category === c));
+  const kw = q.trim().toLowerCase();
+  const items = inGrade.filter((m) => (cat === '全部' || m.category === cat) && (!kw || m.title.toLowerCase().includes(kw)));
+  const setG = (g: 'LOW' | 'HIGH' | 'ALL') => { setGrade(g); setCat('全部'); setShown(PAGE); try { localStorage.setItem(GRADE_KEY, g); } catch { /* 隐私模式 */ } };
+  if (models.isLoading) return <Loading />;
+  if (!all.length) return <Empty text="把手库还是空的。管理员给模型补上文件后，这里就会出现" />;
+  return (
+    <div className="col" style={{ gap: 10 }}>
+      <div className="row" style={{ gap: 8 }} role="tablist" aria-label="年级">
+        {([['LOW', '1-2年级'], ['HIGH', '4-6年级'], ['ALL', '全部']] as const).map(([k, l]) => <button key={k} role="tab" aria-selected={grade === k} className={`chip${grade === k ? ' on' : ''}`} style={{ flex: 1, height: 44, fontSize: 16 }} onClick={() => setG(k)}>{l}</button>)}
+      </div>
+      <div style={{ position: 'relative' }}><label htmlFor="hq" className="sr">搜把手</label><input id="hq" className="input" placeholder="搜名字，比如：猫、恐龙、火箭" value={q} onChange={(e) => { setQ(e.target.value); setShown(PAGE); }} style={{ paddingLeft: 46, height: 52 }} /><span style={{ position: 'absolute', left: 14, top: 13, color: '#6E6E6E' }}><Icon n="search" /></span></div>
+      {cats.length > 1 && <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>{['全部', ...cats].map((c) => <button key={c} className={`chip${cat === c ? ' on' : ''}`} aria-pressed={cat === c} onClick={() => { setCat(c); setShown(PAGE); }}>{c}</button>)}</div>}
+      {items.length === 0 ? <p className="note">{kw ? '没找到，换个字试试' : '这一类还没有能打印的把手'}</p> : (
+        <div className="grid2">{items.slice(0, shown).map((x) => { const on = value === x.id; const short = shortTitle(x.title); return (
+          <button key={x.id} className={`pick${on ? ' on' : ''}`} aria-pressed={on} title={x.title} onClick={() => onChange(x)} style={{ border: `2px solid ${on ? '#7CC4EE' : '#E6E3DE'}`, borderBottomWidth: 4, background: on ? '#E0F2FD' : '#fff', padding: '10px 8px' }}>
+            <HandleImg coverKey={x.coverKey} title={short} /><b className="clamp2" style={{ fontSize: 16 }}>{short}</b>
+            {x.price > available ? <span className="note" style={{ fontSize: 14 }}>还差 {x.price - available} 分</span> : <span className="coin"><Coin s={16} />{x.price} 分</span>}
+            {on && <span className="tick"><Icon n="check" s={14} w={3.4} /></span>}</button>); })}</div>)}
+      {items.length > shown && <button className="btn btn-w" onClick={() => setShown(shown + PAGE)}>再看 {Math.min(PAGE, items.length - shown)} 个（还有 {items.length - shown} 个）</button>}
+    </div>
+  );
+}
+
+type BaseChoice = { kind: 'none' } | { kind: 'old'; id: string } | { kind: 'new' } | null;
+
 export function TeacherPrint() {
   const nav = useNavigate();
+  const qc = useQueryClient();
   const models = useModels();
-  const [step, setStep] = useState(0), [stu, setStu] = useState<Student | null>(null), [handle, setHandle] = useState<string | null>(null), [design, setDesign] = useState<string | null | undefined>(undefined);
+  const fonts = useFonts();
+  const [step, setStep] = useState(0), [stu, setStu] = useState<Student | null>(null), [handle, setHandle] = useState<string | null>(null), [base, setBase] = useState<BaseChoice>(null);
+  const [text, setText] = useState(''), [styleId, setStyleId] = useState<string | null>(null), [design, setDesign] = useState<string | null>(null);
   const [hc, setHc] = useState('orange'), [bc, setBc] = useState('red'), [qty, setQty] = useState(1), [err, setErr] = useState<string | null>(null), [done, setDone] = useState<string | null>(null);
   const designs = useQuery({ queryKey: ['designs', stu?.id], queryFn: () => api<{ items: { id: string; name: string; design: SealDesign }[] }>(`/designs?studentId=${stu!.id}`), enabled: !!stu });
-  const quote = useQuery({ queryKey: ['quote', stu?.id, handle, design, qty], queryFn: () => api<any>('/quotes', { body: { studentId: stu!.id, handleModelId: handle, baseDesignId: design ?? null, quantity: qty }, idem: false }), enabled: step === 3 && !!stu && !!handle });
+  const quote = useQuery({ queryKey: ['quote', stu?.id, handle, design, qty], queryFn: () => api<any>('/quotes', { body: { studentId: stu!.id, handleModelId: handle, baseDesignId: design, quantity: qty }, idem: false }), enabled: step === 3 && !!stu && !!handle });
+  const textOk = [...text].length >= 1 && [...text].length <= 4 && /^[㐀-鿿豈-﫿]+$/.test(text);
+  const saveDesign = useMutation({
+    mutationFn: async () => {
+      const style = SEAL_STYLES.find((s) => s.id === styleId)!;
+      const font = pickFont(fonts.data?.items, style.fontTag);
+      if (!font) throw new ApiErr(0, 'NO_FONT', '店里还没准备好字体');
+      const d = buildDesign(text, style, font.id);
+      const v = validateDesign(d); if (v) throw new ApiErr(0, 'BAD', v);
+      return api<{ id: string }>('/designs', { body: { studentId: stu!.id, name: text, design: d } });
+    },
+    onSuccess: (r) => { setDesign(r.id); qc.invalidateQueries({ queryKey: ['designs', stu?.id] }); setStep(3); },
+    onError: (e: any) => setErr(e.message),
+  });
   const submit = useMutation({
-    mutationFn: () => api<{ id: string }>('/tasks', { body: { studentId: stu!.id, handleModelId: handle, handleColor: hc, baseDesignId: design ?? null, baseColor: design ? bc : null, quantity: qty, expectedTotal: quote.data.total } }),
-    onSuccess: (r) => setDone(r.id), onError: (e: any) => { setErr(e.message); quote.refetch(); },
+    mutationFn: () => api<{ id: string }>('/tasks', { body: { studentId: stu!.id, handleModelId: handle, handleColor: hc, baseDesignId: design, baseColor: design ? bc : null, quantity: qty, expectedTotal: quote.data.total } }),
+    onSuccess: (r) => { setDone(r.id); qc.invalidateQueries({ queryKey: ['students'] }); qc.invalidateQueries({ queryKey: ['tasks'] }); },
+    onError: (e: any) => { setErr(e.message); quote.refetch(); },
   });
   const m = models.data?.items.find((x) => x.id === handle);
   const d = designs.data?.items.find((x) => x.id === design);
-  const names = ['学生', '把手', '底座', '颜色'];
+  const noFonts = !!fonts.data && fonts.data.items.length === 0;
+  const nameHint = stu ? (stu.name.length > 1 && stu.name.length <= 3 ? stu.name.slice(-2) : stu.name.slice(0, 4)) : '';
+  const next = () => {
+    if (step === 2) {
+      if (base?.kind === 'new') return saveDesign.mutate();
+      setDesign(base?.kind === 'old' ? base.id : null);
+    }
+    setStep(step + 1);
+  };
+  const canNext = (step === 0 && !!stu) || (step === 1 && !!handle) || (step === 2 && !!base && (base.kind !== 'new' || (textOk && !!styleId)));
   return (
     <div className="ty phone">
-      <Topbar title="帮学生打印" onBack={() => (step ? setStep(step - 1) : nav('/t'))} />
+      <Topbar title="帮学生兑换" onBack={() => (step ? setStep(step - 1) : nav('/t'))} />
       <main className="page" style={{ gap: 14 }}>
-        <Steps names={names} cur={step} />
+        <Steps names={['学生', '把手', '底座', '确认']} cur={step} />
         {stu && step > 0 && <div className="card row" style={{ padding: '12px 14px' }}><Avatar name={stu.name} s={44} /><b style={{ flex: 1, fontSize: 17 }}>{stu.name}</b><span className="note">有 {stu.available} 分</span></div>}
-        {step === 0 && <StudentPicker single selected={stu ? [stu.id] : []} onToggle={(s) => setStu(s)} />}
-        {step === 1 && (models.isLoading ? <Loading /> : <div className="grid2">{models.data!.items.map((x) => (
-          <button key={x.id} className={`pick${handle === x.id ? ' on' : ''}`} aria-pressed={handle === x.id} onClick={() => setHandle(x.id)} style={{ border: `2px solid ${handle === x.id ? '#7CC4EE' : '#E6E3DE'}`, borderBottomWidth: 4, background: handle === x.id ? '#E0F2FD' : '#fff' }}>
-            <HandleImg coverKey={x.coverKey} title={x.title} /><b>{x.title}</b><span className="coin"><Coin s={16} />{x.price} 分</span></button>))}</div>)}
+        {step === 0 && <StudentPicker single selected={stu ? [stu.id] : []} onToggle={(s) => { setStu(s); setBase(null); setDesign(null); setText(''); }} />}
+        {step === 1 && <HandlePicker value={handle} onChange={(x) => setHandle(x.id)} available={stu?.available ?? 0} />}
         {step === 2 && <div className="col">
-          {designs.isLoading ? <Loading /> : designs.data!.items.map((x) => (
-            <button key={x.id} className={`choice${design === x.id ? ' on' : ''}`} aria-pressed={design === x.id} onClick={() => setDesign(x.id)}><SealPreview design={x.design} size={56} tag={SEAL_STYLES.find((s) => s.id === x.design.style)?.fontTag} /><span style={{ flex: 1 }}>「{x.name}」底座<br /><span className="note" style={{ fontSize: 14 }}>{stu?.name}自己设计的</span></span></button>))}
-          {designs.data && designs.data.items.length === 0 && <p className="note">{stu?.name}还没有设计过印章底座</p>}
-          <button className={`choice${design === null ? ' on' : ''}`} aria-pressed={design === null} onClick={() => setDesign(null)}>不要底座，只打把手</button>
+          <b className="big">要不要配一个印章底座？</b>
+          <button className={`choice${base?.kind === 'none' ? ' on' : ''}`} aria-pressed={base?.kind === 'none'} onClick={() => setBase({ kind: 'none' })}>不要底座，只打把手</button>
+          {designs.data?.items.map((x) => { const on = base?.kind === 'old' && base.id === x.id; return (
+            <button key={x.id} className={`choice${on ? ' on' : ''}`} aria-pressed={on} onClick={() => setBase({ kind: 'old', id: x.id })}><SealPreview design={x.design} size={56} tag={SEAL_STYLES.find((s) => s.id === x.design.style)?.fontTag} /><span style={{ flex: 1 }}>用以前刻过的「{x.name}」</span></button>); })}
+          <button className={`choice${base?.kind === 'new' ? ' on' : ''}`} aria-pressed={base?.kind === 'new'} disabled={noFonts} onClick={() => { setBase({ kind: 'new' }); if (!text) setText(nameHint); }}>
+            {noFonts ? '刻一个新印章（店里还没准备好字体）' : '刻一个新印章'}</button>
+          {base?.kind === 'new' && <div className="card col" style={{ padding: 14, gap: 12 }}>
+            <label htmlFor="stxt" className="lbl">刻什么字（1 到 4 个汉字）</label>
+            <input id="stxt" className="input" value={text} maxLength={4} onChange={(e) => setText(e.target.value.replace(/\s/g, '').slice(0, 4))} style={{ height: 66, fontSize: 34, textAlign: 'center', letterSpacing: 12, fontFamily: fontStack('楷') }} />
+            {text && !textOk && <p className="err">只能是汉字，最多 4 个</p>}
+            <span className="lbl">挑一个样子</span>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: 6 }}>
+              {SEAL_STYLES.map((st) => { const on = styleId === st.id; const font = pickFont(fonts.data?.items, st.fontTag); return (
+                <button key={st.id} className={`pick${on ? ' on' : ''}`} aria-pressed={on} onClick={() => setStyleId(st.id)}><SealPreview design={buildDesign(textOk ? text : '印', st, font?.id ?? 'x')} size={80} tag={st.fontTag} />{st.name}{on && <span className="tick"><Icon n="check" s={14} w={3.4} /></span>}</button>); })}
+            </div>
+            <p className="note" style={{ fontSize: 14 }}>红字 = 盖出来字是红的；白字 = 盖出来底是红的</p>
+          </div>}
         </div>}
         {step === 3 && <>
-          <div className="card row" style={{ padding: '12px 14px' }}><div style={{ width: 56 }}><HandleImg coverKey={m?.coverKey} title={m?.title ?? ''} /></div>{d && <SealPreview design={d.design} size={50} />}<b style={{ flex: 1 }}>{m?.title}{d ? ` +「${d.name}」底座` : ''}</b></div>
+          <div className="paper row" style={{ borderRadius: 18, padding: '12px 14px', gap: 14 }}><div style={{ width: 72 }}><HandleImg coverKey={m?.coverKey} title={m?.title ?? ''} /></div>{d && <><span style={{ fontSize: 24, fontWeight: 900, color: '#6E6E6E' }}>+</span><SealPreview design={d.design} size={60} /></>}<b style={{ flex: 1 }}>{m ? shortTitle(m.title) : ''}{d ? ` +「${d.name}」底座` : ''}</b></div>
           <Swatches label="把手颜色" value={hc} onChange={setHc} ids={['orange', 'white', 'green', 'blue', 'red', 'black']} />
           {d && <Swatches label="底座颜色" value={bc} onChange={setBc} ids={['red', 'black', 'white', 'green']} />}
           <Stepper label="要几套" value={qty} onChange={setQty} max={4} />
-          {quote.data && <p className="big">{stu?.name}有 {quote.data.available} 分，打印后剩 <span style={{ color: '#8A5D00' }}>{quote.data.after} 分</span></p>}
-          <p className="note">老师帮打的不用等同意，直接排队</p>
+          {quote.data && <p className="big">{stu?.name}有 {quote.data.available} 分，兑换后剩 <span style={{ color: '#8A5D00' }}>{quote.data.after} 分</span></p>}
+          <p className="note">提交后直接排队；开始打印时才扣分，之前随时可以取消</p>
         </>}
       </main>
       <div className="foot">
-        {step < 3 ? <button className="btn btn-g" style={{ width: '100%' }} disabled={(step === 0 && !stu) || (step === 1 && !handle) || (step === 2 && design === undefined)} onClick={() => setStep(step + 1)}>下一步</button>
+        {step < 3 ? <button className="btn btn-g" style={{ width: '100%' }} disabled={!canNext || saveDesign.isPending} onClick={next}>{saveDesign.isPending ? '正在保存印章…' : step === 1 && m ? `就要${shortTitle(m.title)}` : '下一步'}</button>
           : <button className="btn btn-g" style={{ width: '100%' }} disabled={!quote.data || !quote.data.enough || submit.isPending} onClick={() => submit.mutate()}>
-            {!quote.data ? '正在算分…' : !quote.data.enough ? `${stu?.name}还差 ${quote.data.total - quote.data.available} 分` : `用${stu?.name}的 ${quote.data.total} 分打印`}</button>}
+            {!quote.data ? '正在算分…' : !quote.data.enough ? `${stu?.name}还差 ${quote.data.total - quote.data.available} 分` : submit.isPending ? '正在提交…' : `用${stu?.name}的 ${quote.data.total} 分兑换`}</button>}
       </div>
-      {done && <Feedback ok title="提交好了，直接排队" sub={`${stu?.name}的${m?.title}`} button="看进度" onClose={() => nav(`/t/tasks/${done}`)} />}
-      {err && <Feedback ok={false} title="没提交成功" sub={err} button="知道了" onClose={() => setErr(null)} />}
+      {done && <><Confetti /><Feedback ok title="兑换好了，已经排队" sub={`${stu?.name}的${m ? shortTitle(m.title) : ''}`} button="看进度" onClose={() => nav(`/t/tasks/${done}`)} /></>}
+      {err && <Feedback ok={false} title="没成功" sub={err} button="知道了" onClose={() => setErr(null)} />}
     </div>
   );
 }
@@ -215,31 +287,6 @@ export function Handout() {
       {ok != null && <Feedback ok title={`发好了 ${ok} 件`} button="继续" onClose={() => setOk(null)} />}
       {err && <Feedback ok={false} title="没成功" sub={err} button="知道了" onClose={() => setErr(null)} />}
       <Tabbar items={TEACHER_TABS} />
-    </div>
-  );
-}
-
-export function Reviews() {
-  const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['reviews'], queryFn: () => api<{ items: (TaskView & { studentName: string })[] }>('/reviews') });
-  const [rej, setRej] = useState<string | null>(null), [reason, setReason] = useState(''), [msg, setMsg] = useState<string | null>(null);
-  const act = useMutation({ mutationFn: (p: { id: string; decision: 'approve' | 'reject'; reason?: string }) => api(`/tasks/${p.id}/review`, { body: p }), onSuccess: (_, p) => { setRej(null); setReason(''); setMsg(p.decision === 'approve' ? '同意了，已排队' : '已告诉学生，积分退回了'); qc.invalidateQueries(); } });
-  return (
-    <div className="ty phone">
-      <Topbar title="等我同意" />
-      <main className="page">
-        {q.isLoading ? <Loading /> : !q.data?.items.length ? <Empty text="没有要同意的" /> : q.data.items.map((t) => (
-          <div key={t.id} className="card col" style={{ padding: 16 }}>
-            <div className="row"><Avatar name={t.studentName} /><div className="col" style={{ flex: 1, gap: 2 }}><b>{t.studentName}</b><span className="note">{itemName(t)} · {t.pointsTotal} 分</span></div></div>
-            <div className="row"><button className="btn btn-g" style={{ flex: 2 }} onClick={() => act.mutate({ id: t.id, decision: 'approve' })}>同意</button><button className="btn btn-wr" style={{ flex: 1 }} onClick={() => setRej(t.id)}>不同意</button></div>
-          </div>))}
-      </main>
-      {rej && <Modal label="不同意的原因" onClose={() => setRej(null)}>
-        <h2 style={{ fontSize: 22, fontWeight: 900 }}>写一句原因给学生</h2>
-        <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="比如：这周先把作业补上" aria-label="原因" />
-        <button className="btn btn-r" disabled={!reason.trim()} onClick={() => act.mutate({ id: rej, decision: 'reject', reason })}>不同意，退回积分</button>
-      </Modal>}
-      {msg && <Feedback ok title={msg} button="继续" onClose={() => setMsg(null)} />}
     </div>
   );
 }

@@ -113,8 +113,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       await transition(db, t, 'started', { type: 'GATEWAY', id: gatewayId }, {
         set: { started_at: now(), captured: t.points_total > 0 ? 1 : 0 }, note: '打印机开始打印了',
         extra: [...captureStmts(db, t), stmt(db, "UPDATE printers SET status='PRINTING', updated_at=? WHERE id=?", now(), t.printer_id),
-          stmt(db, "UPDATE gateway_commands SET status='DONE' WHERE task_id=? AND type='printer.start'", t.id),
-          notifyStmt(db, t.student_id, 'task', `开始打印：${itemLabel(t)}`, `/s/tasks/${t.id}`)],
+          stmt(db, "UPDATE gateway_commands SET status='DONE' WHERE task_id=? AND type='printer.start'", t.id)],
       });
       return { invalidate: { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'wallet', 'dispatch', 'printers'] } };
     }
@@ -134,10 +133,9 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       for (let i = 0; i < 5; i++) {
         try {
           await transition(db, t2, 'finish', { type: 'GATEWAY', id: gatewayId }, {
-            set: { finished_at: now(), progress: 100, remaining_min: 0, pickup_code: pickupCode() }, note: '打印完成，可以取了',
+            set: { finished_at: now(), progress: 100, remaining_min: 0, pickup_code: pickupCode() }, note: '打印完成，可以交给学生了',
             extra: [stmt(db, "UPDATE printers SET status=CASE WHEN maintenance=1 THEN 'MAINTENANCE' ELSE 'NEEDS_BED_CLEAR' END, needs_bed_clear=1, current_task_id=NULL, updated_at=? WHERE id=?", now(), t.printer_id),
-              notifyStmt(db, t.student_id, 'ready', `可以取了：${itemLabel(t)}`, `/s/tasks/${t.id}`),
-              ...(t.created_by !== t.student_id ? [notifyStmt(db, t.created_by, 'ready', `${itemLabel(t)} 打好了，可以发给学生`, '/t/handout')] : [])],
+              notifyStmt(db, t.created_by, 'ready', `${itemLabel(t)} 打好了，可以交给学生`, t.created_by_role === 'ADMIN' ? '/a/pickup' : '/t/handout')],
           });
           break;
         } catch (e) { if (!/pickup_code|UNIQUE/.test(String((e as any)?.message))) throw e; }
@@ -155,17 +153,18 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       return { invalidate: { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'dispatch', 'printers'] } };
     }
     case 'model.validated': {
-      const m = await one<any>(db, 'SELECT id, status FROM models WHERE id=?', p.modelId);
+      const m = await one<any>(db, 'SELECT id, status, auto_list, cover_key FROM models WHERE id=?', p.modelId);
       if (!m || m.status !== 'VALIDATING') return { invalidate: null };
       if (p.ok) {
-        await db.batch([stmt(db, "UPDATE models SET status='READY', handle_stl_key=?, size_x_mm=?, size_y_mm=?, size_z_mm=?, est_grams=?, est_seconds=?, adapter_version=?, invalid_reason=NULL, updated_at=? WHERE id=? AND status='VALIDATING'",
-          p.handleStlKey, p.size?.[0] ?? null, p.size?.[1] ?? null, p.size?.[2] ?? null, p.grams ?? null, p.seconds ?? null, p.adapterVersion ?? 'qd18-v1', now(), m.id),
+        const next = m.auto_list && m.cover_key ? 'LISTED' : 'READY';
+        await db.batch([stmt(db, "UPDATE models SET status=?, auto_list=0, handle_stl_key=?, size_x_mm=?, size_y_mm=?, size_z_mm=?, est_grams=?, est_seconds=?, adapter_version=?, invalid_reason=NULL, updated_at=? WHERE id=? AND status='VALIDATING'",
+          next, p.handleStlKey, p.size?.[0] ?? null, p.size?.[1] ?? null, p.size?.[2] ?? null, p.grams ?? null, p.seconds ?? null, p.adapterVersion ?? 'qd18-v1', now(), m.id),
           stmt(db, "UPDATE gateway_commands SET status='DONE' WHERE model_id=? AND type='model.validate'", m.id)]);
       } else {
         await db.batch([stmt(db, "UPDATE models SET status='INVALID', invalid_reason=?, updated_at=? WHERE id=?", String(p.error ?? '').slice(0, 300), now(), m.id),
           stmt(db, "UPDATE gateway_commands SET status='FAILED', error=? WHERE model_id=? AND type='model.validate'", String(p.error ?? '').slice(0, 300), m.id)]);
       }
-      return { invalidate: { roles: ['ADMIN'], keys: ['models'] } };
+      return { invalidate: { roles: ['ADMIN', 'TEACHER'], keys: ['models'] } };
     }
     case 'printer.test_result': return { invalidate: null, reply: null };
     default: return { invalidate: null };

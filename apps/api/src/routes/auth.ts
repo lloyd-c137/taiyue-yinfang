@@ -33,6 +33,7 @@ auth.post('/login', async (c) => {
   const u = await one<any>(db, 'SELECT * FROM users WHERE store_id=? AND login=?', c.env.STORE_ID, b.login);
   const fail = () => new ApiError(401, 'BAD_CREDENTIALS', '学号/账号或密码不对');
   if (!u || u.status !== 'ACTIVE') { await hashPassword(b.password); throw fail(); }
+  if (u.role === 'STUDENT') { await hashPassword(b.password); throw new ApiError(403, 'STUDENT_NO_LOGIN', '学生不用登录。想兑换模型，请找老师帮你'); }
   if (u.locked_until && Date.parse(u.locked_until) > Date.now()) {
     const mins = Math.ceil((Date.parse(u.locked_until) - Date.now()) / 60000);
     throw new ApiError(423, 'LOCKED', `输错太多次了，${mins} 分钟后再试，或找老师重置密码`);

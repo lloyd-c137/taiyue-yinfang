@@ -34,7 +34,8 @@ export async function loadSession(env: Env, token: string | undefined) {
   const sid = await sha256Hex(token);
   const s = await one<SessionRow>(env.DB, `SELECT s.id, s.user_id, s.mfa_pending, s.last_seen_at, s.expires_at, u.role, u.display_name, u.store_id, u.status, u.must_change_password
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id=? AND s.revoked_at IS NULL`, sid);
-  if (!s || s.status !== 'ACTIVE') return null;
+  // 学生不登录（老师代为兑换），遗留的学生会话一律无效
+  if (!s || s.status !== 'ACTIVE' || s.role === 'STUDENT') return null;
   const t = Date.now();
   if (Date.parse(s.expires_at) < t || Date.parse(s.last_seen_at) + IDLE_MS[s.role] < t) return null;
   if (t - Date.parse(s.last_seen_at) > 60_000) await env.DB.prepare('UPDATE sessions SET last_seen_at=? WHERE id=?').bind(now(), sid).run();
@@ -74,6 +75,6 @@ export async function assertCanActOnStudent(db: D1Database, actor: Actor, studen
     if (!u) throw forbidden('找不到这个学生');
     return;
   }
-  if (actor.role === 'STUDENT') { if (actor.id !== studentId) throw forbidden(); return; }
+  if (actor.role !== 'TEACHER') throw forbidden();
   if (!(await teacherStudentIds(db, actor.id)).has(studentId)) throw forbidden('只能操作你班上的学生');
 }

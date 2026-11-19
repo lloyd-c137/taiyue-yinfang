@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""浏览器端到端：真实 Chrome 走一遍三个角色的主流程并截图（test-results/ui/*.png）。
+"""浏览器端到端：真实 Chrome 走一遍老师和管理员的主流程并截图（test-results/ui/*.png）。学生不登录。
 前置：先跑 `python3 scripts/e2e.py --keep-gateway`（准备账号、把手、打印机、网关）。"""
 import base64, hashlib, hmac, json, os, struct, sys, time
 from pathlib import Path
@@ -26,7 +26,7 @@ def shot(page, name): page.screenshot(path=str(out / f'{name}.png'), full_page=T
 
 def login(page, user, pwd):
     page.goto(BASE + '/')
-    page.get_by_label('学号 / 账号').fill(user); page.get_by_label('密码', exact=True).fill(pwd)
+    page.get_by_label('账号', exact=True).fill(user); page.get_by_label('密码', exact=True).fill(pwd)
     page.get_by_role('button', name='登录').click()
 
 with sync_playwright() as p:
@@ -46,37 +46,36 @@ with sync_playwright() as p:
     check(True, '登分成功：金币飞入 + 绿色反馈条')
     tp.get_by_role('button', name='继续').click()
 
-    print('学生')
+    print('学生不能登录')
     ctx = b.new_context(**phone); pg = ctx.new_page()
-    pg.goto(BASE + '/'); shot(pg, '01-login')
-    login(pg, acc['student'], 'wrong-password')
-    expect(pg.get_by_text('没登录成功')).to_be_visible(); shot(pg, '02-login-error')
-    check(True, '输错密码：底部红色反馈条')
-    pg.get_by_role('button', name='知道了').click()
-    login(pg, acc['student'], acc['studentPwd'])
-    expect(pg.get_by_text('你好！')).to_be_visible(); shot(pg, '03-student-home')
-    check(True, '学生首页')
-    pg.get_by_role('button', name='做一个新的').click()
-    expect(pg.get_by_text('先挑一个把手')).to_be_visible()
-    pg.get_by_role('button', name='圆柱把手').first.click(); shot(pg, '04-pick-handle')
-    pg.get_by_role('button', name='就要圆柱把手').click()
-    expect(pg.get_by_text('要配一个印章底座吗？')).to_be_visible(); shot(pg, '05-want-base')
-    pg.get_by_role('button', name='要，设计我的印章').click(); pg.get_by_role('button', name='下一步：写字').click()
-    pg.get_by_label('印章文字').fill('小悦'); shot(pg, '06-write')
-    pg.get_by_role('button', name='下一步：挑样子').click()
-    pg.get_by_role('button', name='方章 · 红字').click(); shot(pg, '07-style')
-    pg.get_by_role('button', name='就要这个').click()
-    expect(pg.get_by_text('确认一下')).to_be_visible()
-    expect(pg.locator('text=/用 \\d+ 分打印/')).to_be_visible(); shot(pg, '08-confirm')
-    check(True, '「做一个」4 步走完并看到报价')
-    pg.locator('text=/用 \\d+ 分打印/').click()
-    expect(pg.get_by_text('提交成功！')).to_be_visible(); time.sleep(1.2); shot(pg, '09-celebrate')
-    check(True, '提交成功庆祝页')
-    pg.get_by_role('button', name='看进度').click()
-    expect(pg.get_by_text('我的打印')).to_be_visible(); shot(pg, '10-task')
-    pg.goto(BASE + '/s/points'); expect(pg.get_by_text('留给正在做的东西')).to_be_visible(); shot(pg, '11-points')
-    check(True, '积分页显示预留')
-    student_task_url = None
+    pg.goto(BASE + '/'); expect(pg.get_by_text('同学们不用登录')).to_be_visible(); shot(pg, '01-login')
+    login(pg, acc['student'], 'any-password-1')
+    expect(pg.get_by_text('学生不用登录。想兑换模型，请找老师帮你')).to_be_visible(); shot(pg, '02-student-no-login')
+    check(True, '学生登录被拦下，提示找老师')
+    ctx.close()
+
+    print('老师帮学生兑换')
+    tp.goto(BASE + '/t/print')
+    tp.get_by_role('button', name='林小悦').first.click(); tp.get_by_role('button', name='下一步').click()
+    expect(tp.get_by_role('tab', name='1-2年级')).to_be_visible()
+    tp.get_by_role('tab', name='全部').click()
+    tp.get_by_label('搜把手').fill(acc['handleTitle'][:2]); time.sleep(0.4)
+    tp.locator('button.pick').first.click(); shot(tp, '04-pick-handle')
+    check(tp.locator('button.pick').count() >= 1, '老师按年级/搜索挑到刚上架的把手')
+    tp.locator('.foot button').click()
+    expect(tp.get_by_text('要不要配一个印章底座？')).to_be_visible()
+    tp.get_by_role('button', name='刻一个新印章').click()
+    tp.get_by_label('刻什么字（1 到 4 个汉字）').fill('小悦')
+    tp.get_by_role('button', name='方章 · 红字').click(); shot(tp, '05-base-design')
+    tp.get_by_role('button', name='下一步').click()
+    confirm = tp.locator('text=/用林小悦的 \\d+ 分兑换/')
+    expect(confirm).to_be_visible(); shot(tp, '06-confirm')
+    check(True, '「帮兑换」4 步走完：学生 → 把手 → 刻印章 → 确认报价')
+    confirm.click()
+    expect(tp.get_by_text('兑换好了，已经排队')).to_be_visible(); time.sleep(1.2); shot(tp, '07-done')
+    tp.get_by_role('button', name='看进度').click()
+    expect(tp.get_by_text('林小悦的打印')).to_be_visible(); shot(tp, '08-task')
+    check(True, '兑换成功并能看进度')
 
     print('管理员')
     ac = b.new_context(viewport={'width': 1440, 'height': 960}, locale='zh-CN'); ap = ac.new_page()
@@ -107,19 +106,19 @@ with sync_playwright() as p:
     expect(ap.get_by_text('开始打印了')).to_be_visible()
     check(True, '确认平台清空后开始打印')
     ap.goto(BASE + '/a/printers'); time.sleep(1); shot(ap, '33-printers')
-    pg.goto(BASE + '/s/tasks'); pg.locator('main a.card').first.click(); time.sleep(1)
+    ap.goto(BASE + '/a/pickup')
+    card = ap.locator('button.choice', has_text='林小悦').first
     for _ in range(60):
-        pg.reload()
-        if pg.get_by_text('把这个给老师看').is_visible(): break
-        time.sleep(2)
-    shot(pg, '12-pickup-code'); check(pg.get_by_text('把这个给老师看').is_visible(), '学生看到取件码和二维码')
-    code = ''.join(pg.locator('.codebox').all_inner_texts())
-    ap.goto(BASE + '/a/pickup'); ap.get_by_label('取件码').fill(code)
-    expect(ap.get_by_text('交给林小悦')).to_be_visible(); shot(ap, '34-pickup')
-    ap.get_by_role('button', name='交给林小悦').click(); expect(ap.get_by_text('已交给林小悦')).to_be_visible()
-    check(True, '管理员输入取件码核对并交付')
+        if card.is_visible(): break
+        time.sleep(2); ap.reload()
+    check(card.is_visible(), '打好后出现在管理员「发成品」名单')
+    card.click(); shot(ap, '34-pickup')
+    ap.get_by_role('button', name='交给林小悦（1 件）').click(); expect(ap.get_by_text('已交给林小悦')).to_be_visible()
+    check(True, '点学生名字当面交付')
     ap.get_by_role('link', name='打印机').click(); ap.get_by_role('button', name='平台已清理好').first.click()
-    for path, name in [('/a/data', '35-data'), ('/a/catalog?tab=models', '36-catalog'), ('/a/catalog', '37-pricing'), ('/a/accounts', '38-accounts'), ('/a/points', '39-points')]:
+    ap.goto(BASE + '/a/catalog'); expect(ap.get_by_role('button', name='上传文件').first).to_be_visible(); shot(ap, '36-catalog')
+    check(ap.get_by_text('去 MakerWorld 下载').first.is_visible(), '把手库默认显示缺文件的 MakerWorld 模型，可下载、上传')
+    for path, name in [('/a/data', '35-data'), ('/a/catalog', '37-pricing'), ('/a/accounts', '38-accounts'), ('/a/points', '39-points')]:
         ap.goto(BASE + path); time.sleep(1.2); shot(ap, name)
     check(True, '后台其余页面可打开（数据、把手、价格、账号、积分）')
     tp.goto(BASE + '/t'); time.sleep(1); shot(tp, '23-teacher-home-after')

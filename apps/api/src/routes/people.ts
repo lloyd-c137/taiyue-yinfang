@@ -39,9 +39,9 @@ people.get('/classes', requireRole('TEACHER', 'ADMIN'), async (c) => {
 });
 
 // ---------- 钱包与流水（S-02）----------
-people.get('/wallet', async (c) => {
+people.get('/wallet', requireRole('TEACHER', 'ADMIN'), async (c) => {
   const a = c.get('actor');
-  const sid = a.role === 'STUDENT' ? a.id : c.req.query('studentId');
+  const sid = c.req.query('studentId');
   if (!sid) throw bad('请指定学生');
   await assertCanActOnStudent(c.env.DB, a, sid);
   const w = await one<any>(c.env.DB, 'SELECT balance, held FROM wallets WHERE user_id=?', sid);
@@ -135,13 +135,15 @@ people.get('/admin/accounts', requireRole('ADMIN'), async (c) => {
   return c.json({ items: (await all<any>(c.env.DB, sql, ...args)).map((r) => ({ ...r, classIds: r.classIds ? String(r.classIds).split(',') : [] })) });
 });
 
+/** 学生不登录：给一个随机、不告诉任何人的密码（只为满足表结构），返回 pwd=null */
 async function createUser(db: D1Database, storeId: string, actorId: string, login: string, name: string, role: string, classIds: string[]) {
-  const pwd = tempPassword();
-  const h = await hashPassword(pwd);
+  const student = role === 'STUDENT';
+  const pwd = student ? null : tempPassword();
+  const h = await hashPassword(pwd ?? tempPassword() + tempPassword());
   const uid = id(), t = now();
   const stmts = [
     stmt(db, `INSERT INTO users (id, store_id, login, display_name, pinyin_initials, role, password_hash, password_salt, password_iter, must_change_password, created_at, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,1,?,?)`, uid, storeId, login, name, pinyinInitials(name), role, h.hash, h.salt, h.iter, t, t),
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, uid, storeId, login, name, pinyinInitials(name), role, h.hash, h.salt, h.iter, student ? 0 : 1, t, t),
     stmt(db, 'INSERT INTO wallets (user_id, updated_at) VALUES (?,?)', uid, t),
     ...classIds.map((cid) => stmt(db, 'INSERT INTO class_members (class_id, user_id, member_role) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=?)', cid, uid, role === 'TEACHER' ? 'TEACHER' : 'STUDENT', cid, storeId)),
     auditStmt(db, actorId, 'account.create', 'user', uid, { login, role }),
@@ -179,11 +181,11 @@ people.post('/admin/accounts/import', requireRole('ADMIN'), async (c) => {
     return { line: i + 1, login, name, className: cls ?? '', classId: klass?.id ?? null, error };
   });
   if (!commit || out.some((r) => r.error)) return c.json({ rows: out, ok: !out.some((r) => r.error) });
-  const created: { login: string; name: string; tempPassword: string }[] = [];
+  const created: { login: string; name: string }[] = [];
   const stmts: D1PreparedStatement[] = [];
   for (const r of out) {
     const u = await createUser(c.env.DB, a.storeId, a.id, r.login, r.name, 'STUDENT', r.classId ? [r.classId] : []);
-    stmts.push(...u.stmts); created.push({ login: r.login, name: r.name, tempPassword: u.pwd });
+    stmts.push(...u.stmts); created.push({ login: r.login, name: r.name });
   }
   for (let i = 0; i < stmts.length; i += 400) await c.env.DB.batch(stmts.slice(i, i + 400));
   return c.json({ created });
@@ -214,8 +216,9 @@ people.patch('/admin/accounts/:id', requireRole('ADMIN'), async (c) => {
 
 people.post('/admin/accounts/:id/reset-password', requireRole('ADMIN'), async (c) => {
   const a = c.get('actor');
-  const u = await one<any>(c.env.DB, 'SELECT id FROM users WHERE id=? AND store_id=?', c.req.param('id'), a.storeId);
+  const u = await one<any>(c.env.DB, 'SELECT id, role FROM users WHERE id=? AND store_id=?', c.req.param('id'), a.storeId);
   if (!u) throw notFound();
+  if (u.role === 'STUDENT') throw unprocessable('学生不用登录，没有密码');
   const pwd = tempPassword(); const h = await hashPassword(pwd);
   await c.env.DB.batch([
     stmt(c.env.DB, 'UPDATE users SET password_hash=?, password_salt=?, password_iter=?, must_change_password=1, failed_logins=0, locked_until=NULL, updated_at=? WHERE id=?', h.hash, h.salt, h.iter, now(), u.id),

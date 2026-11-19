@@ -4,10 +4,9 @@ import { useAuth } from './lib/auth';
 import { connectRealtime } from './lib/api';
 import { Loading } from './components/ui';
 import { Login, Mfa, ChangePassword } from './pages/Auth';
-import { StudentHome, MyTasks, MyPoints, Account } from './pages/student';
-import { MakeRoot, PickHandle, WantBase, WriteText, PickStyle, ConfirmMake } from './pages/student/make';
+import { Account } from './pages/shared/Account';
 import { TaskDetail } from './pages/shared/TaskDetail';
-import { TeacherHome, TeacherPoints, TeacherPrint, Handout, Reviews, TeacherTasks } from './pages/teacher';
+import { TeacherHome, TeacherPoints, TeacherPrint, Handout, TeacherTasks } from './pages/teacher';
 import { AdminShell, Today, Data, Print, Pickup, Points, Catalog, Printers, Accounts } from './pages/admin';
 
 export function App() {
@@ -19,27 +18,15 @@ export function App() {
   if (!me) return <Login />;
   if (me.mfa) return <Mfa mode={me.mfa} />;
   if (me.mustChangePassword) return <ChangePassword />;
-  const home = me.role === 'STUDENT' ? '/s' : me.role === 'TEACHER' ? '/t' : '/a';
+  // 学生不登录（后端也会拒绝），这里只有老师和管理员
+  const home = me.role === 'ADMIN' ? '/a' : '/t';
   return (
     <Routes>
-      {me.role === 'STUDENT' && <>
-        <Route path="/s" element={<StudentHome />} />
-        <Route path="/s/make/*" element={<MakeRoot><Routes>
-          <Route index element={<PickHandle />} /><Route path="base" element={<WantBase />} /><Route path="write" element={<WriteText />} />
-          <Route path="style" element={<PickStyle />} /><Route path="confirm" element={<ConfirmMake />} />
-        </Routes></MakeRoot>} />
-        <Route path="/s/tasks" element={<MyTasks />} />
-        <Route path="/s/tasks/:id" element={<TaskDetail />} />
-        <Route path="/s/points" element={<MyPoints />} />
-        <Route path="/s/me" element={<Account home="/s" />} />
-        <Route path="/s/me/password" element={<ChangePassword first={false} onDone={() => history.back()} />} />
-      </>}
       {me.role === 'TEACHER' && <>
         <Route path="/t" element={<TeacherHome />} />
         <Route path="/t/points" element={<TeacherPoints />} />
         <Route path="/t/print" element={<TeacherPrint />} />
         <Route path="/t/handout" element={<Handout />} />
-        <Route path="/t/reviews" element={<Reviews />} />
         <Route path="/t/tasks" element={<TeacherTasks />} />
         <Route path="/t/tasks/:id" element={<TaskDetail />} />
         <Route path="/t/me" element={<Account home="/t" />} />
