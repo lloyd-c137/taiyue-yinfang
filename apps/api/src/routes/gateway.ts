@@ -27,7 +27,8 @@ gateway.get('/connect', async (c) => {
 });
 
 const ALLOWED_READ = /^(models|tasks|fonts)\//;
-const ALLOWED_WRITE = /^(models|tasks)\/[0-9A-Z]{26}\/[A-Za-z0-9._-]{1,80}$/;
+// 模型 ID：ULID，或 MakerWorld 清单导入的 mw-<模型号>
+const ALLOWED_WRITE = /^(?:(?:models|tasks)\/[0-9A-Z]{26}|models\/mw-[0-9]{1,12})\/[A-Za-z0-9._-]{1,80}$/;
 
 gateway.get('/files/*', async (c) => {
   await gw(c);
