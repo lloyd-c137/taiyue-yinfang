@@ -244,7 +244,9 @@ export function TeacherPrint() {
           <Swatches label="把手颜色" value={hc} onChange={setHc} ids={['orange', 'white', 'green', 'blue', 'red', 'black']} />
           {d && <Swatches label="底座颜色" value={bc} onChange={setBc} ids={['red', 'black', 'white', 'green']} />}
           <Stepper label="要几套" value={qty} onChange={setQty} max={4} />
-          {quote.data && <p className="big">{stu?.name}有 {quote.data.available} 分，兑换后剩 <span style={{ color: '#8A5D00' }}>{quote.data.after} 分</span></p>}
+          {quote.data && (quote.data.enough
+            ? <p className="big">{stu?.name}有 {quote.data.available} 分，兑换后剩 <span style={{ color: '#8A5D00' }}>{quote.data.after} 分</span></p>
+            : <p className="big">{stu?.name}有 {quote.data.available} 分，这个要 {quote.data.total} 分，<span style={{ color: '#B42A22' }}>还差 {quote.data.total - quote.data.available} 分</span>。可以先登分，或换个小一点的</p>)}
           <p className="note">提交后直接排队；开始打印时才扣分，之前随时可以取消</p>
         </>}
       </main>
