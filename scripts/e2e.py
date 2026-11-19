@@ -164,6 +164,10 @@ try:
     check(proof.status_code == 200 and proof.content[:4] == b'\x89PNG', '老师能看到最终校样')
 
     print('F 调度：一键开始 + 平台确认')
+    adm.ok('PUT', '/admin/settings', {'printStartFrom': '00:00', 'printStartTo': '00:00'})
+    chk = adm.ok('POST', '/admin/dispatch/check', {'taskId': task['id'], 'printerId': p1})
+    check(any(c['id'] == 'window' and not c['ok'] for c in chk['checks']), '不在允许打印的时间段，不能开始')
+    adm.ok('PUT', '/admin/settings', {'printStartFrom': '00:00', 'printStartTo': '23:59'})   # 测试随时可跑
     d = adm.ok('GET', '/admin/dispatch?tab=ready')
     item = next(x for x in d['items'] if x['id'] == task['id'])
     sug = item['suggestion']
