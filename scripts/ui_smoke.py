@@ -108,9 +108,9 @@ with sync_playwright() as p:
     ap.goto(BASE + '/a/printers'); time.sleep(1); shot(ap, '33-printers')
     ap.goto(BASE + '/a/pickup')
     card = ap.locator('button.choice', has_text='林小悦').first
-    for _ in range(60):
-        if card.is_visible(): break
-        time.sleep(2); ap.reload()
+    for _ in range(60):   # 每次刷新后等名单加载完再判断（最多约 5 分钟）
+        try: card.wait_for(state='visible', timeout=3000); break
+        except Exception: ap.reload()
     check(card.is_visible(), '打好后出现在管理员「发成品」名单')
     card.click(); shot(ap, '34-pickup')
     ap.get_by_role('button', name='交给林小悦（1 件）').click(); expect(ap.get_by_text('已交给林小悦')).to_be_visible()
