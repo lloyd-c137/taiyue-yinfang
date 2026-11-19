@@ -60,6 +60,8 @@ with sync_playwright() as p:
     expect(tp.get_by_role('tab', name='1-2年级')).to_be_visible()
     tp.get_by_role('tab', name='全部').click()
     tp.get_by_label('搜把手').fill(acc['handleTitle'][:2]); time.sleep(0.4)
+    expect(tp.get_by_role('button', name='大家都在换')).to_be_visible()
+    check(tp.get_by_text('他换过 1 次').first.is_visible(), '商城显示真实数据角标（他换过几次 / 同班换过 / 本月热门）')
     tp.locator('button.pick').first.click(); shot(tp, '04-pick-handle')
     check(tp.locator('button.pick').count() >= 1, '老师按年级/搜索挑到刚上架的把手')
     tp.locator('.foot button').click()
@@ -118,6 +120,10 @@ with sync_playwright() as p:
     ap.get_by_role('link', name='打印机').click(); ap.get_by_role('button', name='平台已清理好').first.click()
     ap.goto(BASE + '/a/catalog'); expect(ap.get_by_role('button', name='上传文件').first).to_be_visible(); shot(ap, '36-catalog')
     check(ap.get_by_text('去 MakerWorld 下载').first.is_visible(), '把手库默认显示缺文件的 MakerWorld 模型，可下载、上传')
+    for tab, txt, name in [('classes', '两次上课一般隔', '40-data-classes'), ('redeem', '平均攒几节课换一次', '41-data-redeem'), ('shop', '从打开商城到兑换', '42-data-shop')]:
+        ap.goto(BASE + f'/a/data?tab={tab}'); expect(ap.get_by_text(txt)).to_be_visible(); time.sleep(0.8); shot(ap, name)
+    ap.goto(BASE + '/a/data?tab=classes'); ap.get_by_role('button', name='看记录').first.click(); expect(ap.get_by_text('每次上课 ·')).to_be_visible(); shot(ap, '43-student-timeline')
+    check(True, '数据页：上课间隔、兑换记录、商城漏斗、学生时间线都能打开')
     for path, name in [('/a/data', '35-data'), ('/a/catalog', '37-pricing'), ('/a/accounts', '38-accounts'), ('/a/points', '39-points')]:
         ap.goto(BASE + path); time.sleep(1.2); shot(ap, name)
     check(True, '后台其余页面可打开（数据、把手、价格、账号、积分）')

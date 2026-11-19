@@ -75,6 +75,8 @@ export const DEFAULT_SETTINGS = {
   telemetryFreshSeconds: 15,
   qd18Clearance: 0.3,
   allowBaseOnlyTasks: false,
+  /** 超过这么多天没上课（没被登分）就在「今天」提醒 */
+  absentAlertDays: 14,
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 export async function getSettings(db: D1Database): Promise<Settings> {
@@ -84,6 +86,12 @@ export async function getSettings(db: D1Database): Promise<Settings> {
   return s;
 }
 
+/** 时区相对 UTC 的分钟数，给 SQLite date(x, '+480 minutes') 用 */
+export function tzOffsetMinutes(tz: string, d = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(d).map((x) => [x.type, x.value]));
+  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+  return Math.round((asUtc - Math.floor(d.getTime() / 60000) * 60000) / 60000);
+}
 export async function storeTz(db: D1Database, storeId: string) {
   return (await one<{ timezone: string }>(db, 'SELECT timezone FROM stores WHERE id=?', storeId))?.timezone ?? 'Asia/Shanghai';
 }

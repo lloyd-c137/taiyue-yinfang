@@ -60,6 +60,7 @@ export function Today() {
     [d.todo.bedClear, '台打印机等着清理平台', '去清理', 'btn-b', '#FFF0D5', '#9A5200', '/a/printers'],
     [d.todo.pickup, '件成品等着交给学生', '去发放', 'btn-b', '#E3F6DC', '#2B6E1C', '/a/pickup'],
     [d.todo.needFile ?? 0, '个模型还缺文件（补上才能兑换）', '去补', 'btn-w', '#FFF6D6', '#8A5D00', '/a/catalog?tab=models'],
+    [d.todo.absent ?? 0, `个学生超过 ${d.todo.absentDays ?? 14} 天没来上课`, '去看', 'btn-w', '#FDE3E1', '#B42A22', '/a/data?tab=classes&view=absent'],
   ];
   const todo = rows.filter((r) => r[0] > 0);
   return (
@@ -80,38 +81,198 @@ export function Today() {
   );
 }
 
-// ---------------- 数据（A-10）----------------
+// ---------------- 数据（A-10）：概况 / 上课 / 兑换 / 商城 ----------------
 export function Data() {
+  const [sp, setSp] = useSearchParams();
+  const tab = sp.get('tab') ?? 'overview';
+  return (
+    <>
+      <Head title="数据" />
+      <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['overview', '概况'], ['classes', '上课'], ['redeem', '兑换'], ['shop', '商城']]} />
+      {tab === 'classes' ? <ClassesData /> : tab === 'redeem' ? <RedeemData /> : tab === 'shop' ? <ShopData /> : <Overview />}
+    </>
+  );
+}
+
+const fmtDay = (d?: string | null) => (d ? `${Number(d.slice(5, 7))}月${Number(d.slice(8, 10))}日` : '—');
+const fmtTime = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '—');
+const fmtGap = (n?: number | null) => (n == null ? '—' : n < 1 ? '当天' : `${Math.round(n)} 天`);
+const Sel = ({ label, value, onChange, children }: any) => <label className="col" style={{ gap: 4 }}><span className="lbl">{label}</span><select className="input" style={{ height: 46, background: '#fff', minWidth: 150 }} value={value} onChange={(e) => onChange(e.target.value)}>{children}</select></label>;
+const Kpis = ({ items }: { items: [string, string, string?][] }) => (
+  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(190px, 100%), 1fr))', gap: 16 }}>
+    {items.map(([a, b, c]) => <div key={a} className="card kpi"><span className="lbl">{a}</span><b>{b}</b>{c && <span className="note" style={{ fontSize: 13 }}>{c}</span>}</div>)}
+  </div>
+);
+const rangeFrom = (r: string) => new Date(Date.now() - Number(r) * 86400_000).toISOString();
+
+function Overview() {
   const [range, setRange] = useState('30'), [cls, setCls] = useState(''), [stu, setStu] = useState(''), [pr, setPr] = useState('');
   const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
   const printers = useQuery({ queryKey: ['printers'], queryFn: () => api<any>('/admin/printers') });
   const students = useQuery({ queryKey: ['students', cls], queryFn: () => api<{ items: any[] }>(`/students${cls ? `?classId=${cls}` : ''}`) });
-  const params = new URLSearchParams({ from: new Date(Date.now() - Number(range) * 86400_000).toISOString(), ...(cls ? { classId: cls } : {}), ...(stu ? { studentId: stu } : {}), ...(pr ? { printerId: pr } : {}) });
+  const params = new URLSearchParams({ from: rangeFrom(range), ...(cls ? { classId: cls } : {}), ...(stu ? { studentId: stu } : {}), ...(pr ? { printerId: pr } : {}) });
   const q = useQuery({ queryKey: ['report', params.toString()], queryFn: () => api<any>(`/admin/reports/summary?${params}`) });
   const max = Math.max(1, ...(q.data?.daily ?? []).map((d: any) => d.n));
-  const Sel = ({ label, value, onChange, children }: any) => <label className="col" style={{ gap: 4 }}><span className="lbl">{label}</span><select className="input" style={{ height: 46, background: '#fff', minWidth: 150 }} value={value} onChange={(e) => onChange(e.target.value)}>{children}</select></label>;
   return (
     <>
-      <Head title="数据" actions={<a className="btn btn-w btn-sm" href={`/api/v1/admin/reports/export?${params}`}><Icon n="download" />导出表格</a>} />
       <div className="card row" style={{ padding: '14px 16px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
         <Sel label="时间" value={range} onChange={setRange}><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="90">近 90 天</option></Sel>
         <Sel label="班级" value={cls} onChange={(v: string) => { setCls(v); setStu(''); }}><option value="">全部班级</option>{classes.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Sel>
         <Sel label="学生" value={stu} onChange={setStu}><option value="">全部学生</option>{students.data?.items.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Sel>
         <Sel label="打印机" value={pr} onChange={setPr}><option value="">全部打印机</option>{printers.data?.items.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</Sel>
+        <a className="btn btn-w btn-sm" style={{ marginLeft: 'auto' }} href={`/api/v1/admin/reports/export?${params}`}><Icon n="download" />导出打印记录</a>
       </div>
       {!q.data ? <Loading /> : <>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: 16 }}>
-          {[['提交', `${q.data.kpi.tasks} 件`], ['打好', `${q.data.kpi.finished} 件`], ['出问题', `${q.data.kpi.problems} 件`], ['发出积分', `${q.data.kpi.granted} 分`], ['用掉积分', `${q.data.kpi.spent} 分`]].map(([a, b]) => <div key={a} className="card kpi"><span className="lbl">{a}</span><b>{b}</b></div>)}
-        </div>
+        <Kpis items={[['兑换', `${q.data.kpi.tasks} 件`], ['打好', `${q.data.kpi.finished} 件`], ['出问题', `${q.data.kpi.problems} 件`], ['发出积分', `${q.data.kpi.granted} 分`], ['用掉积分', `${q.data.kpi.spent} 分`]]} />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 18 }}>
-          <section className="card col" style={{ padding: 22 }}><h2 className="sec">每天提交多少件</h2>
-            {q.data.daily.length === 0 ? <p className="note">这段时间没有数据</p> : <div className="row" style={{ alignItems: 'flex-end', height: 170, gap: 5, borderBottom: '2px solid #E6E3DE' }} role="img" aria-label="每日提交件数柱状图">
+          <section className="card col" style={{ padding: 22 }}><h2 className="sec">每天兑换多少件</h2>
+            {q.data.daily.length === 0 ? <p className="note">这段时间没有数据</p> : <div className="row" style={{ alignItems: 'flex-end', height: 170, gap: 5, borderBottom: '2px solid #E6E3DE' }} role="img" aria-label="每日兑换件数柱状图">
               {q.data.daily.map((d: any) => <span key={d.day} title={`${d.day}：${d.n} 件`} style={{ flex: 1, height: `${(d.n / max) * 100}%`, minHeight: 4, borderRadius: '6px 6px 0 0', background: '#7CC4EE' }} />)}</div>}</section>
           <section className="card col" style={{ padding: 22 }}><h2 className="sec">热门把手</h2>
             {q.data.hot.length === 0 ? <p className="note">还没有</p> : q.data.hot.map((h: any, i: number) => <div key={h.title} className="col" style={{ gap: 6 }}><div className="spread" style={{ fontWeight: 800 }}><span>{i + 1}. {h.title}</span><span>{h.n}</span></div><div className="bar" style={{ height: 12 }}><i style={{ width: `${(h.n / q.data.hot[0].n) * 100}%`, background: i === 0 ? '#D23B32' : '#F29A1F' }} /></div></div>)}</section>
           <section className="card col" style={{ padding: 22 }}><h2 className="sec">打印机用了多久</h2>
             {q.data.utilization.map((u: any) => <div key={u.name} className="col" style={{ gap: 6 }}><div className="spread" style={{ fontWeight: 800 }}><span>{u.name}</span><span>{u.hours} 小时 · {u.pct}%</span></div><div className="bar sky" style={{ height: 12 }}><i style={{ width: `${u.pct}%` }} /></div></div>)}</section>
         </div></>}
+    </>
+  );
+}
+
+// ---- 上课：每个学生上次 / 这次 / 间隔 ----
+function ClassesData() {
+  const [sp] = useSearchParams();
+  const [cls, setCls] = useState(''), [view, setView] = useState(sp.get('view') ?? 'all'), [kw, setKw] = useState(''), [open, setOpen] = useState<string | null>(null);
+  const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
+  const q = useQuery({ queryKey: ['an-students', cls], queryFn: () => api<any>(`/admin/analytics/students${cls ? `?classId=${cls}` : ''}`) });
+  if (!q.data) return <Loading />;
+  const d = q.data, s = d.summary;
+  const k = kw.trim().toLowerCase();
+  const rows = (d.items as any[]).filter((r) => (view === 'absent' ? r.absent : view === 'never' ? !r.lastDay : true) && (!k || `${r.name}${r.login}`.toLowerCase().includes(k)));
+  return (
+    <>
+      <p className="note" style={{ fontSize: 15 }}>「上课」按登分算：学生当天被老师加过或扣过分，就记一次上课（撤回的不算）。时间是当天第一次登分的时间。</p>
+      <Kpis items={[
+        ['学生', `${s.students} 人`],
+        ['近 30 天来过', `${s.active30} 人`, `共上课 ${s.sessions30} 次`],
+        ['两次上课一般隔', s.medianGap == null ? '—' : `${Math.round(s.medianGap)} 天`, '中位数'],
+        [`超过 ${d.absentAlertDays} 天没来`, `${s.absent} 人`],
+        ['从没登过分', `${s.never} 人`],
+        ['近 30 天来过且兑换过', `${s.redeemedActive30} 人`, s.active30 ? `占来过的 ${Math.round((s.redeemedActive30 / s.active30) * 100)}%` : undefined],
+      ]} />
+      <div className="row" style={{ flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <Tabs value={view} onChange={setView} names={[['all', '全部'], ['absent', `太久没来 · ${s.absent}`], ['never', `从没来过 · ${s.never}`]]} />
+        <Sel label="班级" value={cls} onChange={setCls}><option value="">全部班级</option>{classes.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Sel>
+        <div style={{ position: 'relative', flex: 1, minWidth: 200 }}><label htmlFor="ck" className="sr">找学生</label><input id="ck" className="input" placeholder="找学生" value={kw} onChange={(e) => setKw(e.target.value)} style={{ background: '#fff', height: 46 }} /></div>
+        <a className="btn btn-w btn-sm" href="/api/v1/admin/analytics/export?type=classes"><Icon n="download" />导出全部上课记录</a>
+      </div>
+      <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>学生</th><th>班级</th><th>这次上课</th><th>上次上课</th><th>间隔</th><th>平均间隔</th><th>近 30 天</th><th>多久没来</th><th>兑换</th><th>可用积分</th><th /></tr></thead><tbody>
+        {rows.map((r) => <tr key={r.id}>
+          <td><span className="row" style={{ fontSize: 17 }}><Avatar name={r.name} s={32} />{r.name}</span></td><td className="muted">{r.classes ?? '—'}</td>
+          <td>{r.lastAt ? fmtTime(r.lastAt) : '—'}</td><td className="muted">{r.prevAt ? fmtTime(r.prevAt) : '—'}</td>
+          <td>{r.lastGap == null ? '—' : fmtGap(r.lastGap)}</td><td className="muted">{r.avgGap == null ? '—' : `${r.avgGap} 天`}</td>
+          <td>{r.sessions30} 次</td>
+          <td>{r.daysSince == null ? <span className="pill p-gray">从没来过</span> : r.absent ? <span className="pill p-red">{Math.round(r.daysSince)} 天</span> : r.daysSince < 1 ? '今天来过' : `${Math.round(r.daysSince)} 天`}</td>
+          <td>{r.redemptions} 次{r.lastRedeemAt ? <span className="note" style={{ fontSize: 13 }}> · 上次 {fmtTime(r.lastRedeemAt)}</span> : null}</td>
+          <td><Coin s={14} />{r.available}</td>
+          <td><button className="btn btn-w btn-sm" onClick={() => setOpen(r.id)}>看记录</button></td></tr>)}
+      </tbody></table>{!rows.length && <p className="note" style={{ padding: 16 }}>没有符合的学生</p>}</div>
+      {open && <StudentTimeline id={open} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+function StudentTimeline({ id, onClose }: { id: string; onClose: () => void }) {
+  const q = useQuery({ queryKey: ['an-student', id], queryFn: () => api<any>(`/admin/analytics/students/${id}`) });
+  return (
+    <Modal label="学生记录" onClose={onClose}>
+      {!q.data ? <Loading /> : <>
+        <h2 style={{ fontSize: 24, fontWeight: 900 }}>{q.data.student.name}<span className="note" style={{ fontSize: 15, marginLeft: 8 }}>{q.data.student.login} · {q.data.student.classes ?? ''}</span></h2>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16, maxHeight: '60vh', overflowY: 'auto' }}>
+          <section className="col" style={{ gap: 8 }}><b className="big">每次上课 · {q.data.classes.length} 次</b>
+            {q.data.classes.map((c: any) => <div key={c.day} className="card col" style={{ padding: '10px 12px', gap: 2 }}>
+              <div className="spread"><b>{fmtTime(c.firstAt)}</b><span className={`pill ${c.net >= 0 ? 'p-bam' : 'p-red'}`}>{c.net >= 0 ? '+' : '−'}{Math.abs(c.net)} 分</span></div>
+              <span className="note" style={{ fontSize: 13 }}>{c.teachers ?? ''}{c.prevDay ? ` · 离上次 ${fmtGap(c.gap)}` : ' · 第一次'}</span></div>)}
+            {!q.data.classes.length && <p className="note">还没有上课记录</p>}</section>
+          <section className="col" style={{ gap: 8 }}><b className="big">每次兑换 · {q.data.redemptions.length} 次</b>
+            {q.data.redemptions.map((r: any) => <div key={r.id} className="card col" style={{ padding: '10px 12px', gap: 2 }}>
+              <div className="spread"><b>{fmtTime(r.at)}</b><span className="coin"><Coin s={14} />{r.points}</span></div>
+              <span style={{ fontSize: 14 }}>{r.item}</span>
+              <span className="note" style={{ fontSize: 13 }}>{r.gapDays == null ? '第一次兑换' : `离上次兑换 ${fmtGap(r.gapDays)}`} · 攒了 {r.classesSincePrev} 节课{r.daysAfterClass === 0 ? ' · 上课当天换的' : ''}</span></div>)}
+            {!q.data.redemptions.length && <p className="note">还没有兑换过</p>}</section>
+        </div>
+      </>}
+    </Modal>
+  );
+}
+
+// ---- 兑换：每一次兑换时间、间隔 ----
+function RedeemData() {
+  const [range, setRange] = useState('30');
+  const from = rangeFrom(range);
+  const q = useQuery({ queryKey: ['an-redeem', range], queryFn: () => api<any>(`/admin/analytics/redemptions?from=${encodeURIComponent(from)}`) });
+  if (!q.data) return <Loading />;
+  const s = q.data.summary; const hours: number[] = q.data.byHour; const hmax = Math.max(1, ...hours);
+  return (
+    <>
+      <div className="row" style={{ flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <Sel label="时间" value={range} onChange={setRange}><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="90">近 90 天</option><option value="365">近一年</option></Sel>
+        <a className="btn btn-w btn-sm" style={{ marginLeft: 'auto' }} href={`/api/v1/admin/analytics/export?type=redemptions&from=${encodeURIComponent(from)}`}><Icon n="download" />导出兑换记录</a>
+      </div>
+      <Kpis items={[
+        ['兑换', `${s.count} 次`, `${s.students} 个学生 · ${s.points} 分`],
+        ['第一次兑换', `${s.firstTime} 人`],
+        ['两次兑换一般隔', s.medianGap == null ? '—' : fmtGap(s.medianGap), '中位数'],
+        ['上课当天就换', s.count ? `${Math.round((s.sameDayAsClass / s.count) * 100)}%` : '—', `${s.sameDayAsClass} 次`],
+        ['平均攒几节课换一次', s.avgClassesSincePrev == null ? '—' : `${s.avgClassesSincePrev} 节`],
+      ]} />
+      <section className="card col" style={{ padding: 22 }}><h2 className="sec">一天里什么时候兑换</h2>
+        <div className="row" style={{ alignItems: 'flex-end', height: 120, gap: 4, borderBottom: '2px solid #E6E3DE' }} role="img" aria-label="按小时的兑换次数">
+          {hours.map((n, h) => <span key={h} title={`${h} 点：${n} 次`} style={{ flex: 1, height: `${(n / hmax) * 100}%`, minHeight: n ? 4 : 1, borderRadius: '4px 4px 0 0', background: n ? '#F29A1F' : '#EFEDE9' }} />)}</div>
+        <div className="spread note" style={{ fontSize: 13 }}><span>0 点</span><span>12 点</span><span>23 点</span></div></section>
+      <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>兑换时间</th><th>学生</th><th>物品</th><th>积分</th><th>离上次兑换</th><th>攒了几节课</th><th>上课后几天</th><th>经手</th></tr></thead><tbody>
+        {q.data.items.map((r: any) => <tr key={r.id}><td>{fmtTime(r.at)}</td><td style={{ fontSize: 17 }}>{r.student}</td><td>{r.item}</td><td><Coin s={14} />{r.points}</td>
+          <td>{r.first ? <span className="pill p-sky">第一次</span> : fmtGap(r.gapDays)}</td><td>{r.classesSincePrev} 节</td><td className="muted">{r.daysAfterClass == null ? '—' : r.daysAfterClass === 0 ? '当天' : `${r.daysAfterClass} 天`}</td><td className="muted">{r.by ?? '—'}</td></tr>)}
+      </tbody></table>{!q.data.items.length && <p className="note" style={{ padding: 16 }}>这段时间没有兑换</p>}</div>
+    </>
+  );
+}
+
+// ---- 商城：漏斗、标签效果、搜索词 ----
+function ShopData() {
+  const [range, setRange] = useState('30');
+  const from = rangeFrom(range);
+  const q = useQuery({ queryKey: ['an-shop', range], queryFn: () => api<any>(`/admin/analytics/shop?from=${encodeURIComponent(from)}`) });
+  if (!q.data) return <Loading />;
+  const f: any[] = q.data.funnel; const top = Math.max(1, f[0].n);
+  const tagName: Record<string, string> = { classmates: '同班换过', hot: '本月热门', popular: '本月换过', none: '没有角标' };
+  const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '—');
+  return (
+    <>
+      <div className="row" style={{ flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <Sel label="时间" value={range} onChange={setRange}><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="90">近 90 天</option></Sel>
+        <a className="btn btn-w btn-sm" style={{ marginLeft: 'auto' }} href={`/api/v1/admin/analytics/export?type=events&from=${encodeURIComponent(from)}`}><Icon n="download" />导出埋点明细</a>
+      </div>
+      <section className="card col" style={{ padding: 22, gap: 12 }}><h2 className="sec">从打开商城到兑换（按次）</h2>
+        {f.map((s, i) => <div key={s.id} className="col" style={{ gap: 4 }}>
+          <div className="spread" style={{ fontWeight: 800 }}><span>{s.label}</span><span>{s.n} 次{i > 0 ? <span className="note" style={{ fontSize: 13 }}> · 上一步的 {pct(s.n, f[i - 1].n)}</span> : null}</span></div>
+          <div className="bar" style={{ height: 14 }}><i style={{ width: `${(s.n / top) * 100}%`, background: i === f.length - 1 ? '#3FA02F' : '#7CC4EE' }} /></div></div>)}
+        <p className="note" style={{ fontSize: 13 }}>同期实际兑换 {q.data.tasks} 件（含管理员下单、埋点没记上的）</p></section>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 18 }}>
+        <section className="card col" style={{ padding: 22 }}><h2 className="sec">角标有没有用</h2>
+          <table className="tbl"><thead><tr><th>把手上的角标</th><th>被点开</th><th>最后兑换</th><th>转化</th><th>平均位置</th></tr></thead><tbody>
+            {q.data.tags.map((t: any) => <tr key={t.tag}><td>{tagName[t.tag] ?? t.tag}</td><td>{t.picks}</td><td>{t.redeemed}</td><td>{pct(t.redeemed, t.picks)}</td><td className="muted">第 {t.avgPos ? Math.round(t.avgPos) : '—'} 个</td></tr>)}
+          </tbody></table>{!q.data.tags.length && <p className="note">还没有数据</p>}</section>
+        <section className="card col" style={{ padding: 22 }}><h2 className="sec">搜了什么</h2>
+          {q.data.searches.map((s: any) => <div key={s.q} className="spread" style={{ fontWeight: 800 }}><span>「{s.q}」{s.minResults === 0 && <span className="pill p-gold" style={{ marginLeft: 6 }}>没找到，可以考虑上架</span>}</span><span>{s.n} 次</span></div>)}
+          {!q.data.searches.length && <p className="note">还没有人搜过</p>}</section>
+        <section className="card col" style={{ padding: 22 }}><h2 className="sec">点开最多 vs 换得最多</h2>
+          <table className="tbl"><thead><tr><th>把手</th><th>点开</th><th>兑换</th></tr></thead><tbody>
+            {q.data.models.filter((m: any) => m.picks || m.redeemed).map((m: any) => <tr key={m.id}><td className="clamp2" style={{ textAlign: 'left' }}>{m.title}</td><td>{m.picks}</td><td>{m.redeemed}</td></tr>)}
+          </tbody></table></section>
+        <section className="card col" style={{ padding: 22 }}><h2 className="sec">怎么挑的</h2>
+          {q.data.filters.map((x: any) => <div key={`${x.kind}${x.value}`} className="spread"><span>{({ grade: '年级', category: '分类', sort: '排序' } as any)[x.kind] ?? x.kind}：{({ LOW: '1-2年级', HIGH: '4-6年级', ALL: '全部', hot: '大家都在换', rating: '评分高' } as any)[x.value] ?? x.value}</span><b>{x.n}</b></div>)}
+          {q.data.bases.map((x: any) => <div key={x.choice} className="spread"><span>底座：{({ none: '不要底座', old: '用以前的', new: '刻新印章' } as any)[x.choice] ?? x.choice}</span><b>{x.n}</b></div>)}
+          {!q.data.filters.length && !q.data.bases.length && <p className="note">还没有数据</p>}</section>
+      </div>
     </>
   );
 }
@@ -667,12 +828,13 @@ function SettingsTab() {
   const q = useQuery({ queryKey: ['settings'], queryFn: () => api<any>('/admin/settings') });
   const [s, setS] = useState<any>(null), [toast, setToast] = useState<string | null>(null);
   useEffect(() => { if (q.data && !s) setS(q.data); }, [q.data, s]);
-  const save = useMutation({ mutationFn: () => api('/admin/settings', { method: 'PUT', body: { teacherDailyGrantLimit: Number(s.teacherDailyGrantLimit), pickupLocation: s.pickupLocation, pickupHours: s.pickupHours, printStartFrom: s.printStartFrom, printStartTo: s.printStartTo } }), onSuccess: () => { setToast('保存好了'); qc.invalidateQueries({ queryKey: ['settings'] }); } });
+  const save = useMutation({ mutationFn: () => api('/admin/settings', { method: 'PUT', body: { absentAlertDays: Number(s.absentAlertDays), teacherDailyGrantLimit: Number(s.teacherDailyGrantLimit), pickupLocation: s.pickupLocation, pickupHours: s.pickupHours, printStartFrom: s.printStartFrom, printStartTo: s.printStartTo } }), onSuccess: () => { setToast('保存好了'); qc.invalidateQueries({ queryKey: ['settings'] }); } });
   if (!s) return <Loading />;
   const set = (k: string, v: any) => setS({ ...s, [k]: v });
   return (
     <div className="card col" style={{ padding: 24, maxWidth: 720, gap: 18 }}>
       <label className="row">每个老师每天最多发 <input className="input" type="number" value={s.teacherDailyGrantLimit} onChange={(e) => set('teacherDailyGrantLimit', e.target.value)} style={{ width: 140 }} aria-label="老师每日上限" /> 分</label>
+      <label className="row">学生超过 <input className="input" type="number" min={3} max={120} value={s.absentAlertDays} onChange={(e) => set('absentAlertDays', e.target.value)} style={{ width: 110 }} aria-label="多久没来提醒" /> 天没上课（没被登分），在「今天」提醒</label>
       <div className="field"><label htmlFor="pl2">成品放在哪</label><input id="pl2" className="input" value={s.pickupLocation} onChange={(e) => set('pickupLocation', e.target.value)} /></div>
       <div className="field"><label htmlFor="ph2">什么时候可以发</label><input id="ph2" className="input" value={s.pickupHours} onChange={(e) => set('pickupHours', e.target.value)} /></div>
       <label className="row" style={{ flexWrap: 'wrap' }}>只在 <input className="input" type="time" value={s.printStartFrom} onChange={(e) => set('printStartFrom', e.target.value)} style={{ width: 140 }} aria-label="开始时间" /> 到 <input className="input" type="time" value={s.printStartTo} onChange={(e) => set('printStartTo', e.target.value)} style={{ width: 140 }} aria-label="结束时间" /> 允许开始打印（有人看着）</label>

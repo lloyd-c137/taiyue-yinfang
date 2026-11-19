@@ -83,4 +83,18 @@ export const SettingsReq = z.object({
   pickupHours: z.string().max(40).optional(),
   printStartFrom: z.string().regex(/^\d\d:\d\d$/).optional(),
   printStartTo: z.string().regex(/^\d\d:\d\d$/).optional(),
+  absentAlertDays: z.number().int().min(3).max(120).optional(),
+});
+
+/** 埋点（前端批量上报） */
+export const TRACK_EVENTS = ['shop_open', 'shop_filter', 'shop_search', 'shop_more', 'model_pick', 'base_step', 'base_choice', 'confirm_view', 'redeem_submit', 'redeem_fail', 'flow_back'] as const;
+export const EventsReq = z.object({
+  events: z.array(z.object({
+    name: z.enum(TRACK_EVENTS),
+    sessionId: z.string().max(40).optional(),
+    studentId: z.string().max(40).optional(),
+    modelId: z.string().max(40).optional(),
+    props: z.record(z.union([z.string().max(200), z.number(), z.boolean(), z.null()])).optional(),
+    ts: z.string().max(40).optional(),
+  })).min(1).max(50),
 });
