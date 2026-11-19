@@ -16,7 +16,7 @@ export function Login() {
   const [shake, doShake] = useShake();
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!login || !pwd) { setErr('请填写学号和密码'); doShake(); return; }
+    if (!login || !pwd) { setErr('请填写账号和密码'); doShake(); return; }
     setBusy(true);
     try { await api('/auth/login', { body: { login: login.trim(), password: pwd }, idem: false }); refresh(); }
     catch (e) { setErr((e as ApiErr).message); doShake(); }
@@ -26,9 +26,9 @@ export function Login() {
     <div className="ty phone">
       <main className="page" style={{ alignItems: 'center', paddingTop: 56, gap: 22 }}>
         <Mascot s={132} mood="open" prop="wave" />
-        <h1 style={{ fontSize: 28, fontWeight: 900, textAlign: 'center' }}>欢迎回到太悦印坊</h1>
+        <h1 style={{ fontSize: 28, fontWeight: 900, textAlign: 'center' }}>太悦印坊 · 老师登录</h1>
         <form onSubmit={submit} className={`col ${shake}`} style={{ width: '100%', gap: 16, marginTop: 8 }}>
-          <div className="field"><label htmlFor="acc" style={{ fontSize: 16 }}>学号 / 账号</label>
+          <div className="field"><label htmlFor="acc" style={{ fontSize: 16 }}>账号</label>
             <input id="acc" className={`input${err ? ' bad' : ''}`} autoComplete="username" autoCapitalize="none" value={login} onChange={(e) => setLogin(e.target.value)} /></div>
           <div className="field"><label htmlFor="pwd" style={{ fontSize: 16 }}>密码</label>
             <div style={{ position: 'relative' }}>
@@ -37,7 +37,10 @@ export function Login() {
             </div></div>
           <button className="btn btn-g" style={{ marginTop: 10 }} disabled={busy}>{busy ? '正在登录…' : '登录'}</button>
         </form>
-        <p className="note" style={{ textAlign: 'center', marginTop: 'auto' }}>忘记密码？找你的老师重置就行</p>
+        <div className="col" style={{ marginTop: 'auto', gap: 6, alignItems: 'center' }}>
+          <p className="note" style={{ textAlign: 'center' }}>老师和管理员在这里登录 · 忘记密码找管理员重置</p>
+          <p className="note" style={{ textAlign: 'center', fontSize: 15 }}>同学们不用登录，想兑换模型请找老师</p>
+        </div>
       </main>
       {err && <Feedback ok={false} title="没登录成功" sub={err} button="知道了" onClose={() => setErr(null)} />}
     </div>
