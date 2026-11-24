@@ -229,9 +229,10 @@ schedule.get('/teacher/sessions/today', requireAuth(), requireRole('TEACHER'), a
 
 schedule.post('/teacher/sessions/:id/attendance', requireAuth(), requireRole('TEACHER'), async (c) => {
   const body = attendanceInput.parse(await c.req.json()), actor = c.get('actor'), db = c.env.DB, sessionId = c.req.param('id');
-  const session = await one<any>(db, 'SELECT id,class_id,student_id,status,store_id FROM lesson_sessions WHERE id=? AND store_id=?', sessionId, actor.storeId);
+  const session = await one<any>(db, 'SELECT id,class_id,student_id,status,store_id,starts_at FROM lesson_sessions WHERE id=? AND store_id=?', sessionId, actor.storeId);
   if (!session) throw bad('找不到这节课', 'LESSON_NOT_FOUND');
   if (session.status === 'COMPLETED' || session.status === 'CANCELLED') throw conflict('已结束或取消的课程不能直接修改');
+  if (Date.parse(session.starts_at) > Date.now()) throw conflict('课程开始前不能登记到课状态', 'FUTURE_LESSON');
   const roster = await all<any>(db, `SELECT student_id,attendance_status FROM lesson_roster WHERE lesson_session_id=? AND store_id=?`, sessionId, actor.storeId);
   const byStudent = new Map(roster.map((r) => [r.student_id, r]));
   await assertTeacherSession(db, actor, session, body.records.map((x) => x.studentId));

@@ -118,6 +118,77 @@ check(all(result['ok'] for result in close_results), 'parallel close requests re
 repeat_close, _ = ok('POST', f"/teacher/sessions/{session['id']}/close", None, teacher_token)
 check(repeat_close['alreadyCompleted'] is True and repeat_close['creditResults'][0]['status'] == 'ALREADY_RECORDED',
       f'completed classroom retry does not debit another credit (actual: {repeat_close})')
+corrected_absent, _ = ok('POST', f"/admin/sessions/{session['id']}/attendance-corrections", {
+    'studentId': student['id'], 'status': 'ABSENT', 'reason': '隔离集成纠错测试',
+}, admin, extra={'idempotency-key': f'attendance-correction-{suffix}-absent'})
+check(corrected_absent['changed'] is True, 'admin correction reverses the completed lesson debit')
+corrected_present, _ = ok('POST', f"/admin/sessions/{session['id']}/attendance-corrections", {
+    'studentId': student['id'], 'status': 'PRESENT', 'reason': '隔离集成恢复测试',
+}, admin, extra={'idempotency-key': f'attendance-correction-{suffix}-present'})
+check(corrected_present['changed'] is True, 'admin correction restores attendance with one audited debit')
+corrected_profile, _ = ok('GET', f"/admin/courses/students/{student['id']}", token=admin)
+corrected_package = next(item for item in corrected_profile['packages'] if item['id'] == package['id'])
+correction_entries = [item for item in corrected_profile['ledger'] if item['referenceType'] == 'attendance_correction']
+check(corrected_package['balance'] == 2 and sum(item['kind'] == 'REVERSAL' for item in corrected_profile['ledger']) == 1 and
+      sum(item['kind'] == 'ADJUSTMENT' for item in correction_entries) == 1,
+      'attendance corrections reconcile package balance and append one reversal plus one adjustment')
+teacher_course_status, _, _, _ = call('GET', f"/admin/courses/students/{student['id']}", token=teacher_token)
+check(teacher_course_status == 403, 'teacher cannot read package balances or payment records')
+
+future_session, _ = ok('POST', '/admin/sessions', {
+    'classId': klass['id'], 'startsAt': (now + timedelta(hours=1)).isoformat(),
+    'endsAt': (now + timedelta(hours=2)).isoformat(), 'source': 'SCHEDULE',
+}, admin)
+future_status, future_error, _, _ = call('POST', f"/teacher/sessions/{future_session['id']}/attendance", {
+    'records': [{'studentId': student['id'], 'status': 'ABSENT'}],
+}, teacher_token)
+check(future_status == 409 and future_error['code'] == 'FUTURE_LESSON',
+      'teacher cannot mark a student absent before a future lesson starts')
+
+makeup_session, _ = ok('POST', '/admin/sessions', {
+    'classId': klass['id'], 'startsAt': (now - timedelta(minutes=20)).isoformat(),
+    'endsAt': (now - timedelta(minutes=10)).isoformat(), 'source': 'MAKEUP',
+}, admin)
+ok('POST', f"/teacher/sessions/{makeup_session['id']}/attendance", {
+    'records': [{'studentId': student['id'], 'status': 'MAKEUP'}],
+}, teacher_token)
+makeup_close, _ = ok('POST', f"/teacher/sessions/{makeup_session['id']}/close", None, teacher_token)
+makeup_result = next(item for item in makeup_close['creditResults'] if item['studentId'] == student['id'])
+makeup_profile, _ = ok('GET', f"/admin/courses/students/{student['id']}", token=admin)
+makeup_balance = next(item['balance'] for item in makeup_profile['packages'] if item['id'] == package['id'])
+check(makeup_result['status'] == 'CONSUMED' and makeup_balance == 1,
+      'makeup attendance consumes one valid credit and leaves the ordinary correction history intact')
+
+unfunded, _ = ok('POST', '/admin/accounts', {
+    'login': f'unfunded-{suffix}', 'displayName': '无课时集成学生', 'role': 'STUDENT', 'classIds': [klass['id']],
+}, admin)
+unfunded_session, _ = ok('POST', '/admin/sessions', {
+    'classId': klass['id'], 'startsAt': (now - timedelta(minutes=30)).isoformat(),
+    'endsAt': (now - timedelta(minutes=5)).isoformat(), 'source': 'EXTRA',
+}, admin)
+ok('POST', f"/teacher/sessions/{unfunded_session['id']}/attendance", {
+    'records': [
+        {'studentId': student['id'], 'status': 'ABSENT'},
+        {'studentId': unfunded['id'], 'status': 'PRESENT'},
+    ],
+}, teacher_token)
+unfunded_close, _ = ok('POST', f"/teacher/sessions/{unfunded_session['id']}/close", None, teacher_token)
+unfunded_result = next(item for item in unfunded_close['creditResults'] if item['studentId'] == unfunded['id'])
+check(unfunded_result['status'] == 'NO_VALID_CREDITS', 'present student without an eligible package records no-credit outcome')
+unfunded_enrollment, _ = ok('POST', '/admin/courses/enrollments', {
+    'studentId': unfunded['id'], 'courseType': '补录课时测试', 'enrolledAt': (now - timedelta(days=1)).isoformat(),
+}, admin)
+unfunded_package, _ = ok('POST', '/admin/courses/packages', {
+    'studentId': unfunded['id'], 'enrollmentId': unfunded_enrollment['id'], 'name': '结课后补录包',
+    'purchasedCredits': 1, 'giftedCredits': 0, 'paidAmountCents': 10000,
+    'purchasedAt': now.isoformat(), 'validFrom': (now - timedelta(days=1)).isoformat(), 'expiresAt': None,
+}, admin, extra={'idempotency-key': f'unfunded-package-{suffix}'})
+unfunded_retry, _ = ok('POST', f"/teacher/sessions/{unfunded_session['id']}/close", None, teacher_token)
+unfunded_profile, _ = ok('GET', f"/admin/courses/students/{unfunded['id']}", token=admin)
+balance_after_retry = next(item['balance'] for item in unfunded_profile['packages'] if item['id'] == unfunded_package['id'])
+check(unfunded_retry['creditResults'][0]['status'] == 'NO_VALID_CREDITS' and balance_after_retry == 1 and
+      not any(item['kind'] == 'CONSUME' for item in unfunded_profile['ledger']),
+      'later package does not retroactively debit a completed no-credit lesson')
 
 csv_status, csv_body, _, csv_headers = call('GET', '/admin/analytics/export?type=classes&from=2000-01-01T00%3A00%3A00Z&to=2099-01-01T00%3A00%3A00Z', token=admin)
 check(csv_status == 200 and csv_headers.get('content-type', '').startswith('text/csv') and csv_body.startswith('\ufeff学生,学号'),
