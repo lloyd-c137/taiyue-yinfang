@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { Actor, Env, all, auditStmt, bad, conflict, domainEventStmt, id, now, one } from '../lib/core';
+import { Actor, Env, all, auditStmt, bad, conflict, domainEventStmt, id, isGuardFailure, now, one } from '../lib/core';
 import { requireAuth, requireRole } from '../lib/auth';
 import { appendCourseCredit, getCourseCreditBalance } from '../services/course-ledger';
 
@@ -144,7 +144,7 @@ courses.post('/packages/:packageId/status', async (c) => {
         payload: { from: pkg.status, to: body.status } }),
     ]);
   } catch (error) {
-    if (/x = 1/.test(String((error as any)?.message ?? error))) throw conflict('课包状态已变化，请刷新后重试', 'STALE_PACKAGE');
+    if (isGuardFailure(error)) throw conflict('课包状态已变化，请刷新后重试', 'STALE_PACKAGE');
     throw error;
   }
   return c.json({ ok: true, status: body.status });

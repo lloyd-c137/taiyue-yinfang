@@ -1,5 +1,5 @@
 import type { LedgerKind } from '@taiyue/shared';
-import { stmt, id, now, ApiError, conflict, unprocessable, one } from '../lib/core';
+import { stmt, id, now, ApiError, conflict, unprocessable, one, isGuardFailure } from '../lib/core';
 
 /** 守卫：上一条 UPDATE 未生效则整批回滚 */
 export const guard = (db: D1Database) => stmt(db, 'INSERT INTO guard_fail (x) SELECT 0 WHERE changes() = 0');
@@ -45,7 +45,7 @@ export async function runBatch(db: D1Database, stmts: D1PreparedStatement[], msg
     return await db.batch(stmts);
   } catch (e) {
     const m = String((e as any)?.message ?? e);
-    if (/x = 1/.test(m)) throw conflict(msgs.stale ?? '数据刚刚变了，请刷新后再试', 'STALE');
+    if (isGuardFailure(e)) throw conflict(msgs.stale ?? '数据刚刚变了，请刷新后再试', 'STALE');
     if (/granted <= limit_snapshot/.test(m)) throw unprocessable(msgs.quota ?? '今天能发的积分用完了', 'DAILY_LIMIT');
     if (/held|balance/.test(m) && /CHECK/.test(m)) throw unprocessable(msgs.insufficient ?? '积分不够', 'INSUFFICIENT_POINTS');
     if (/UNIQUE constraint failed: point_ledger.idempotency_key/.test(m)) throw new ApiError(409, 'DUPLICATE', msgs.duplicate ?? '这笔已经处理过了');

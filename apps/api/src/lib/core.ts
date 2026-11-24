@@ -25,6 +25,7 @@ export const forbidden = (msg = '没有权限做这件事') => new ApiError(403,
 export const notFound = (msg = '找不到') => new ApiError(404, 'NOT_FOUND', msg);
 export const conflict = (msg: string, code = 'CONFLICT', details?: unknown) => new ApiError(409, code, msg, details);
 export const unprocessable = (msg: string, code = 'UNPROCESSABLE', details?: unknown) => new ApiError(422, code, msg, details);
+export const isGuardFailure = (error: unknown) => /x\s*=\s*1/i.test(String((error as any)?.message ?? error));
 
 export const now = () => new Date().toISOString();
 

@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { Actor } from '../src/lib/core';
+import { isGuardFailure, type Actor } from '../src/lib/core';
 import { appendCourseCredit } from '../src/services/course-ledger';
 
 describe('course credit atomic follow-up writes', () => {
+  it('recognizes SQLite guard failures regardless of spacing', () => {
+    expect(isGuardFailure(new Error('CHECK constraint failed: x = 1'))).toBe(true);
+    expect(isGuardFailure(new Error('CHECK constraint failed: x=1'))).toBe(true);
+    expect(isGuardFailure(new Error('UNIQUE constraint failed: course_credit_ledger.idempotency_key'))).toBe(false);
+  });
+
   it('commits attendance correction statements in the same package and ledger batch', async () => {
     const batches: any[][] = [];
     const db = {

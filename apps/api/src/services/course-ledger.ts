@@ -1,4 +1,4 @@
-import { Actor, ApiError, all, conflict, domainEventStmt, id, now, one, stmt, unprocessable } from '../lib/core';
+import { Actor, ApiError, all, conflict, domainEventStmt, id, isGuardFailure, now, one, stmt, unprocessable } from '../lib/core';
 
 export type CourseCreditKind = 'CONSUME' | 'REFUND' | 'EXPIRE' | 'ADJUSTMENT' | 'REVERSAL';
 type PackageRow = { id: string; store_id: string; student_id: string; status: string; version: number; valid_from: string; expires_at: string | null };
@@ -69,7 +69,7 @@ export async function appendCourseCredit(db: D1Database, actor: Actor, input: {
     return { id: entryId, duplicate: false };
   } catch (e) {
     const message = String((e as any)?.message ?? e);
-    if (/x = 1/.test(message)) throw conflict('课包状态已变化，请刷新后重试', 'STALE_PACKAGE');
+    if (isGuardFailure(e)) throw conflict('课包状态已变化，请刷新后重试', 'STALE_PACKAGE');
     if (/UNIQUE constraint failed: course_credit_ledger\.reverses_id/.test(message)) throw conflict('这笔课时流水已经冲正过了', 'ALREADY_REVERSED');
     if (/UNIQUE constraint failed: course_credit_ledger\.idempotency_key/.test(message)) {
       const raced = await one<any>(db, 'SELECT id,package_id,kind,credits_delta,amount_cents,reason FROM course_credit_ledger WHERE idempotency_key=?', input.idempotencyKey);

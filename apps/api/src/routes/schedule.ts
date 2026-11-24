@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { Actor, Env, all, auditStmt, bad, conflict, domainEventStmt, forbidden, id, now, one } from '../lib/core';
+import { Actor, Env, all, auditStmt, bad, conflict, domainEventStmt, forbidden, id, isGuardFailure, now, one } from '../lib/core';
 import { assertCanActOnStudent, requireAuth, requireRole } from '../lib/auth';
 import { appendCourseCredit } from '../services/course-ledger';
 
@@ -199,7 +199,8 @@ schedule.post('/admin/sessions/:id/attendance-corrections', requireAuth(), requi
           onAppend: ({ id: ledgerId }) => correctionStatements({ status: 'CONSUMED', packageId: pkg.id, ledgerId }) });
         return c.json({ ok: true, changed: true, creditStatus: result.duplicate ? 'ALREADY_RECORDED' : 'CONSUMED', packageId: pkg.id });
       } catch (error) {
-        if (!(error instanceof Error) || !/课时余额不足|状态已变化/.test(error.message)) throw error;
+        if (isGuardFailure(error)) throw conflict('到课记录已被其他操作更正，请刷新后重试', 'STALE_ATTENDANCE');
+        if (!(error instanceof Error) || !/课时余额不足/.test(error.message)) throw error;
       }
     }
     await db.batch(correctionStatements({ status: 'NO_VALID_CREDITS', packageId: null, ledgerId: null }));
@@ -279,7 +280,7 @@ schedule.post('/teacher/sessions/:id/close', requireAuth(), requireRole('TEACHER
         correlationId: c.get('requestId'), payload: { rosterSize: roster.length } }),
     ]);
   } catch (error) {
-    if (!/x = 1/.test(String((error as any)?.message ?? error))) throw error;
+    if (!isGuardFailure(error)) throw error;
     const latest = await one<any>(db, 'SELECT status,updated_at FROM lesson_sessions WHERE id=? AND store_id=?', sessionId, actor.storeId);
     if (latest?.status === 'COMPLETED') return c.json(await completedSessionResult(db, actor, latest.updated_at, sessionId, roster, c.get('requestId')));
     throw conflict('课堂状态已变化，请刷新后重试', 'STALE_LESSON');
