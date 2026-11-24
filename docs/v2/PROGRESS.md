@@ -7,9 +7,8 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest pushed milestone: `cae2f4f Add evidence-based student follow-up loop`.
-- Current in-progress change: migration `0027` and atomic versioned domain events for course, schedule/attendance, and follow-up writes.
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open; latest recorded state was mergeable against `main`, with no checks reported.
+- Latest pushed milestone: `19797bd Add correlated events for V2 business writes`.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; GitHub reports `MERGEABLE` / `CLEAN`; no checks are reported on the branch. PR body updated to include profiles, follow-up, event work, and current verification.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
