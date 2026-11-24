@@ -38,7 +38,7 @@ tasks.get('/tasks', async (c) => {
   const a = c.get('actor');
   const q = c.req.query();
   const args: unknown[] = [a.storeId];
-  let sql = `SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id WHERE t.store_id=?`;
+  let sql = `SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id AND u.store_id=t.store_id WHERE t.store_id=?`;
   if (q.studentId) { sql += ' AND t.student_id=?'; args.push(q.studentId); }
   if (q.status) { const ss = q.status.split(','); sql += ` AND t.status IN (${ss.map(() => '?').join(',')})`; args.push(...ss); }
   if (q.q) { sql += ' AND (t.task_no LIKE ? OR u.display_name LIKE ? OR u.pinyin_initials LIKE ?)'; args.push(`%${q.q}%`, `%${q.q}%`, `${q.q.toLowerCase()}%`); }
@@ -53,12 +53,12 @@ tasks.get('/tasks/:id', async (c) => {
   const a = c.get('actor');
   const t = await loadTask(c.env.DB, c.req.param('id'), a.storeId);
   await canSeeTask(c.env.DB, a, t);
-  const stu = await one<any>(c.env.DB, 'SELECT display_name, login FROM users WHERE id=?', t.student_id);
+  const stu = await one<any>(c.env.DB, 'SELECT display_name, login FROM users WHERE id=? AND store_id=?', t.student_id, t.store_id);
   const events = await all(c.env.DB, `SELECT e.to_status AS toStatus, e.from_status AS fromStatus, e.note, e.actor_type AS actorType, u.display_name AS actorName, e.created_at AS createdAt
-    FROM task_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.task_id=? ORDER BY e.created_at`, t.id);
-  const issues = await all(c.env.DB, 'SELECT i.id, i.type, i.description, i.status, i.resolution_note AS resolutionNote, u.display_name AS reporter, i.created_at AS createdAt FROM issues i JOIN users u ON u.id=i.reporter_id WHERE i.task_id=? ORDER BY i.created_at', t.id);
+    FROM task_events e LEFT JOIN users u ON u.id=e.actor_id AND u.store_id=? WHERE e.task_id=? ORDER BY e.created_at`, t.store_id, t.id);
+  const issues = await all(c.env.DB, 'SELECT i.id, i.type, i.description, i.status, i.resolution_note AS resolutionNote, u.display_name AS reporter, i.created_at AS createdAt FROM issues i JOIN users u ON u.id=i.reporter_id AND u.store_id=? WHERE i.task_id=? ORDER BY i.created_at', t.store_id, t.id);
   const settings = await getSettings(c.env.DB);
-  const printer = t.printer_id ? await one<any>(c.env.DB, 'SELECT name FROM printers WHERE id=?', t.printer_id) : null;
+  const printer = t.printer_id ? await one<any>(c.env.DB, 'SELECT name FROM printers WHERE id=? AND store_id=?', t.printer_id, t.store_id) : null;
   const ahead = t.status === 'QUEUED' || t.status === 'READY' || t.status === 'PREPARING'
     ? (await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status IN ('QUEUED','PREPARING','READY','STARTING','PRINTING','PAUSED') AND created_at < ?", t.store_id, t.created_at))?.n ?? 0 : null;
   return c.json({

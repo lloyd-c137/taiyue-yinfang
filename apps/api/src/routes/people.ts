@@ -6,6 +6,7 @@ import { hashPassword, tempPassword } from '../lib/crypto';
 import { pinyinInitials } from '../lib/pinyin';
 import { ledgerStmts, reversiblePointLedger, runBatch } from '../services/ledger';
 import { invalidate } from '../lib/hub';
+import { walletPointHistory } from '../services/profile';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 export const people = new Hono<H>();
@@ -18,9 +19,9 @@ people.get('/students', requireRole('TEACHER', 'ADMIN'), async (c) => {
   const classId = c.req.query('classId');
   const args: unknown[] = [a.storeId];
   let sql = `SELECT u.id, u.login, u.display_name AS name, u.pinyin_initials AS py, w.balance - w.held AS available, w.held,
-      (SELECT GROUP_CONCAT(cl.name, '、') FROM class_members cm JOIN classes cl ON cl.id=cm.class_id WHERE cm.user_id=u.id AND cm.member_role='STUDENT') AS classes
+      (SELECT GROUP_CONCAT(cl.name, '、') FROM class_members cm JOIN classes cl ON cl.id=cm.class_id WHERE cm.user_id=u.id AND cm.member_role='STUDENT' AND cl.store_id=u.store_id) AS classes
     FROM users u JOIN wallets w ON w.user_id=u.id WHERE u.store_id=? AND u.role='STUDENT' AND u.status='ACTIVE'`;
-  if (classId) { sql += ` AND u.id IN (SELECT user_id FROM class_members WHERE class_id=? AND member_role='STUDENT')`; args.push(classId); }
+  if (classId) { sql += ` AND u.id IN (SELECT m.user_id FROM class_members m JOIN classes cl ON cl.id=m.class_id WHERE m.class_id=? AND m.member_role='STUDENT' AND cl.store_id=u.store_id)`; args.push(classId); }
   if (q) { sql += ' AND (u.display_name LIKE ? OR lower(u.login) LIKE ? OR u.pinyin_initials LIKE ?)'; args.push(`%${q}%`, `%${q}%`, `${q}%`); }
   sql += ' ORDER BY u.display_name LIMIT 200';
   let rows = await all<any>(c.env.DB, sql, ...args);
@@ -33,8 +34,8 @@ people.get('/classes', requireRole('TEACHER', 'ADMIN'), async (c) => {
   const rows = a.role === 'ADMIN'
     ? await all(c.env.DB, `SELECT c.id, c.name, (SELECT COUNT(*) FROM class_members m WHERE m.class_id=c.id AND m.member_role='STUDENT') AS students,
         (SELECT GROUP_CONCAT(u.display_name,'、') FROM class_members m JOIN users u ON u.id=m.user_id WHERE m.class_id=c.id AND m.member_role='TEACHER') AS teachers FROM classes c WHERE c.store_id=? AND c.status='ACTIVE' ORDER BY c.name`, a.storeId)
-    : await all(c.env.DB, `SELECT c.id, c.name, (SELECT COUNT(*) FROM class_members m WHERE m.class_id=c.id AND m.member_role='STUDENT') AS students FROM classes c
-        JOIN class_members t ON t.class_id=c.id AND t.user_id=? AND t.member_role='TEACHER' WHERE c.status='ACTIVE' ORDER BY c.name`, a.id);
+    : await all(c.env.DB, `SELECT c.id, c.name, (SELECT COUNT(*) FROM class_members m JOIN users s ON s.id=m.user_id AND s.store_id=c.store_id WHERE m.class_id=c.id AND m.member_role='STUDENT') AS students FROM classes c
+        JOIN class_members t ON t.class_id=c.id AND t.user_id=? AND t.member_role='TEACHER' WHERE c.store_id=? AND c.status='ACTIVE' ORDER BY c.name`, a.id, a.storeId);
   return c.json({ items: rows });
 });
 
@@ -45,8 +46,7 @@ people.get('/wallet', requireRole('TEACHER', 'ADMIN'), async (c) => {
   if (!sid) throw bad('请指定学生');
   await assertCanActOnStudent(c.env.DB, a, sid);
   const w = await one<any>(c.env.DB, 'SELECT balance, held FROM wallets WHERE user_id=?', sid);
-  const items = await all(c.env.DB, `SELECT l.id, l.kind, l.amount, l.balance_after AS balanceAfter, l.reason_text AS reason, l.created_at AS createdAt, u.display_name AS actorName, u.role AS actorRole
-    FROM point_ledger l LEFT JOIN users u ON u.id=l.actor_id WHERE l.user_id=? ORDER BY l.created_at DESC LIMIT 100`, sid);
+  const items = await walletPointHistory(c.env.DB, a.storeId, sid);
   return c.json({ balance: w?.balance ?? 0, held: w?.held ?? 0, available: (w?.balance ?? 0) - (w?.held ?? 0), items });
 });
 
@@ -98,11 +98,11 @@ people.get('/points/ledger', requireRole('ADMIN'), async (c) => {
   const args: unknown[] = [c.get('actor').storeId];
   let sql = `SELECT l.id, l.kind, l.amount, l.reason_text AS reason, l.created_at AS createdAt, s.display_name AS studentName, s.id AS studentId, a.display_name AS actorName, l.reverses_id AS reversesId,
     (SELECT 1 FROM point_ledger r WHERE r.reverses_id=l.id) AS reversed
-    FROM point_ledger l JOIN users s ON s.id=l.user_id LEFT JOIN users a ON a.id=l.actor_id WHERE s.store_id=? AND l.kind IN ('GRANT','DEDUCT','REFUND','REVERSAL','CAPTURE')`;
+    FROM point_ledger l JOIN users s ON s.id=l.user_id LEFT JOIN users a ON a.id=l.actor_id AND a.store_id=s.store_id WHERE s.store_id=? AND l.kind IN ('GRANT','DEDUCT','REFUND','REVERSAL','CAPTURE')`;
   if (q.from) { sql += ' AND l.created_at >= ?'; args.push(q.from); }
   if (q.to) { sql += ' AND l.created_at < ?'; args.push(q.to); }
   if (q.studentId) { sql += ' AND l.user_id = ?'; args.push(q.studentId); }
-  if (q.classId) { sql += " AND l.user_id IN (SELECT user_id FROM class_members WHERE class_id=? AND member_role='STUDENT')"; args.push(q.classId); }
+  if (q.classId) { sql += " AND l.user_id IN (SELECT m.user_id FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.class_id=? AND m.member_role='STUDENT' AND c.store_id=s.store_id)"; args.push(q.classId); }
   sql += ' ORDER BY l.created_at DESC LIMIT 300';
   return c.json({ items: await all(c.env.DB, sql, ...args) });
 });

@@ -27,7 +27,7 @@ admin.get('/today', async (c) => {
       problems: await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND (status='EXCEPTION' OR cancel_requested_at IS NOT NULL AND status IN ('STARTING','PRINTING','PAUSED') OR id IN (SELECT task_id FROM issues WHERE status='OPEN'))", a.storeId),
       bedClear: await n('SELECT COUNT(*) AS n FROM printers WHERE store_id=? AND needs_bed_clear=1', a.storeId),
       pickup: await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status='COMPLETED'", a.storeId),
-      needFile: await n("SELECT COUNT(*) AS n FROM models WHERE status='NEEDS_FILE'"),
+      needFile: await n("SELECT COUNT(*) AS n FROM models m JOIN users u ON u.id=m.created_by WHERE m.status='NEEDS_FILE' AND u.store_id=?", a.storeId),
       absent: await n(`SELECT COUNT(*) AS n FROM (SELECT l.user_id, MAX(l.created_at) AS last FROM point_ledger l JOIN users u ON u.id=l.user_id
         WHERE u.store_id=? AND u.role='STUDENT' AND u.status='ACTIVE' AND l.kind IN ('GRANT','DEDUCT') AND NOT EXISTS (SELECT 1 FROM point_ledger r WHERE r.reverses_id=l.id)
         GROUP BY l.user_id HAVING last < ?)`, a.storeId, new Date(Date.now() - (await getSettings(db)).absentAlertDays * 86400_000).toISOString()),
@@ -53,10 +53,10 @@ admin.get('/dispatch', async (c) => {
   const statuses: Record<string, string> = { ready: "'QUEUED','PREPARING','READY'", printing: "'STARTING','PRINTING','PAUSED'", done: "'COMPLETED'", all: "'PENDING_REVIEW','QUEUED','PREPARING','READY','STARTING','PRINTING','PAUSED','COMPLETED','PICKED_UP','EXCEPTION','CANCELLED','REJECTED','CLOSED'" };
   let rows: (TaskRow & { student_name: string })[];
   if (tab === 'problem') {
-    rows = await all(db, `SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id WHERE t.store_id=? AND (t.status='EXCEPTION'
+    rows = await all(db, `SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id AND u.store_id=t.store_id WHERE t.store_id=? AND (t.status='EXCEPTION'
       OR (t.cancel_requested_at IS NOT NULL AND t.status IN ('STARTING','PRINTING','PAUSED')) OR t.id IN (SELECT task_id FROM issues WHERE status='OPEN')) ORDER BY t.status_changed_at DESC`, a.storeId);
   } else {
-    rows = await all(db, `SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id WHERE t.store_id=? AND t.status IN (${statuses[tab] ?? statuses.ready})
+    rows = await all(db, `SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id AND u.store_id=t.store_id WHERE t.store_id=? AND t.status IN (${statuses[tab] ?? statuses.ready})
       ORDER BY t.queue_priority DESC, t.created_at ${tab === 'all' || tab === 'done' ? 'DESC' : 'ASC'} LIMIT 200`, a.storeId);
   }
   const items = [];
@@ -66,7 +66,7 @@ admin.get('/dispatch', async (c) => {
       const s = await suggestPrinter(c.env, t, printers, online);
       if (s) suggestion = { printerId: s.printer.id, printerName: s.printer.name, ok: s.checks.every((x) => x.ok), problem: s.checks.find((x) => !x.ok) ?? null };
     }
-    const issues = tab === 'problem' ? await all(db, "SELECT i.id, i.type, i.description, u.display_name AS reporter, i.created_at AS createdAt FROM issues i JOIN users u ON u.id=i.reporter_id WHERE i.task_id=? AND i.status='OPEN'", t.id) : [];
+    const issues = tab === 'problem' ? await all(db, "SELECT i.id, i.type, i.description, u.display_name AS reporter, i.created_at AS createdAt FROM issues i JOIN users u ON u.id=i.reporter_id AND u.store_id=? WHERE i.task_id=? AND i.status='OPEN'", t.store_id, t.id) : [];
     items.push(presentTask(t, 'ADMIN', { studentName: t.student_name, suggestion, issues, failureText: t.failure_code ? humanFailure(t.failure_code) : null, adminStatus: ADMIN_STATUS_LABEL[t.status] }));
   }
   const counts = await one<any>(db, `SELECT SUM(status IN ('QUEUED','PREPARING','READY')) AS ready, SUM(status IN ('STARTING','PRINTING','PAUSED')) AS printing,
@@ -181,7 +181,7 @@ admin.get('/printers', async (c) => {
   const out = [];
   for (const p of ps) {
     let job = null;
-    if (p.current_task_id) { const t = await one<TaskRow & { student_name: string }>(c.env.DB, 'SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id WHERE t.id=? AND t.store_id=?', p.current_task_id, a.storeId); if (t) job = { id: t.id, label: `${t.student_name}的${itemLabel(t)}`, progress: t.progress, remainingMin: t.remaining_min, status: t.status }; }
+    if (p.current_task_id) { const t = await one<TaskRow & { student_name: string }>(c.env.DB, 'SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id AND u.store_id=t.store_id WHERE t.id=? AND t.store_id=?', p.current_task_id, a.storeId); if (t) job = { id: t.id, label: `${t.student_name}的${itemLabel(t)}`, progress: t.progress, remainingMin: t.remaining_min, status: t.status }; }
     const last = p.needs_bed_clear ? await one<TaskRow>(c.env.DB, 'SELECT * FROM print_tasks WHERE printer_id=? AND store_id=? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1', p.id, a.storeId) : null;
     out.push({ ...presentPrinter(p), job, lastJobLabel: last ? itemLabel(last) : null });
   }
@@ -273,7 +273,7 @@ function filters(q: Record<string, string>, storeId: string) {
   const from = q.from ?? new Date(Date.now() - 30 * 86400_000).toISOString();
   const to = q.to ?? new Date(Date.now() + 86400_000).toISOString();
   let where = 't.store_id=? AND t.created_at >= ? AND t.created_at < ?'; const args: unknown[] = [storeId, from, to];
-  if (q.classId) { where += " AND t.student_id IN (SELECT user_id FROM class_members WHERE class_id=? AND member_role='STUDENT')"; args.push(q.classId); }
+  if (q.classId) { where += " AND t.student_id IN (SELECT m.user_id FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.class_id=? AND m.member_role='STUDENT' AND c.store_id=t.store_id)"; args.push(q.classId); }
   if (q.studentId) { where += ' AND t.student_id=?'; args.push(q.studentId); }
   if (q.printerId) { where += ' AND t.printer_id=?'; args.push(q.printerId); }
   return { where, args, from, to };
@@ -283,14 +283,14 @@ admin.get('/reports/summary', async (c) => {
   const f = filters(q, a.storeId);
   const k = await one<any>(db, `SELECT COUNT(*) AS tasks, SUM(status IN ('COMPLETED','PICKED_UP')) AS finished, SUM(status='EXCEPTION' OR resolution IS NOT NULL) AS problems FROM print_tasks t WHERE ${f.where}`, ...f.args);
   let lw = "u.store_id=? AND l.created_at >= ? AND l.created_at < ?"; const la: unknown[] = [a.storeId, f.from, f.to];
-  if (q.classId) { lw += " AND l.user_id IN (SELECT user_id FROM class_members WHERE class_id=? AND member_role='STUDENT')"; la.push(q.classId); }
+  if (q.classId) { lw += " AND l.user_id IN (SELECT m.user_id FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.class_id=? AND m.member_role='STUDENT' AND c.store_id=u.store_id)"; la.push(q.classId); }
   if (q.studentId) { lw += ' AND l.user_id=?'; la.push(q.studentId); }
   const pts = await one<any>(db, `SELECT COALESCE(SUM(CASE WHEN l.kind='GRANT' THEN l.amount END),0) AS granted, COALESCE(-SUM(CASE WHEN l.kind='CAPTURE' THEN l.amount END),0) - COALESCE(SUM(CASE WHEN l.kind='REFUND' THEN l.amount END),0) AS spent
     FROM point_ledger l JOIN users u ON u.id=l.user_id WHERE ${lw}`, ...la);
   const daily = await all(db, `SELECT substr(t.created_at,1,10) AS day, COUNT(*) AS n FROM print_tasks t WHERE ${f.where} GROUP BY day ORDER BY day`, ...f.args);
   const hot = await all(db, `SELECT m.title, COUNT(*) AS n FROM print_tasks t JOIN models m ON m.id=t.handle_model_id WHERE ${f.where} GROUP BY m.id ORDER BY n DESC LIMIT 5`, ...f.args);
   const util = await all(db, `SELECT p.name, COALESCE(SUM((julianday(COALESCE(t.finished_at, datetime('now'))) - julianday(t.started_at)) * 24), 0) AS hours FROM printers p
-    LEFT JOIN print_tasks t ON t.printer_id=p.id AND t.started_at IS NOT NULL AND t.started_at >= ? AND t.started_at < ? WHERE p.store_id=? GROUP BY p.id ORDER BY p.name`, f.from, f.to, a.storeId);
+    LEFT JOIN print_tasks t ON t.printer_id=p.id AND t.store_id=p.store_id AND t.started_at IS NOT NULL AND t.started_at >= ? AND t.started_at < ? WHERE p.store_id=? GROUP BY p.id ORDER BY p.name`, f.from, f.to, a.storeId);
   const days = Math.max(1, (Date.parse(f.to) - Date.parse(f.from)) / 86400_000);
   return c.json({ kpi: { tasks: k?.tasks ?? 0, finished: k?.finished ?? 0, problems: k?.problems ?? 0, granted: pts?.granted ?? 0, spent: pts?.spent ?? 0 }, daily, hot,
     utilization: util.map((u: any) => ({ name: u.name, hours: Math.round(u.hours * 10) / 10, pct: Math.min(100, Math.round((u.hours / (days * 11)) * 100)) })) });
@@ -298,7 +298,7 @@ admin.get('/reports/summary', async (c) => {
 admin.get('/reports/export', async (c) => {
   const a = c.get('actor'); const f = filters(c.req.query(), a.storeId);
   const rows = await all<any>(c.env.DB, `SELECT t.task_no, u.display_name, u.login, t.status, t.quantity, t.points_total, t.created_at, t.started_at, t.finished_at, t.picked_up_at, p.name AS printer, t.snapshot_json
-    FROM print_tasks t JOIN users u ON u.id=t.student_id LEFT JOIN printers p ON p.id=t.printer_id WHERE ${f.where} ORDER BY t.created_at`, ...f.args);
+    FROM print_tasks t JOIN users u ON u.id=t.student_id AND u.store_id=t.store_id LEFT JOIN printers p ON p.id=t.printer_id AND p.store_id=t.store_id WHERE ${f.where} ORDER BY t.created_at`, ...f.args);
   const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) || /^[=+\-@]/.test(s) ? `"${s.replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"` : s; };
   const lines = ['任务号,学生,学号,状态,物品,套数,积分,提交时间,开始时间,完成时间,取件时间,打印机'];
   for (const r of rows) { const s = JSON.parse(r.snapshot_json); lines.push([r.task_no, r.display_name, r.login, ADMIN_STATUS_LABEL[r.status as keyof typeof ADMIN_STATUS_LABEL], `${s.handle.title}${s.base ? '+底座' : ''}`, r.quantity, r.points_total, r.created_at, r.started_at, r.finished_at, r.picked_up_at, r.printer].map(esc).join(',')); }

@@ -32,7 +32,7 @@ schedule.get('/admin/schedule-rules', requireAuth(), requireRole('ADMIN'), async
   const timezone = (await one<{ timezone: string }>(c.env.DB, 'SELECT timezone FROM stores WHERE id=?', actor.storeId))?.timezone ?? 'Asia/Shanghai';
   const rules = await all<any>(c.env.DB, `SELECT r.id,r.class_id AS classId,r.student_id AS studentId,r.weekday,r.starts_local AS startsLocal,
     r.duration_minutes AS durationMinutes,r.valid_from AS validFrom,r.valid_until AS validUntil,r.status,r.note,c.name AS className,u.display_name AS studentName
-    FROM schedule_rules r LEFT JOIN classes c ON c.id=r.class_id LEFT JOIN users u ON u.id=r.student_id
+    FROM schedule_rules r LEFT JOIN classes c ON c.id=r.class_id AND c.store_id=r.store_id LEFT JOIN users u ON u.id=r.student_id AND u.store_id=r.store_id
     WHERE r.store_id=? ORDER BY r.status,r.weekday,r.starts_local`, actor.storeId);
   return c.json({ rules, timezone });
 });

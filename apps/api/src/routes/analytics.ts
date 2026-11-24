@@ -4,6 +4,7 @@ import { Env, Actor, all, one, stmt, now, id, getSettings, storeTz, tzOffsetMinu
 import { requireAuth, requireRole } from '../lib/auth';
 import { itemLabel, TaskRow } from '../services/tasks';
 import { lessonMetricRates, summarizeTeacherEfficiency } from '../services/lesson-metrics';
+import { shopModelOutcomes } from '../services/shop-analytics';
 
 /**
  * 数据与埋点。
@@ -27,7 +28,7 @@ async function tzMod(db: D1Database, storeId: string) {
 const CLASS_DAYS = `cls AS (
   SELECT l.user_id AS sid, date(l.created_at, ?1) AS day, MIN(l.created_at) AS first_at, MAX(l.created_at) AS last_at,
     SUM(l.amount) AS net, COUNT(*) AS grants, group_concat(DISTINCT t.display_name) AS teachers
-  FROM point_ledger l JOIN users u ON u.id=l.user_id LEFT JOIN users t ON t.id=l.actor_id
+  FROM point_ledger l JOIN users u ON u.id=l.user_id LEFT JOIN users t ON t.id=l.actor_id AND t.store_id=u.store_id
   WHERE u.store_id=?2 AND u.role='STUDENT' AND l.kind IN ('GRANT','DEDUCT')
     AND NOT EXISTS (SELECT 1 FROM point_ledger r WHERE r.reverses_id=l.id)
   GROUP BY l.user_id, date(l.created_at, ?1)
@@ -36,7 +37,7 @@ const CLASS_DAYS = `cls AS (
     ROW_NUMBER() OVER (PARTITION BY sid ORDER BY day DESC) AS rn FROM cls
 )`;
 
-const CLASS_NAMES = "(SELECT group_concat(c.name, '、') FROM class_members cm JOIN classes c ON c.id=cm.class_id WHERE cm.user_id=u.id AND cm.member_role='STUDENT')";
+const CLASS_NAMES = "(SELECT group_concat(c.name, '、') FROM class_members cm JOIN classes c ON c.id=cm.class_id AND c.store_id=u.store_id WHERE cm.user_id=u.id AND cm.member_role='STUDENT')";
 
 // ---------- 埋点上报（老师、管理员页面）----------
 analytics.post('/events', requireRole('TEACHER', 'ADMIN'), async (c) => {
@@ -115,8 +116,8 @@ analytics.get('/admin/analytics/students', async (c) => {
       g.day AS lastDay, g.first_at AS lastAt, g.prev_day AS prevDay,
       (SELECT first_at FROM gaps p WHERE p.sid=u.id AND p.day=g.prev_day) AS prevAt,
       julianday(g.day) - julianday(g.prev_day) AS lastGap, julianday(date('now', ?1)) - julianday(g.day) AS daysSince,
-      (SELECT COUNT(*) FROM print_tasks t WHERE t.student_id=u.id AND t.${LIVE}) AS redemptions,
-      (SELECT MAX(created_at) FROM print_tasks t WHERE t.student_id=u.id AND t.${LIVE}) AS lastRedeemAt,
+      (SELECT COUNT(*) FROM print_tasks t WHERE t.student_id=u.id AND t.store_id=u.store_id AND t.${LIVE}) AS redemptions,
+      (SELECT MAX(created_at) FROM print_tasks t WHERE t.student_id=u.id AND t.store_id=u.store_id AND t.${LIVE}) AS lastRedeemAt,
       COALESCE(w.balance - w.held, 0) AS available
     FROM users u LEFT JOIN agg ag ON ag.sid=u.id LEFT JOIN gaps g ON g.sid=u.id AND g.rn=1 LEFT JOIN wallets w ON w.user_id=u.id
     WHERE u.store_id=?2 AND u.role='STUDENT' AND u.status='ACTIVE'${filt}
@@ -146,7 +147,7 @@ analytics.get('/admin/analytics/students/:id', async (c) => {
   if (!u) return c.json({ code: 'NOT_FOUND', message: '找不到这个学生' }, 404);
   const classes = await all<any>(db, `WITH ${CLASS_DAYS} SELECT day, first_at AS firstAt, last_at AS lastAt, net, grants, teachers, prev_day AS prevDay,
       julianday(day) - julianday(prev_day) AS gap FROM gaps WHERE sid=?3 ORDER BY day DESC LIMIT 300`, mod, a.storeId, sid);
-  const tasks = await all<TaskRow>(db, `SELECT * FROM print_tasks WHERE student_id=? AND ${LIVE} ORDER BY created_at`, sid);
+  const tasks = await all<TaskRow>(db, `SELECT * FROM print_tasks WHERE student_id=? AND store_id=? AND ${LIVE} ORDER BY created_at`, sid, a.storeId);
   const classDays = classes.map((x) => x.day as string).sort();
   const offMin = tzOffsetMinutes(await storeTz(db, a.storeId));
   const localDay = (iso: string) => new Date(Date.parse(iso) + offMin * 60000).toISOString().slice(0, 10);
@@ -176,7 +177,7 @@ analytics.get('/admin/analytics/redemptions', async (c) => {
       (SELECT MAX(day) FROM cls WHERE cls.sid=x.student_id AND cls.day <= date(x.created_at, ?1)) AS lastClassDay,
       (SELECT COUNT(*) FROM cls WHERE cls.sid=x.student_id AND cls.day <= date(x.created_at, ?1) AND (x.prev_at IS NULL OR cls.day > date(x.prev_at, ?1))) AS classesSincePrev,
       date(x.created_at, ?1) AS localDay
-    FROM x JOIN users u ON u.id=x.student_id LEFT JOIN users cb ON cb.id=x.created_by
+    FROM x JOIN users u ON u.id=x.student_id AND u.store_id=x.store_id LEFT JOIN users cb ON cb.id=x.created_by AND cb.store_id=x.store_id
     WHERE x.created_at >= ?3 AND x.created_at < ?4 ORDER BY x.created_at DESC LIMIT 1000`, mod, a.storeId, from, to);
   const items = rows.map((r) => {
     const s = JSON.parse(r.snapshot_json);
@@ -209,17 +210,13 @@ analytics.get('/admin/analytics/shop', async (c) => {
   const steps = await all<{ name: string; n: number }>(db, `SELECT name, COUNT(DISTINCT COALESCE(session_id, id)) AS n FROM events WHERE ${W} AND name IN ('shop_open','model_pick','base_step','confirm_view','redeem_submit') GROUP BY name`, ...A);
   const step = (n: string) => steps.find((s) => s.name === n)?.n ?? 0;
   const tasks = await one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND created_at >= ? AND created_at < ? AND ${LIVE}`, ...A);
-  const models = await all<any>(db, `SELECT m.id, m.title, m.cover_key AS coverKey,
-      (SELECT COUNT(*) FROM events e WHERE e.model_id=m.id AND e.name='model_pick' AND e.store_id=? AND e.created_at >= ? AND e.created_at < ?) AS picks,
-      (SELECT COUNT(*) FROM print_tasks t WHERE t.handle_model_id=m.id AND t.${LIVE} AND t.created_at >= ? AND t.created_at < ?) AS redeemed
-    FROM models m WHERE m.status='LISTED' OR m.id IN (SELECT handle_model_id FROM print_tasks WHERE created_at >= ?)
-    ORDER BY picks DESC, redeemed DESC LIMIT 15`, ...A, from, to, from);
+  const models = await shopModelOutcomes(db, a.storeId, from, to);
   const searches = await all<any>(db, `SELECT lower(json_extract(props_json,'$.q')) AS q, COUNT(*) AS n, MIN(CAST(json_extract(props_json,'$.results') AS INTEGER)) AS minResults
     FROM events WHERE ${W} AND name='shop_search' AND json_extract(props_json,'$.q') <> '' GROUP BY 1 ORDER BY n DESC LIMIT 20`, ...A);
   const tags = await all<any>(db, `SELECT COALESCE(json_extract(p.props_json,'$.tag'),'none') AS tag, COUNT(*) AS picks,
-      SUM(EXISTS (SELECT 1 FROM events s WHERE s.session_id=p.session_id AND s.name='redeem_submit' AND s.model_id=p.model_id)) AS redeemed,
+      SUM(EXISTS (SELECT 1 FROM events s WHERE s.store_id=p.store_id AND s.session_id=p.session_id AND s.name='redeem_submit' AND s.model_id=p.model_id AND s.created_at>=? AND s.created_at<?)) AS redeemed,
       AVG(CAST(json_extract(p.props_json,'$.position') AS REAL)) AS avgPos
-    FROM events p WHERE p.store_id=? AND p.created_at >= ? AND p.created_at < ? AND p.name='model_pick' GROUP BY 1`, ...A);
+    FROM events p WHERE p.store_id=? AND p.created_at >= ? AND p.created_at < ? AND p.name='model_pick' GROUP BY 1`, from, to, ...A);
   const filters = await all<any>(db, `SELECT json_extract(props_json,'$.kind') AS kind, json_extract(props_json,'$.value') AS value, COUNT(*) AS n
     FROM events WHERE ${W} AND name='shop_filter' GROUP BY 1, 2 ORDER BY n DESC LIMIT 20`, ...A);
   const bases = await all<any>(db, `SELECT json_extract(props_json,'$.choice') AS choice, COUNT(*) AS n FROM events WHERE ${W} AND name='base_choice' GROUP BY 1`, ...A);
@@ -259,10 +256,10 @@ analytics.get('/admin/analytics/export', async (c) => {
     lines = ['学生,学号,班级,上课日期,第一次登分时间,最后一次登分时间,上一次上课日期,间隔天数,当天积分变化,登分老师', ...rows.map((r) => [r.display_name, r.login, r.classes, r.day, r.first_at, r.last_at, r.prev_day, r.gap, r.net, r.teachers].map(esc).join(','))];
   } else if (type === 'redemptions') {
     const rows = await all<any>(db, `SELECT t.task_no, u.display_name, u.login, t.created_at, LAG(t.created_at) OVER (PARTITION BY t.student_id ORDER BY t.created_at) AS prev_at, t.points_total, t.status, t.snapshot_json, cb.display_name AS by_name
-      FROM print_tasks t JOIN users u ON u.id=t.student_id LEFT JOIN users cb ON cb.id=t.created_by WHERE t.store_id=? AND t.${LIVE}`, a.storeId);
+      FROM print_tasks t JOIN users u ON u.id=t.student_id AND u.store_id=t.store_id LEFT JOIN users cb ON cb.id=t.created_by AND cb.store_id=t.store_id WHERE t.store_id=? AND t.${LIVE}`, a.storeId);
     lines = ['任务号,学生,学号,兑换时间,上一次兑换时间,间隔天数,积分,状态,物品,经手人', ...rows.filter((r) => r.created_at >= from && r.created_at < to).map((r) => { const s = JSON.parse(r.snapshot_json); return [r.task_no, r.display_name, r.login, r.created_at, r.prev_at, days(r.prev_at, r.created_at), r.points_total, r.status, `${s.handle.title}${s.base ? '+底座' : ''}`, r.by_name].map(esc).join(','); })];
   } else {
-    const rows = await all<any>(db, `SELECT e.created_at, e.name, u.display_name, e.session_id, s.display_name AS student, m.title, e.props_json FROM events e LEFT JOIN users u ON u.id=e.user_id LEFT JOIN users s ON s.id=e.student_id LEFT JOIN models m ON m.id=e.model_id
+    const rows = await all<any>(db, `SELECT e.created_at, e.name, u.display_name, e.session_id, s.display_name AS student, m.title, e.props_json FROM events e LEFT JOIN users u ON u.id=e.user_id AND u.store_id=e.store_id LEFT JOIN users s ON s.id=e.student_id AND s.store_id=e.store_id LEFT JOIN models m ON m.id=e.model_id
       WHERE e.store_id=? AND e.created_at >= ? AND e.created_at < ? ORDER BY e.created_at LIMIT 50000`, a.storeId, from, to);
     lines = ['时间,事件,操作人,流程ID,学生,模型,参数', ...rows.map((r) => [r.created_at, r.name, r.display_name, r.session_id, r.student, r.title, r.props_json].map(esc).join(','))];
   }

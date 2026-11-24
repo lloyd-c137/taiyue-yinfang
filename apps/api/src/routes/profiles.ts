@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { Actor, Env, all, one } from '../lib/core';
 import { requireAuth, requireRole } from '../lib/auth';
 import { itemLabel, TaskRow } from '../services/tasks';
+import { teacherPointHistory } from '../services/profile';
 
 type H = { Bindings: Env; Variables: { actor: Actor } };
 export const profiles = new Hono<H>();
@@ -79,8 +80,7 @@ profiles.get('/teachers/:id', async (c) => {
     all<any>(db, `SELECT a.id,a.lesson_session_id AS sessionId,a.student_id AS studentId,a.from_status AS fromStatus,a.to_status AS toStatus,a.reason,a.created_at AS at,
       s.starts_at AS lessonAt,s.class_id AS classId,c.name AS className FROM attendance_changes a JOIN lesson_sessions s ON s.id=a.lesson_session_id
       LEFT JOIN classes c ON c.id=s.class_id AND c.store_id=s.store_id WHERE a.store_id=? AND a.actor_id=? ORDER BY a.created_at DESC LIMIT 500`, actor.storeId, teacherId),
-    all<any>(db, `SELECT id,user_id AS studentId,kind,amount,reason_text AS reason,task_id AS taskId,created_at AS at
-      FROM point_ledger WHERE actor_id=? AND kind IN ('GRANT','DEDUCT','REVERSAL') ORDER BY created_at DESC LIMIT 500`, teacherId),
+    teacherPointHistory(db, actor.storeId, teacherId),
     all<TaskRow>(db, `SELECT * FROM print_tasks WHERE store_id=? AND (created_by=? OR picked_up_by=?) ORDER BY created_at DESC LIMIT 300`, actor.storeId, teacherId, teacherId),
   ]);
   const bySession = new Map<string, any>();

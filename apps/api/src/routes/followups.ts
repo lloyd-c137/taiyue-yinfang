@@ -14,13 +14,13 @@ async function collectInsights(db: D1Database, storeId: string): Promise<Insight
     all<any>(db, `WITH recent AS (
       SELECT r.student_id AS studentId,u.display_name AS student,s.id AS sessionId,s.starts_at AS startsAt,r.attendance_status AS status,
         ROW_NUMBER() OVER (PARTITION BY r.student_id ORDER BY s.starts_at DESC,s.id DESC) AS rn
-      FROM lesson_roster r JOIN lesson_sessions s ON s.id=r.lesson_session_id JOIN users u ON u.id=r.student_id
+      FROM lesson_roster r JOIN lesson_sessions s ON s.id=r.lesson_session_id AND s.store_id=r.store_id JOIN users u ON u.id=r.student_id AND u.store_id=r.store_id
       WHERE r.store_id=? AND s.store_id=? AND s.status='COMPLETED' AND s.starts_at<=? AND r.attendance_status IN ('PRESENT','MAKEUP','EXCUSED','ABSENT')
         AND u.status='ACTIVE' AND u.role='STUDENT'
     ) SELECT * FROM recent WHERE rn<=3 ORDER BY studentId,rn`, storeId, storeId, nowIso),
     all<any>(db, `SELECT p.id AS packageId,p.student_id AS studentId,u.display_name AS student,p.expires_at AS expiresAt,p.name,
       COALESCE((SELECT SUM(l.credits_delta) FROM course_credit_ledger l WHERE l.package_id=p.id),0) AS balance
-      FROM course_packages p JOIN users u ON u.id=p.student_id WHERE p.store_id=? AND u.status='ACTIVE' AND p.status='ACTIVE'
+      FROM course_packages p JOIN users u ON u.id=p.student_id AND u.store_id=p.store_id WHERE p.store_id=? AND u.status='ACTIVE' AND p.status='ACTIVE'
         AND p.expires_at>? AND p.expires_at<=?`, storeId, nowIso, horizon),
   ]);
   const grouped = new Map<string, any[]>();
@@ -78,7 +78,7 @@ followups.get('', async (c) => {
   const rows = await all<any>(c.env.DB, `SELECT f.id,f.student_id AS studentId,s.display_name AS student,f.trigger_type AS triggerType,
     f.trigger_refs_json AS triggerRefsJson,f.issue,f.action,f.status,f.result,f.next_followup_at AS nextFollowupAt,
     f.created_at AS createdAt,f.updated_at AS updatedAt,f.resolved_at AS resolvedAt,a.display_name AS assignee
-    FROM followup_records f JOIN users s ON s.id=f.student_id LEFT JOIN users a ON a.id=f.assignee_id
+    FROM followup_records f JOIN users s ON s.id=f.student_id AND s.store_id=f.store_id LEFT JOIN users a ON a.id=f.assignee_id AND a.store_id=f.store_id
     WHERE f.store_id=? ${where} ORDER BY CASE f.status WHEN 'OPEN' THEN 0 WHEN 'WAITING' THEN 1 ELSE 2 END,f.next_followup_at,f.updated_at DESC LIMIT 300`, ...args);
   return c.json({ items: rows.map((x) => ({ ...x, triggerRefs: JSON.parse(x.triggerRefsJson) })) });
 });

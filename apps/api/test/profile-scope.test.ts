@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { teacherPointHistory, walletPointHistory } from '../src/services/profile';
+import { shopModelOutcomes } from '../src/services/shop-analytics';
+
+function mockDb(assert: (sql: string, args: unknown[]) => void) {
+  return { prepare(sql: string) {
+    return { bind(...args: unknown[]) {
+      assert(sql, args);
+      return { all: async () => ({ results: [] }) };
+    } };
+  } } as any;
+}
+
+describe('profile point-history tenant scope', () => {
+  it('only resolves student wallet actor names from the same store', async () => {
+    const db = mockDb((sql, args) => {
+      expect(sql).toContain('u.id=l.actor_id AND u.store_id=?');
+      expect(sql).toContain('WHERE l.user_id=?');
+      expect(args).toEqual(['store-1', 'student-1']);
+    });
+    await expect(walletPointHistory(db, 'store-1', 'student-1')).resolves.toEqual([]);
+  });
+
+  it('limits teacher point activity to students in the administrator store', async () => {
+    const db = mockDb((sql, args) => {
+      expect(sql).toContain('JOIN users s ON s.id=l.user_id AND s.store_id=?');
+      expect(sql).toContain('WHERE l.actor_id=?');
+      expect(args).toEqual(['store-1', 'teacher-1']);
+    });
+    await expect(teacherPointHistory(db, 'store-1', 'teacher-1')).resolves.toEqual([]);
+  });
+
+  it('calculates shop model redemptions only from the selected store and period', async () => {
+    const db = mockDb((sql, args) => {
+      expect(sql.match(/store_id=\?/g)).toHaveLength(3);
+      expect(args).toEqual(['store-1', '2026-11-01', '2026-11-24', 'store-1', '2026-11-01', '2026-11-24', 'store-1', '2026-11-01', '2026-11-24']);
+    });
+    await expect(shopModelOutcomes(db, 'store-1', '2026-11-01', '2026-11-24')).resolves.toEqual([]);
+  });
+});
