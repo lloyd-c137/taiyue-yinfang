@@ -9,7 +9,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Latest functional code commit: `4ae5546 Audit and harden administrator data exports`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: `4ae5546 Audit and harden administrator data exports`.
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft at branch head `4ae5546`; GitHub reports no CI checks. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, payload-bound idempotency, export authorization/audit, and CSV safety evidence.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft with the export-security milestone pushed; GitHub reports no CI checks. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, payload-bound idempotency, export authorization/audit, and CSV safety evidence.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
