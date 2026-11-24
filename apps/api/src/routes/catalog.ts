@@ -1,10 +1,11 @@
 import { Hono } from 'hono';
 import { ModelPatchReq, PricingSaveReq, DesignSaveReq, validateDesign, handlePointsFor, basePointsFor, quote, PricingRule, SealDesign, MODEL_CATEGORIES, gradeMatches } from '@taiyue/shared';
-import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, unprocessable, auditStmt } from '../lib/core';
+import { Env, Actor, one, all, stmt, now, id, bad, notFound, unprocessable, auditStmt } from '../lib/core';
 import { requireAuth, requireRole, assertCanActOnStudent } from '../lib/auth';
 import { sha256Hex } from '../lib/crypto';
 import { currentRule, price } from '../services/tasks';
 import { enqueueStmt } from '../services/gateway';
+import { assertCanReadFile } from '../services/file-access';
 import { kick, invalidate } from '../lib/hub';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
@@ -26,12 +27,11 @@ async function putFile(env: Env, key: string, kind: string, file: File, actorId:
 const ext = (name: string) => (name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? 'bin');
 
 // ---------- 文件读取 ----------
-const PUBLIC_KINDS = new Set(['cover', 'proof', 'font', 'issue_photo']);
 catalog.get('/files/*', async (c) => {
   const key = decodeURIComponent(c.req.path.replace(/^.*?\/files\//, ''));
-  const f = await one<{ kind: string; content_type: string }>(c.env.DB, 'SELECT kind, content_type FROM files WHERE key=?', key);
+  const f = await one<{ kind: string; content_type: string; created_by: string | null }>(c.env.DB, 'SELECT kind, content_type, created_by FROM files WHERE key=?', key);
   if (!f) throw notFound();
-  if (!PUBLIC_KINDS.has(f.kind) && c.get('actor').role !== 'ADMIN') throw forbidden();
+  await assertCanReadFile(c.env.DB, c.get('actor'), { key, kind: f.kind, createdBy: f.created_by });
   const obj = await c.env.FILES.get(key);
   if (!obj) throw notFound();
   return new Response(obj.body, { headers: { 'content-type': f.content_type, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" } });

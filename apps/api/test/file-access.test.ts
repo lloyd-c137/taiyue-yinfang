@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest';
+import { assertCanReadFile, assertGatewayCanReadFile, assertGatewayCanWriteFile } from '../src/services/file-access';
+import type { Actor } from '../src/lib/core';
+
+const teacher: Actor = { id: 'teacher-1', role: 'TEACHER', displayName: 'Teacher', storeId: 'store-1', mustChangePassword: false, sessionId: 'session-1' };
+const admin: Actor = { ...teacher, id: 'admin-1', role: 'ADMIN' };
+
+function fakeDb({ taskStudent = 'student-1', visibleStudents = ['student-1'], owner = true } = {}) {
+  return {
+    prepare(sql: string) {
+      return {
+        bind(...args: unknown[]) {
+          return {
+            async first() {
+              if (sql.includes('FROM print_tasks WHERE proof_key')) return args[0] === 'proofs/task-1.png' && args[1] === 'store-1' && taskStudent !== 'student-other-store' ? { student_id: taskStudent } : null;
+              if (sql.includes('FROM print_tasks WHERE store_id')) return args[1] === 'tasks/task-1/handle.stl' && args[0] === 'store-1' ? { id: 'task-1' } : null;
+              if (sql.includes('FROM users WHERE id=? AND store_id=?')) return owner ? { id: args[0] } : null;
+              throw new Error(`Unexpected query: ${sql}`);
+            },
+            async all() { return { results: visibleStudents.map((user_id) => ({ user_id })) }; },
+          };
+        },
+      };
+    },
+  } as any;
+}
+
+function gatewayDb({ task = true, model = true, printer = true, operation = true } = {}) {
+  return {
+    prepare(sql: string) {
+      return {
+        bind(...args: unknown[]) {
+          return { async first() {
+            if (sql.includes('FROM print_tasks')) return task && args[1] === 'store-1' ? { id: args[0] } : null;
+            if (sql.includes('FROM models')) return model ? { id: args[0] } : null;
+            if (sql.includes('FROM printers')) return printer ? { id: args[0] } : null;
+            if (sql.includes('FROM printer_file_operations')) return operation ? { id: args[0], status: 'RUNNING', object_key: `printer-uploads/${args[1]}/${args[0]}/payload` } : null;
+            throw new Error(`Unexpected query: ${sql}`);
+          } };
+        },
+      };
+    },
+  } as any;
+}
+
+describe('R2 file object authorization', () => {
+  it('keeps catalog covers and fonts available to signed-in teachers', async () => {
+    await expect(assertCanReadFile(fakeDb(), teacher, { key: 'covers/model.png', kind: 'cover', createdBy: 'admin-1' })).resolves.toBeUndefined();
+    await expect(assertCanReadFile(fakeDb(), teacher, { key: 'fonts/font.woff2', kind: 'font', createdBy: 'admin-1' })).resolves.toBeUndefined();
+  });
+
+  it('limits proof images to an existing same-store task and assigned teachers', async () => {
+    await expect(assertCanReadFile(fakeDb(), teacher, { key: 'proofs/task-1.png', kind: 'proof', createdBy: 'gateway:gw-1' })).resolves.toBeUndefined();
+    await expect(assertCanReadFile(fakeDb({ visibleStudents: [] }), teacher, { key: 'proofs/task-1.png', kind: 'proof', createdBy: 'gateway:gw-1' }))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertCanReadFile(fakeDb({ taskStudent: 'student-other-store' }), admin, { key: 'proofs/task-1.png', kind: 'proof', createdBy: null }))
+      .rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+  });
+
+  it('keeps issue photos admin-only and checks their creator store', async () => {
+    const file = { key: 'issues/issue-1/photo.png', kind: 'issue_photo', createdBy: 'teacher-1' };
+    await expect(assertCanReadFile(fakeDb(), teacher, file)).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertCanReadFile(fakeDb({ owner: false }), admin, file)).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    await expect(assertCanReadFile(fakeDb(), admin, file)).resolves.toBeUndefined();
+  });
+
+  it('checks private task production assets against task store ownership', async () => {
+    await expect(assertCanReadFile(fakeDb(), admin, { key: 'tasks/task-1/handle.stl', kind: 'handle_stl', createdBy: 'gateway:gw-1' })).resolves.toBeUndefined();
+    await expect(assertCanReadFile(fakeDb(), teacher, { key: 'tasks/task-1/handle.stl', kind: 'handle_stl', createdBy: 'gateway:gw-1' }))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertCanReadFile(fakeDb(), admin, { key: 'tasks/task-x/handle.stl', kind: 'handle_stl', createdBy: 'gateway:gw-1' }))
+      .rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+  });
+
+  it('scopes gateway reads and writes to existing same-store tasks and known models', async () => {
+    const gateway = { id: 'gateway-1', store_id: 'store-1' };
+    const printerId = 'A'.repeat(26), uploadId = 'B'.repeat(26);
+    await expect(assertGatewayCanReadFile(gatewayDb(), gateway, 'models/01M00000000000000000000000/model.3mf')).resolves.toBeUndefined();
+    await expect(assertGatewayCanReadFile(gatewayDb(), gateway, 'tasks/01M00000000000000000000000/handle.stl')).resolves.toBeUndefined();
+    await expect(assertGatewayCanReadFile(gatewayDb({ task: false }), gateway, 'tasks/01M00000000000000000000000/handle.stl'))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertGatewayCanReadFile(gatewayDb(), gateway, 'tasks/not-a-task/handle.stl'))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertGatewayCanReadFile(gatewayDb(), gateway, `printer-uploads/${printerId}/${uploadId}/payload`)).resolves.toBeUndefined();
+    await expect(assertGatewayCanReadFile(gatewayDb({ operation: false }), gateway, `printer-uploads/${printerId}/${uploadId}/payload`))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertGatewayCanWriteFile(gatewayDb(), gateway, 'models/01M00000000000000000000000/model.3mf')).resolves.toBeUndefined();
+    await expect(assertGatewayCanWriteFile(gatewayDb({ task: false }), gateway, 'tasks/01M00000000000000000000000/proof.png'))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+  });
+});

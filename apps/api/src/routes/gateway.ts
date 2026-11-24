@@ -4,6 +4,7 @@ import { Env, ApiError, one, now } from '../lib/core';
 import { sha256Hex } from '../lib/crypto';
 import { hubStub } from '../lib/hub';
 import { loadSession, COOKIE } from '../lib/auth';
+import { assertGatewayCanReadFile, assertGatewayCanWriteFile } from '../services/file-access';
 
 type H = { Bindings: Env };
 export const gateway = new Hono<H>();
@@ -26,19 +27,10 @@ gateway.get('/connect', async (c) => {
   return hubStub(c.env, g.store_id).fetch(req);
 });
 
-const ALLOWED_READ = /^(models|tasks|fonts)\//;
-// 模型 ID：ULID，或 MakerWorld 清单导入的 mw-<模型号>
-const ALLOWED_WRITE = /^(?:(?:models|tasks)\/[0-9A-Z]{26}|models\/mw-[0-9]{1,12})\/[A-Za-z0-9._-]{1,80}$/;
-
 gateway.get('/files/*', async (c) => {
   const gatewayIdentity = await gw(c);
   const key = decodeURIComponent(c.req.path.replace(/^.*?\/gateway\/files\//, ''));
-  const printerUpload = /^printer-uploads\/([0-9A-Z]{26})\/([0-9A-Z]{26})\/payload$/.exec(key);
-  if (printerUpload) {
-    const assigned = await one<any>(c.env.DB, 'SELECT id FROM printers WHERE id=? AND gateway_id=? AND store_id=?', printerUpload[1], gatewayIdentity.id, gatewayIdentity.store_id);
-    const operation = await one<any>(c.env.DB, `SELECT id,status,object_key FROM printer_file_operations WHERE id=? AND printer_id=? AND gateway_id=? AND kind='UPLOAD'`, printerUpload[2], printerUpload[1], gatewayIdentity.id);
-    if (!assigned || !operation || operation.status !== 'RUNNING' || operation.object_key !== key) throw new ApiError(403, 'FORBIDDEN', 'not allowed');
-  } else if (!ALLOWED_READ.test(key)) throw new ApiError(403, 'FORBIDDEN', 'not allowed');
+  await assertGatewayCanReadFile(c.env.DB, gatewayIdentity, key);
   const obj = await c.env.FILES.get(key);
   if (!obj) throw new ApiError(404, 'NOT_FOUND', 'missing');
   return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType ?? 'application/octet-stream', 'content-length': String(obj.size), 'cache-control': 'no-store' } });
@@ -47,7 +39,7 @@ gateway.get('/files/*', async (c) => {
 gateway.put('/files/*', async (c) => {
   const g = await gw(c);
   const key = decodeURIComponent(c.req.path.replace(/^.*?\/gateway\/files\//, ''));
-  if (!ALLOWED_WRITE.test(key)) throw new ApiError(403, 'FORBIDDEN', 'bad key');
+  await assertGatewayCanWriteFile(c.env.DB, g, key);
   const buf = await c.req.arrayBuffer();
   if (buf.byteLength > 200 * 1024 * 1024) throw new ApiError(413, 'TOO_LARGE', 'too large');
   const ct = c.req.header('content-type') ?? 'application/octet-stream';
