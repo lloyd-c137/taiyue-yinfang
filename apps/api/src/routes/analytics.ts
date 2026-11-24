@@ -3,6 +3,7 @@ import { EventsReq } from '@taiyue/shared';
 import { Env, Actor, all, one, stmt, now, id, getSettings, storeTz, tzOffsetMinutes, storeDate } from '../lib/core';
 import { requireAuth, requireRole } from '../lib/auth';
 import { itemLabel, TaskRow } from '../services/tasks';
+import { lessonMetricRates } from '../services/lesson-metrics';
 
 /**
  * 数据与埋点。
@@ -49,6 +50,35 @@ analytics.post('/events', requireRole('TEACHER', 'ADMIN'), async (c) => {
 });
 
 analytics.use('/admin/*', requireRole('ADMIN'));
+
+// Authoritative V2 attendance and package-consumption metrics; legacy point-derived sessions stay separate.
+analytics.get('/admin/analytics/lessons', async (c) => {
+  const actor = c.get('actor'), db = c.env.DB, q = c.req.query();
+  const days = q.days == null ? 30 : Number(q.days);
+  if (![7, 30, 90].includes(days)) return c.json({ code: 'INVALID_RANGE', message: '时间范围只能选近 7、30 或 90 天' }, 400);
+  if (q.classId && !(await one(db, "SELECT id FROM classes WHERE id=? AND store_id=?", q.classId, actor.storeId))) return c.json({ code: 'CLASS_NOT_FOUND', message: '找不到这个班级' }, 404);
+  const timezone = await storeTz(db, actor.storeId);
+  const to = new Date().toISOString(), from = new Date(Date.now() - days * 86400_000).toISOString();
+  const classFilter = q.classId ? 'AND s.class_id=?' : '';
+  const args = q.classId ? [actor.storeId, from, to, q.classId] : [actor.storeId, from, to];
+  const counts = await one<any>(db, `SELECT COUNT(DISTINCT s.id) AS completedSessions,
+      SUM(r.attendance_status='PRESENT') AS present,SUM(r.attendance_status='MAKEUP') AS makeup,
+      SUM(r.attendance_status='ABSENT') AS absent,SUM(r.attendance_status='EXCUSED') AS excused,
+      SUM(o.status='CONSUMED') AS consumedCredits,SUM(o.status='NO_VALID_CREDITS') AS noValidCredits,
+      SUM(r.attendance_status IN ('PRESENT','MAKEUP') AND o.status IS NULL) AS pendingCreditOutcomes
+    FROM lesson_sessions s LEFT JOIN lesson_roster r ON r.lesson_session_id=s.id AND r.store_id=s.store_id
+    LEFT JOIN lesson_credit_outcomes o ON o.lesson_session_id=s.id AND o.store_id=s.store_id AND o.student_id=r.student_id
+    WHERE s.store_id=? AND s.starts_at>=? AND s.starts_at<? AND s.status='COMPLETED' AND s.source<>'LEGACY_PROXY' ${classFilter}`, ...args);
+  const normalized = Object.fromEntries(['completedSessions','present','makeup','absent','excused','noValidCredits','consumedCredits','pendingCreditOutcomes']
+    .map((key) => [key, Number(counts?.[key] ?? 0)])) as any;
+  const rates = lessonMetricRates(normalized);
+  return c.json({ window: { days, from, to, timezone }, counts: normalized, rates,
+    definitions: {
+      attendanceRate: '（正常到课 + 补课到课）÷（正常到课 + 补课到课 + 缺课）；请假、取消、未确认和未来课程不计入分母。',
+      creditCoverageRate: '已有消课结果中，实际扣课的课次 ÷（实际扣课 + 无有效课时）；只统计到课/补课。',
+      source: 'lesson_sessions、lesson_roster、lesson_credit_outcomes 与课时账本；排除旧积分推算课堂。',
+    } });
+});
 
 // ---------- 上课：每个学生上次 / 这次 / 间隔 ----------
 analytics.get('/admin/analytics/students', async (c) => {

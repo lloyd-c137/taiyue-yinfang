@@ -143,16 +143,31 @@ function Overview() {
 // ---- 上课：每个学生上次 / 这次 / 间隔 ----
 function ClassesData() {
   const [sp] = useSearchParams();
-  const [cls, setCls] = useState(''), [view, setView] = useState(sp.get('view') ?? 'all'), [kw, setKw] = useState(''), [open, setOpen] = useState<string | null>(null);
+  const [cls, setCls] = useState(''), [view, setView] = useState(sp.get('view') ?? 'all'), [kw, setKw] = useState(''), [open, setOpen] = useState<string | null>(null), [days, setDays] = useState(30);
   const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
   const q = useQuery({ queryKey: ['an-students', cls], queryFn: () => api<any>(`/admin/analytics/students${cls ? `?classId=${cls}` : ''}`) });
+  const lessons = useQuery({ queryKey: ['lesson-metrics', days, cls], queryFn: () => api<any>(`/admin/analytics/lessons?days=${days}${cls ? `&classId=${encodeURIComponent(cls)}` : ''}`) });
   if (!q.data) return <Loading />;
   const d = q.data, s = d.summary;
   const k = kw.trim().toLowerCase();
   const rows = (d.items as any[]).filter((r) => (view === 'absent' ? r.absent : view === 'never' ? !r.lastDay : true) && (!k || `${r.name}${r.login}`.toLowerCase().includes(k)));
   return (
     <>
-      <p className="note" style={{ fontSize: 15 }}>「上课」按登分算：学生当天被老师加过或扣过分，就记一次上课（撤回的不算）。时间是当天第一次登分的时间。</p>
+      <section className="card col" style={{ padding: 18, gap: 12 }} aria-labelledby="lesson-metrics-title">
+        <div className="spread" style={{ flexWrap: 'wrap', gap: 10 }}><div><h2 id="lesson-metrics-title" className="sec">真实课堂与消课</h2><p className="note">只统计已结束的 V2 课堂；请假、取消、未确认和未来课程不会算作缺课。</p></div><label className="col" style={{ gap: 4 }}>统计范围<select className="input" value={days} onChange={(event) => setDays(Number(event.target.value))}><option value={7}>近 7 天</option><option value={30}>近 30 天</option><option value={90}>近 90 天</option></select></label></div>
+        {lessons.isLoading ? <Loading /> : lessons.isError ? <p className="err" role="alert">真实课堂数据暂时无法读取。</p> : lessons.data && <>
+          <Kpis items={[
+            ['已结束课堂', `${lessons.data.counts.completedSessions} 节`],
+            ['实际到课', `${lessons.data.rates.attended} 人次`, `${lessons.data.counts.present} 正常 · ${lessons.data.counts.makeup} 补课`],
+            ['到课率', lessons.data.rates.attendanceRate == null ? '暂无数据' : `${Math.round(lessons.data.rates.attendanceRate * 100)}%`, `分母 ${lessons.data.rates.attendanceDenominator} 人次（排除请假）`],
+            ['到课后消课覆盖', lessons.data.rates.creditCoverageRate == null ? '暂无数据' : `${Math.round(lessons.data.rates.creditCoverageRate * 100)}%`, `${lessons.data.counts.consumedCredits} 已扣 · ${lessons.data.counts.noValidCredits} 无有效课时`],
+            ['待核对课时结果', `${lessons.data.counts.pendingCreditOutcomes} 人次`],
+          ]} />
+          <p className="note">{lessons.data.definitions.creditCoverageRate} 时间范围：近 {days} 天 · {lessons.data.window.timezone}。这些指标描述记录完整度与课堂事实，不代表教师质量。</p>
+          {lessons.data.counts.pendingCreditOutcomes > 0 && <p className="err" role="status">有到课记录尚无扣课结果，请检查课时账本。</p>}
+        </>}
+      </section>
+      <p className="note" style={{ fontSize: 15 }}>历史参考：「上课」按 V1.2 积分流水推算：学生当天被老师加过或扣过分就记一次；撤回的不算。它不是 V2 实际到课或消课数据。</p>
       <Kpis items={[
         ['学生', `${s.students} 人`],
         ['近 30 天来过', `${s.active30} 人`, `共上课 ${s.sessions30} 次`],

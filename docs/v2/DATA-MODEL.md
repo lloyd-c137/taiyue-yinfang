@@ -1,6 +1,6 @@
 # V2.0 Data Model
 
-**Status: partial implementation.** Migrations `0024`–`0027` add enrollments, packages, an independent append-only course-credit ledger, recurring schedules, lesson instances, attendance snapshots, correction history, forward-only class relationship history, follow-ups, and a minimal versioned domain-event table. Existing V1.2 tables remain authoritative for users, current classes, points, catalog, print tasks, audit, and product events. Legacy class relationship dates remain unknown and are not backfilled.
+**Status: partial implementation.** Migrations `0024`–`0030` add enrollments, packages, an independent append-only course-credit ledger, recurring schedules, lesson instances, attendance snapshots, correction history, forward-only class relationship history, follow-ups, domain events, teacher-mediated wishlists, onboarding progress, and durable per-student lesson-credit outcomes. Existing V1.2 tables remain authoritative for users, current classes, points, catalog, print tasks, audit, and product events. Legacy class relationship dates remain unknown and are not backfilled.
 
 ## Proposed entities
 
@@ -14,9 +14,11 @@
 | `lesson_roster` | Student, name, and class snapshot with current attendance status per lesson |
 | `attendance_changes` | Append-only attendance correction history with actor and reason |
 | `class_membership_history` | Class/teacher/student relationships recorded from V2 onward; V1 dates stay unknown |
-| `student_followups` | Evidence, owner, action, due date, outcome, and subsequent verification |
+| `followup_records` | Evidence, owner, action, due date, outcome, and subsequent verification |
 | `student_wishlists` | Teacher-mediated active favorites and one current goal per student; removed choices remain historical rows |
 | `onboarding_progress` | Role, version, lesson/step state, and observed task completion |
+| `lesson_credit_outcomes` | One durable consumed/no-valid-credit decision per attended student and completed lesson; retries recover unfinished decisions and migration backfills prior completed sessions |
+| `admin/analytics/lessons` | Recomputable attendance and credit-coverage metrics from sessions, roster snapshots, outcomes, and ledger; never inferred from points |
 | `domain_events` | Only reliable cross-domain events that need durable correlation; not full event sourcing |
 | `experiments` / assignments | Optional stable cohorts, exposure, primary and guardrail metrics |
 
@@ -24,6 +26,7 @@
 
 - Course credits are derived from ledger rows, not a manually editable balance.
 - One attendance record per student per lesson session; concurrent consume is conditional and idempotent.
+- One terminal course-credit decision per attended student/session; interrupted writes retry, and a saved no-credit decision prevents a future package from triggering a back-charge.
 - A real class occurrence and actual teaching status determine consumption, not points issuance.
 - Point and course-credit ledgers remain independent.
 - Corrections append reversal/adjustment rows with actor, reason, and original reference.

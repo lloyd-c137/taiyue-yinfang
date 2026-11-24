@@ -22,3 +22,5 @@ Separate authoritative facts, product behavior, device telemetry, and recomputab
 ## Metric contract
 
 Every metric names its numerator, denominator, time window, timezone, source, exclusions, and minimum-data behavior. “Effective lesson consumption” is not defined as point activity; it must be based on confirmed lesson and package policy facts. Low sample size is “insufficient evidence”.
+
+**Implemented first business metric:** admin `/admin/analytics/lessons` reports completed non-legacy sessions, attendance rate `(PRESENT + MAKEUP) / (PRESENT + MAKEUP + ABSENT)`, and credit coverage `CONSUMED / (CONSUMED + NO_VALID_CREDITS)`. Excused, cancelled, unconfirmed, and future records are excluded as described in the response/UI. Missing denominators return `null`, not 0%. The metric is available for 7/30/90-day rolling windows and one class filter. Existing V1.2 points-derived activity remains separately labeled as historical proxy.
