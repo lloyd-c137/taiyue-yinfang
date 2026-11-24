@@ -28,7 +28,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
             <Icon n={n.icon} s={26} />{n.label}{n.badge === 'problems' && t.data?.todo.problems ? <span className="pill p-red" style={{ marginLeft: 'auto' }}>{t.data.todo.problems}</span> : null}
           </NavLink>
         ))}
-        <div className="row" style={{ marginTop: 'auto', padding: '12px 8px 0', borderTop: '2px solid #F1EEE9' }}>
+        <div className="row" style={{ padding: '8px 8px 0' }}>
           <Avatar name={me.displayName} s={36} /><b style={{ fontSize: 15, flex: 1 }}>{me.displayName}</b>
           <button className="iconbtn" aria-label="退出登录" onClick={logout}><Icon n="logout" s={22} /></button>
         </div>

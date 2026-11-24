@@ -31,12 +31,17 @@ const ALLOWED_READ = /^(models|tasks|fonts)\//;
 const ALLOWED_WRITE = /^(?:(?:models|tasks)\/[0-9A-Z]{26}|models\/mw-[0-9]{1,12})\/[A-Za-z0-9._-]{1,80}$/;
 
 gateway.get('/files/*', async (c) => {
-  await gw(c);
+  const gatewayIdentity = await gw(c);
   const key = decodeURIComponent(c.req.path.replace(/^.*?\/gateway\/files\//, ''));
-  if (!ALLOWED_READ.test(key)) throw new ApiError(403, 'FORBIDDEN', 'not allowed');
+  const printerUpload = /^printer-uploads\/([0-9A-Z]{26})\/([0-9A-Z]{26})\/payload$/.exec(key);
+  if (printerUpload) {
+    const assigned = await one<any>(c.env.DB, 'SELECT id FROM printers WHERE id=? AND gateway_id=? AND store_id=?', printerUpload[1], gatewayIdentity.id, gatewayIdentity.store_id);
+    const operation = await one<any>(c.env.DB, `SELECT id,status,object_key FROM printer_file_operations WHERE id=? AND printer_id=? AND gateway_id=? AND kind='UPLOAD'`, printerUpload[2], printerUpload[1], gatewayIdentity.id);
+    if (!assigned || !operation || operation.status !== 'RUNNING' || operation.object_key !== key) throw new ApiError(403, 'FORBIDDEN', 'not allowed');
+  } else if (!ALLOWED_READ.test(key)) throw new ApiError(403, 'FORBIDDEN', 'not allowed');
   const obj = await c.env.FILES.get(key);
   if (!obj) throw new ApiError(404, 'NOT_FOUND', 'missing');
-  return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType ?? 'application/octet-stream' } });
+  return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType ?? 'application/octet-stream', 'content-length': String(obj.size), 'cache-control': 'no-store' } });
 });
 
 gateway.put('/files/*', async (c) => {

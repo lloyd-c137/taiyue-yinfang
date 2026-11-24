@@ -3,7 +3,7 @@
 //  2) 门店网关长连接（指令下发、事件回传）
 //  3) 打印机启动串行化（PrinterLock 职责：同一门店的启动请求排队执行）
 import { DurableObject } from 'cloudflare:workers';
-import { Env, one, all, stmt, now, id, auditStmt, ApiError, conflict } from '../lib/core';
+import { Env, one, all, stmt, now, id, auditStmt, ApiError, conflict, writeDiagnosticLog } from '../lib/core';
 import { handleGatewayEvent, helloPayload, signCommand, claimPrepare, enqueueStmt } from '../services/gateway';
 import { loadTask, transition } from '../services/tasks';
 import { startChecks, PrinterRow, gatewayOnline } from '../services/dispatch';
@@ -76,12 +76,50 @@ export class StoreHub extends DurableObject<Env> {
     await claimPrepare(this.env, this.storeId);
     const cmds = await all<any>(this.env.DB, "SELECT * FROM gateway_commands WHERE status IN ('PENDING') OR (status='SENT' AND sent_at < ?) ORDER BY created_at LIMIT 20", new Date(Date.now() - 60_000).toISOString());
     for (const c of cmds) {
-      if (c.type === 'printer.start' && c.status === 'SENT') {
-        // 启动指令绝不自动重发（状态未知时可能二次开打）——交给超时巡检转人工
+      if (c.type === 'printer.probe') {
+        const test = await one<any>(this.env.DB, 'SELECT expires_at,status,printer_id FROM printer_connection_tests WHERE id=?', c.id);
+        if (!test || test.status !== 'QUEUED' || Date.parse(test.expires_at) <= Date.now()) {
+          await this.env.DB.batch([
+            stmt(this.env.DB, "UPDATE printer_connection_tests SET status='TIMEOUT',error_code='P2S_TELEMETRY_TIMEOUT',completed_at=? WHERE id=? AND status='QUEUED'", now(), c.id),
+            stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND status IN ('PENDING','SENT')", c.id),
+            ...(test?.printer_id ? [stmt(this.env.DB, "UPDATE printers SET connection_status='FAILED',last_connection_error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND connection_status='NOT_TESTED'", test.printer_id)] : []),
+          ]);
+          continue;
+        }
+      }
+      if (c.type === 'printer.file.upload' && c.status === 'SENT') {
+        const operation = await one<any>(this.env.DB, 'SELECT object_key FROM printer_file_operations WHERE id=? AND status=\'RUNNING\'', c.id);
+        await this.env.DB.batch([
+          stmt(this.env.DB, "UPDATE printer_file_operations SET status='UNKNOWN',error_code='P2S_FILE_RESULT_UNKNOWN',updated_at=?,completed_at=? WHERE id=? AND status='RUNNING'", now(), now(), c.id),
+          stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='P2S_FILE_RESULT_UNKNOWN' WHERE id=? AND status='SENT'", c.id),
+          ...(operation?.object_key ? [stmt(this.env.DB, 'DELETE FROM files WHERE key=?', operation.object_key)] : []),
+        ]);
+        if (operation?.object_key) await this.env.FILES.delete(operation.object_key);
+        continue;
+      }
+      if (c.type === 'printer.files.list' && c.status === 'SENT') {
+        await this.env.DB.batch([
+          stmt(this.env.DB, "UPDATE printer_file_operations SET status='FAILED',error_code='P2S_FILE_RESULT_TIMEOUT',updated_at=?,completed_at=? WHERE id=? AND status='RUNNING'", now(), now(), c.id),
+          stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='P2S_FILE_RESULT_TIMEOUT' WHERE id=? AND status='SENT'", c.id),
+        ]);
+        continue;
+      }
+      if (c.type.startsWith('printer.native.') && c.status === 'SENT') {
+        await this.env.DB.batch([
+          stmt(this.env.DB, "UPDATE printer_native_operations SET status='UNKNOWN',error_code='DEVICE_RESULT_UNKNOWN',updated_at=?,completed_at=? WHERE id=? AND status='SENT'", now(), now(), c.id),
+          stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='DEVICE_RESULT_UNKNOWN' WHERE id=? AND status='SENT'", c.id),
+        ]);
+        continue;
+      }
+      if (['printer.start', 'printer.light', 'printer.file.upload'].includes(c.type) && c.status === 'SENT') {
+        // 设备写入指令状态未知时不自动重发；避免重复执行真实硬件操作。
         continue;
       }
       const cmd = await signCommand(this.env, gw.gid, { id: c.id, type: c.type, payloadJson: c.payload_json, expiresAt: new Date(Date.now() + 60_000).toISOString() });
       gw.ws.send(JSON.stringify({ kind: 'command', ...cmd }));
+      if (c.type === 'printer.probe') await this.env.DB.prepare("UPDATE printer_connection_tests SET status='RUNNING' WHERE id=? AND status='QUEUED'").bind(c.id).run();
+      if (c.type === 'printer.files.list' || c.type === 'printer.file.upload') await this.env.DB.prepare("UPDATE printer_file_operations SET status='RUNNING',updated_at=? WHERE id=? AND status='QUEUED'").bind(now(), c.id).run();
+      if (c.type.startsWith('printer.native.')) await this.env.DB.prepare("UPDATE printer_native_operations SET status='SENT',updated_at=? WHERE id=? AND status='QUEUED'").bind(now(), c.id).run();
       await this.env.DB.prepare("UPDATE gateway_commands SET status='SENT', sent_at=?, attempts=attempts+1, gateway_id=? WHERE id=?").bind(now(), gw.gid, c.id).run();
     }
   }
@@ -125,7 +163,7 @@ export class StoreHub extends DurableObject<Env> {
     const db = this.env.DB;
     await db.prepare('UPDATE gateways SET last_seen_at=?, version=COALESCE(?, version) WHERE id=?').bind(now(), msg.type === 'hello' ? String(msg.payload?.version ?? '') : null, gid).run();
     if (msg.type === 'hello') {
-      ws.send(JSON.stringify({ kind: 'hello.ok', payload: await helloPayload(this.env, this.storeId) }));
+      ws.send(JSON.stringify({ kind: 'hello.ok', payload: await helloPayload(this.env, this.storeId, gid) }));
       await this.serial(() => this.pump());
       this.broadcast({ roles: ['ADMIN'], keys: ['printers', 'dispatch'] });
       return;
@@ -137,7 +175,11 @@ export class StoreHub extends DurableObject<Env> {
       ws.send(JSON.stringify({ kind: 'ack', id: msg.id }));
       if (['task.prepared', 'task.prepare_failed', 'task.finished', 'task.failed', 'model.validated'].includes(msg.type)) await this.serial(() => this.pump());
     } catch (e) {
-      console.error('gateway event failed', msg?.type, e);
+      await writeDiagnosticLog(this.env.DB, {
+        level: 'ERROR', service: 'gateway', event: 'gateway.event_failed', actorId: `gateway:${gid}`,
+        errorCode: 'GATEWAY_EVENT_FAILED', message: e instanceof Error ? e.message : String(e),
+        context: { messageType: String(msg?.type ?? 'unknown'), messageId: String(msg?.id ?? '').slice(0, 100), stack: e instanceof Error ? e.stack : undefined },
+      });
       ws.send(JSON.stringify({ kind: 'nack', id: msg.id, error: String((e as any)?.message ?? e).slice(0, 200) }));
     }
   }

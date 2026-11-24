@@ -11,6 +11,7 @@ export interface Env {
   STORE_ID: string;
   DATA_KEY: string;
   SETUP_TOKEN?: string;
+  P2S_ALLOWED_PUBLIC_IPS?: string;
 }
 
 export interface Actor { id: string; role: Role; displayName: string; storeId: string; mustChangePassword: boolean; sessionId: string }
@@ -26,7 +27,56 @@ export const conflict = (msg: string, code = 'CONFLICT', details?: unknown) => n
 export const unprocessable = (msg: string, code = 'UNPROCESSABLE', details?: unknown) => new ApiError(422, code, msg, details);
 
 export const now = () => new Date().toISOString();
+
+export function sameOriginRequest(request: Request, appEnv?: string) {
+  const origin = request.headers.get('origin');
+  if (!origin) return false;
+  try {
+    const source = new URL(origin), target = new URL(request.url);
+    if (source.origin === target.origin) return true;
+    const loopbacks = new Set(['localhost', '127.0.0.1', '::1']);
+    return appEnv === 'dev' && source.protocol === target.protocol && loopbacks.has(source.hostname) && loopbacks.has(target.hostname);
+  } catch { return false; }
+}
 export const id = () => ulid();
+
+type DiagnosticLog = {
+  level: 'DEBUG' | 'INFO' | 'WARN' | 'ERROR'; service: string; event: string;
+  requestId?: string | null; actorId?: string | null; method?: string | null;
+  path?: string | null; status?: number | null; durationMs?: number | null;
+  errorCode?: string | null; message?: string | null; context?: unknown;
+};
+
+const SECRET_KEY = /(password|passwd|access.?code|authorization|cookie|token|secret|private.?key|credential)/i;
+function redactDiagnostic(value: unknown, depth = 0): unknown {
+  if (depth > 5) return '[truncated]';
+  if (typeof value === 'string') return value
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[REDACTED]')
+    .replace(/(Basic\s+)[A-Za-z0-9+/=]+/gi, '$1[REDACTED]')
+    .replace(/(https?:\/\/)[^/@:\s]+:[^/@\s]+@/gi, '$1[REDACTED]@')
+    .replace(/(["']?(?:password|passwd|access[_ -]?code|authorization|cookie|token|secret)["']?\s*[:=]\s*["']?)[^\s,;&"'}]+/gi, '$1[REDACTED]')
+    .slice(0, 6000);
+  if (Array.isArray(value)) return value.slice(0, 30).map((item) => redactDiagnostic(item, depth + 1));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value as Record<string, unknown>).slice(0, 40).map(([key, item]) => [key, SECRET_KEY.test(key) ? '[REDACTED]' : redactDiagnostic(item, depth + 1)]));
+  return value;
+}
+
+/** Best-effort searchable diagnostics. Never pass request bodies or credentials here. */
+export async function writeDiagnosticLog(db: D1Database, entry: DiagnosticLog) {
+  const safe = { ...entry, message: redactDiagnostic(String(entry.message ?? '').slice(0, 6000)) as string, context: redactDiagnostic(entry.context ?? {}) };
+  const row = { id: id(), ...safe, contextJson: JSON.stringify(safe.context), createdAt: now() };
+  try {
+    await db.prepare(`INSERT INTO app_logs
+      (id, level, service, event, request_id, actor_id, method, path, status, duration_ms, error_code, message, context_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(row.id, row.level, row.service, row.event, row.requestId ?? null, row.actorId ?? null,
+        row.method ?? null, row.path ?? null, row.status ?? null, row.durationMs ?? null,
+        row.errorCode ?? null, row.message || null, row.contextJson, row.createdAt).run();
+  } catch {
+    // Keep a safe copy in the platform log if searchable storage is temporarily unavailable.
+    console.error(JSON.stringify({ ...row, event: 'diagnostic_storage_failed', context: row.context }));
+  }
+}
 
 /** 门店时区的日期 YYYY-MM-DD 与 YYMMDD */
 export function storeDate(tz = 'Asia/Shanghai', d = new Date()) {

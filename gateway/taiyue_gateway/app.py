@@ -166,7 +166,10 @@ class Gateway:
             self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self.send_telemetry(drv)))
 
     async def send_telemetry(self, drv: PrinterDriver):
-        await self.send_now('telemetry', {'printerId': drv.id, **drv.telemetry()})
+        payload = {'printerId': drv.id, **drv.telemetry()}
+        if isinstance(drv, P2SLan):
+            payload['reportedAt'] = drv.last_report_at_iso
+        await self.send_now('telemetry', payload)
 
     # ---------- 指令 ----------
     def verify(self, c: dict) -> bool:
@@ -193,6 +196,16 @@ class Gateway:
             self.emit('command.ack', {'commandId': c['id'], 'ok': True})
             asyncio.ensure_future(self.run_heavy(typ, p))
             return
+        if typ == 'printer.probe':
+            try:
+                if set(p) != {'testId', 'printerId'} or p.get('testId') != c['id']:
+                    raise RuntimeError('P2S_PROTOCOL_ERROR')
+                result = await asyncio.to_thread(self.printer_probe, p['printerId'], p['testId'])
+            except Exception as e:  # noqa: BLE001
+                result = {'network': 'NOT_TESTED', 'tls': 'NOT_TESTED', 'identity': 'NOT_TESTED', 'mqttAuth': 'NOT_TESTED',
+                          'subscribe': 'NOT_TESTED', 'telemetry': 'FAIL', 'ftps': 'NOT_TESTED', 'error': self.safe_probe_error(e)}
+            self.emit('printer.test_result', {'testId': c['id'], 'printerId': p.get('printerId'), **result})
+            return
         try:
             await asyncio.to_thread(self.printer_command, typ, p)
             self.emit('command.ack', {'commandId': c['id'], 'ok': True})
@@ -206,7 +219,19 @@ class Gateway:
         drv = self.printers.get(p['printerId'])
         if not drv:
             raise RuntimeError('网关上没有这台打印机')
-        if typ == 'printer.start':
+        if typ == 'printer.light':
+            mode = p.get('value')
+            if mode not in ('on', 'off') or set(p) != {'printerId', 'value'}:
+                raise RuntimeError('灯光指令参数不受支持')
+            if not drv.t.online or time.monotonic() - getattr(drv, 'last_report_at', 0.0) > 20:
+                raise RuntimeError('打印机遥测离线或已过期')
+            if drv.t.gcodeState not in ('IDLE', 'FINISH') or self.store.x('SELECT 1 FROM jobs WHERE printer_id=?', drv.id):
+                raise RuntimeError('打印机正在执行任务，已拒绝灯光指令')
+            light = getattr(drv, 'light', None)
+            if not callable(light):
+                raise RuntimeError('当前打印机驱动不支持灯光控制')
+            light(mode)
+        elif typ == 'printer.start':
             sliced = p['artifactKey'].endswith('.gcode.3mf')
             local = self.fetch(p['artifactKey'])
             if p.get('artifactSha256') and hashlib.sha256(local.read_bytes()).hexdigest() != p['artifactSha256']:
@@ -225,6 +250,22 @@ class Gateway:
             drv.stop()
         else:
             raise RuntimeError(f'不认识的指令 {typ}')
+
+    @staticmethod
+    def safe_probe_error(error: Exception) -> str:
+        code = str(error).split(':', 1)[0].strip()
+        allowed = {'P2S_TARGET_NOT_ALLOWLISTED', 'P2S_TARGET_INVALID', 'P2S_TLS_UNTRUSTED', 'P2S_SERIAL_MISMATCH',
+                   'P2S_AUTH_FAILED', 'P2S_SUBSCRIBE_FAILED', 'P2S_TELEMETRY_TIMEOUT', 'P2S_FTPS_AUTH_FAILED',
+                   'P2S_NETWORK_UNREACHABLE', 'P2S_MQTT_DISCONNECTED'}
+        return code if code in allowed else 'P2S_PROTOCOL_ERROR'
+
+    def printer_probe(self, printer_id: str, test_id: str) -> dict:
+        drv = self.printers.get(printer_id)
+        if not isinstance(drv, P2SLan):
+            raise RuntimeError('P2S_PROTOCOL_ERROR')
+        result = drv.probe(test_id)
+        result['error'] = result.get('error') or None
+        return result
 
     async def run_heavy(self, typ: str, p: dict):
         async with self.pool:
