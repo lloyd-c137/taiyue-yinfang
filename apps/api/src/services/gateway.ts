@@ -24,6 +24,9 @@ export const acknowledgeGatewayCommandStmt = (db: D1Database, gatewayId: string,
   stmt(db, 'UPDATE gateway_commands SET status=?, acked_at=?, error=? WHERE id=? AND gateway_id=?',
     ok ? 'ACKED' : 'FAILED', now(), error, commandId, gatewayId);
 
+export const revokeGatewayStmt = (db: D1Database, gatewayId: string, storeId: string) =>
+  stmt(db, 'UPDATE gateways SET revoked_at=? WHERE id=? AND store_id=?', now(), gatewayId, storeId);
+
 /** 网关一连上：打印机列表（含解密后的访问码，只发给网关） */
 export async function helloPayload(env: Env, storeId: string, gatewayId?: string) {
   const ps = await all<any>(env.DB, `SELECT id, name, serial, lan_ip, access_code_enc, driver FROM printers

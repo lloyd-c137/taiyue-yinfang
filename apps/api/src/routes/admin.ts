@@ -6,7 +6,7 @@ import { encrypt, randomToken, sha256Hex, hmacHex } from '../lib/crypto';
 import { loadTask, presentTask, transition, releaseStmts, itemLabel, TaskRow } from '../services/tasks';
 import { ledgerStmts, runBatch } from '../services/ledger';
 import { startChecks, suggestPrinter, gatewayOnline, PrinterRow, telemetryOf } from '../services/dispatch';
-import { enqueueStmt } from '../services/gateway';
+import { enqueueStmt, revokeGatewayStmt } from '../services/gateway';
 import { listStoreAuditEvents } from '../services/audit';
 import { hubCall, invalidate, kick } from '../lib/hub';
 
@@ -251,7 +251,9 @@ admin.post('/gateways', async (c) => {
   return c.json({ id: gid, token, note: '令牌只显示这一次，请写到网关的 /etc/taiyue-gateway/token' });
 });
 admin.post('/gateways/:id/revoke', async (c) => {
-  await c.env.DB.batch([stmt(c.env.DB, 'UPDATE gateways SET revoked_at=? WHERE id=?', now(), c.req.param('id')), auditStmt(c.env.DB, c.get('actor').id, 'gateway.revoke', 'gateway', c.req.param('id'))]);
+  const a = c.get('actor'), gatewayId = c.req.param('id'), db = c.env.DB;
+  if (!await one(db, 'SELECT id FROM gateways WHERE id=? AND store_id=?', gatewayId, a.storeId)) throw notFound();
+  await db.batch([revokeGatewayStmt(db, gatewayId, a.storeId), auditStmt(db, a.id, 'gateway.revoke', 'gateway', gatewayId)]);
   return c.json({ ok: true });
 });
 

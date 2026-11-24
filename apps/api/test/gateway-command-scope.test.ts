@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acknowledgeGatewayCommandStmt } from '../src/services/gateway';
+import { acknowledgeGatewayCommandStmt, revokeGatewayStmt } from '../src/services/gateway';
 
 describe('gateway command acknowledgement scope', () => {
   it('binds an acknowledgement to the authenticated gateway identity', () => {
@@ -14,5 +14,14 @@ describe('gateway command acknowledgement scope', () => {
     } } as any;
     const statement = acknowledgeGatewayCommandStmt(db, 'gateway-1', 'command-1', false, 'DEVICE_ERROR') as any;
     expect(statement.sql).toContain('gateway_id=?');
+  });
+
+  it('binds gateway revocation to the administrator store', () => {
+    const db = { prepare(sql: string) {
+      expect(sql).toContain('WHERE id=? AND store_id=?');
+      return { bind(...args: unknown[]) { expect(args.slice(1)).toEqual(['gateway-1', 'store-1']); return { sql, args }; } };
+    } } as any;
+    const statement = revokeGatewayStmt(db, 'gateway-1', 'store-1') as any;
+    expect(statement.sql).toContain('store_id=?');
   });
 });
