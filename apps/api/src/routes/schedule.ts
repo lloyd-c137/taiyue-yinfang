@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { Actor, Env, all, auditStmt, bad, conflict, forbidden, id, now, one } from '../lib/core';
+import { Actor, Env, all, auditStmt, bad, conflict, domainEventStmt, forbidden, id, now, one } from '../lib/core';
 import { assertCanActOnStudent, requireAuth, requireRole } from '../lib/auth';
 import { appendCourseCredit } from '../services/course-ledger';
 
@@ -45,6 +45,8 @@ schedule.post('/admin/schedule-rules', requireAuth(), requireRole('ADMIN'), asyn
     db.prepare(`INSERT INTO schedule_rules(id,store_id,class_id,student_id,weekday,starts_local,duration_minutes,valid_from,valid_until,note,created_by,created_at,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(ruleId, actor.storeId, body.classId ?? null, body.studentId ?? null, body.weekday, body.startsLocal, body.durationMinutes, body.validFrom, body.validUntil ?? null, body.note ?? null, actor.id, timestamp, timestamp),
     auditStmt(db, actor.id, 'schedule_rule.created', 'schedule_rule', ruleId, { classId: body.classId ?? null, studentId: body.studentId ?? null, weekday: body.weekday, startsLocal: body.startsLocal }),
+    domainEventStmt(db, { actor, type: 'schedule.rule.created', entityType: 'schedule_rule', entityId: ruleId, studentId: body.studentId ?? null, occurredAt: timestamp,
+      payload: { classId: body.classId ?? null, weekday: body.weekday, startsLocal: body.startsLocal, durationMinutes: body.durationMinutes } }),
   ]);
   return c.json({ id: ruleId }, 201);
 });
@@ -78,6 +80,8 @@ schedule.post('/admin/schedule-rules/:id/generate', requireAuth(), requireRole('
       ...students.map((student) => db.prepare(`INSERT INTO lesson_roster(lesson_session_id,store_id,student_id,snapshot_class_id,snapshot_student_name)
         VALUES(?,?,?,?,?)`).bind(sessionId, actor.storeId, student.id, rule.class_id, student.display_name)),
       auditStmt(db, actor.id, 'lesson_session.generated', 'lesson_session', sessionId, { scheduleRuleId: rule.id, rosterSize: students.length }),
+      domainEventStmt(db, { actor, type: 'schedule.session.generated', entityType: 'lesson_session', entityId: sessionId, occurredAt: occurrence.startsAt,
+        correlationId: c.get('requestId'), payload: { scheduleRuleId: rule.id, rosterSize: students.length } }),
     ]);
   }
   return c.json({ created, skipped: candidates.length - created, timezone });
@@ -102,6 +106,8 @@ schedule.post('/admin/sessions', requireAuth(), requireRole('ADMIN'), async (c) 
     ...students.map((student) => db.prepare(`INSERT INTO lesson_roster(lesson_session_id,store_id,student_id,snapshot_class_id,snapshot_student_name)
       VALUES(?,?,?,?,?)`).bind(sessionId, actor.storeId, student.id, body.classId ?? null, student.display_name)),
     auditStmt(db, actor.id, 'lesson_session.created', 'lesson_session', sessionId, { classId: body.classId ?? null, studentId: body.studentId ?? null, scheduleRuleId: body.scheduleRuleId ?? null, rosterSize: students.length }),
+    domainEventStmt(db, { actor, type: 'schedule.session.created', entityType: 'lesson_session', entityId: sessionId, studentId: body.studentId ?? null,
+      occurredAt: body.startsAt, correlationId: c.get('requestId'), payload: { classId: body.classId ?? null, scheduleRuleId: body.scheduleRuleId ?? null, source: body.source, rosterSize: students.length } }),
   ]);
   return c.json({ id: sessionId, rosterSize: students.length }, 201);
 });
@@ -147,6 +153,8 @@ schedule.post('/teacher/sessions/:id/attendance', requireAuth(), requireRole('TE
     ]),
     db.prepare(`UPDATE lesson_sessions SET status='IN_PROGRESS',updated_at=? WHERE id=? AND status='SCHEDULED'`).bind(timestamp, sessionId),
     auditStmt(db, actor.id, 'lesson.attendance_recorded', 'lesson_session', sessionId, { changedStudents: changes.length }),
+    ...changes.map((change) => domainEventStmt(db, { actor, type: 'attendance.recorded', entityType: 'lesson_session', entityId: sessionId,
+      studentId: change.studentId, occurredAt: timestamp, correlationId: c.get('requestId'), payload: { from: change.from, to: change.to } })),
   ]);
   return c.json({ ok: true, changed: changes.length });
 });
@@ -165,6 +173,8 @@ schedule.post('/teacher/sessions/:id/close', requireAuth(), requireRole('TEACHER
   await db.batch([
     db.prepare("UPDATE lesson_sessions SET status='COMPLETED',updated_at=? WHERE id=? AND status IN ('SCHEDULED','IN_PROGRESS')").bind(timestamp, sessionId),
     auditStmt(db, actor.id, 'lesson_session.completed', 'lesson_session', sessionId, { rosterSize: roster.length }),
+    domainEventStmt(db, { actor, type: 'attendance.session.completed', entityType: 'lesson_session', entityId: sessionId, occurredAt: timestamp,
+      correlationId: c.get('requestId'), payload: { rosterSize: roster.length } }),
   ]);
   const creditResults: Array<{ studentId: string; status: string; packageId?: string }> = [];
   for (const student of roster.filter((r) => ['PRESENT', 'MAKEUP'].includes(r.attendance_status))) {

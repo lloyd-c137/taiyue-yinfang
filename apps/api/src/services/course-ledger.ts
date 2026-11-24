@@ -1,4 +1,4 @@
-import { Actor, ApiError, all, conflict, id, now, one, stmt, unprocessable } from '../lib/core';
+import { Actor, ApiError, all, conflict, domainEventStmt, id, now, one, stmt, unprocessable } from '../lib/core';
 
 export type CourseCreditKind = 'CONSUME' | 'REFUND' | 'EXPIRE' | 'ADJUSTMENT' | 'REVERSAL';
 type PackageRow = { id: string; store_id: string; student_id: string; status: string; version: number; valid_from: string; expires_at: string | null };
@@ -52,6 +52,9 @@ export async function appendCourseCredit(db: D1Database, actor: Actor, input: {
       stmt(db, 'INSERT INTO audit_logs (id,actor_id,action,entity_type,entity_id,detail_json,created_at) VALUES (?,?,?,?,?,?,?)',
         id(), actor.id, `course_credit.${input.kind.toLowerCase()}`, 'course_package', p.id,
         JSON.stringify({ ledgerId: entryId, creditsDelta: input.creditsDelta, amountCents: input.amountCents ?? null, reason: input.reason, referenceType: input.referenceType ?? null, referenceId: input.referenceId ?? null }), timestamp),
+      domainEventStmt(db, { actor, type: `course.credit.${input.kind.toLowerCase()}`, entityType: 'course_package', entityId: p.id,
+        studentId: p.student_id, occurredAt: timestamp, correlationId: input.referenceId ?? input.idempotencyKey,
+        payload: { creditsDelta: input.creditsDelta, referenceType: input.referenceType ?? null } }),
     ]);
     return { id: entryId, duplicate: false };
   } catch (e) {

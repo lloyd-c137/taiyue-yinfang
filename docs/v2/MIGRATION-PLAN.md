@@ -1,6 +1,6 @@
 # V2.0 Migration Plan
 
-**Status: V2 migrations `0024`–`0026` applied in isolated local D1 only.** A clean local D1 applied the full sequence through `0026`. No shared or production database was changed. All implementation work uses new sequential migration files. Never edit a migration already present on main or assumed applied elsewhere.
+**Status: V2 migrations `0024`–`0027` applied in isolated local D1 only.** A clean local D1 applied the full sequence through `0027`. No shared or production database was changed. All implementation work uses new sequential migration files. Never edit a migration already present on main or assumed applied elsewhere.
 
 ## Sequence
 
@@ -8,8 +8,9 @@
 2. Add package/enrollment and immutable course-credit ledger schema as `0024` with constraints/indexes.
 3. `0025` adds recurring schedules, lesson sessions, attendance snapshots/statuses, correction history, and forward-only class relationship history. Legacy membership dates remain unknown and were not backfilled.
 4. `0026` adds admin follow-up records with evidence references, owner, action/result, status, and a deduplication guard while a matching item is open.
-5. Add onboarding progress only with the working onboarding engine.
-6. Add narrowly scoped durable event/experiment tables only where required by a working flywheel.
+5. `0027` adds indexed, versioned domain-event records. V2 critical writes insert the event in the same D1 batch; payloads exclude free text and credentials.
+6. Add onboarding progress only with the working onboarding engine.
+7. Add experiment tables only when an actual experiment flow is ready.
 
 ## Data safety
 

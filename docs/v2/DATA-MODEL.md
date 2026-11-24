@@ -1,6 +1,6 @@
 # V2.0 Data Model
 
-**Status: partial implementation.** Migrations `0024`–`0025` add enrollments, packages, an independent append-only course-credit ledger, recurring schedules, lesson instances, attendance snapshots, correction history, and forward-only class relationship history. Existing V1.2 tables remain authoritative for users, current classes, points, catalog, print tasks, audit, and product events. Legacy class relationship dates remain unknown and are not backfilled.
+**Status: partial implementation.** Migrations `0024`–`0027` add enrollments, packages, an independent append-only course-credit ledger, recurring schedules, lesson instances, attendance snapshots, correction history, forward-only class relationship history, follow-ups, and a minimal versioned domain-event table. Existing V1.2 tables remain authoritative for users, current classes, points, catalog, print tasks, audit, and product events. Legacy class relationship dates remain unknown and are not backfilled.
 
 ## Proposed entities
 
@@ -26,6 +26,8 @@
 - A real class occurrence and actual teaching status determine consumption, not points issuance.
 - Point and course-credit ledgers remain independent.
 - Corrections append reversal/adjustment rows with actor, reason, and original reference.
+- Domain events accompany the V2 enrollment, package/credit, schedule/session, attendance, and follow-up writes in the same D1 batch; they contain identifiers, enums, and numeric facts only, with request correlation where available.
+- Domain events supplement authoritative rows and audit logs; they are not a read model, analytics source of truth, or complete event-sourcing stream. No generic event API is exposed.
 - Time ranges use the store timezone and store event UTC timestamps; schedule rule changes do not rewrite past sessions.
 - Relationships are historically attributable at event time even after teacher/class changes.
 - A lesson-session consumption reference is unique per store and student, preventing a second package from consuming the same lesson for that student.

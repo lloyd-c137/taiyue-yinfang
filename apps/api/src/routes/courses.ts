@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { Actor, Env, all, auditStmt, bad, conflict, id, now, one } from '../lib/core';
+import { Actor, Env, all, auditStmt, bad, conflict, domainEventStmt, id, now, one } from '../lib/core';
 import { requireAuth, requireRole } from '../lib/auth';
 import { appendCourseCredit, getCourseCreditBalance } from '../services/course-ledger';
 
@@ -30,6 +30,7 @@ courses.post('/enrollments', async (c) => {
     db.prepare(`INSERT INTO enrollments (id,store_id,student_id,course_type,enrolled_at,note,created_by,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?)`).bind(enrollmentId, actor.storeId, body.studentId, body.courseType, body.enrolledAt, body.note ?? null, actor.id, timestamp, timestamp),
     auditStmt(db, actor.id, 'enrollment.created', 'enrollment', enrollmentId, { studentId: body.studentId, courseType: body.courseType, enrolledAt: body.enrolledAt }),
+    domainEventStmt(db, { actor, type: 'enrollment.created', entityType: 'enrollment', entityId: enrollmentId, studentId: body.studentId, occurredAt: body.enrolledAt, payload: { courseType: body.courseType } }),
   ]);
   return c.json({ id: enrollmentId }, 201);
 });
@@ -75,9 +76,12 @@ courses.post('/packages', async (c) => {
           body.paidAmountCents ?? null, body.purchasedAt, body.validFrom, body.expiresAt ?? null, body.note ?? null, key, fingerprint, actor.id, timestamp, timestamp),
       ...(body.purchasedCredits > 0 ? [db.prepare(`INSERT INTO course_credit_ledger (id,store_id,student_id,package_id,kind,credits_delta,amount_cents,reason,actor_id,idempotency_key,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
         .bind(id(), actor.storeId, body.studentId, packageId, 'PURCHASE', body.purchasedCredits, body.paidAmountCents ?? null, '课包购买', actor.id, `package:${key}:purchase`, timestamp)] : []),
+      ...(body.purchasedCredits > 0 ? [domainEventStmt(db, { actor, type: 'course.credit.purchase', entityType: 'course_package', entityId: packageId, studentId: body.studentId, occurredAt: timestamp, payload: { creditsDelta: body.purchasedCredits } })] : []),
       ...(body.giftedCredits > 0 ? [db.prepare(`INSERT INTO course_credit_ledger (id,store_id,student_id,package_id,kind,credits_delta,reason,actor_id,idempotency_key,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
         .bind(id(), actor.storeId, body.studentId, packageId, 'GIFT', body.giftedCredits, '课包赠送', actor.id, `package:${key}:gift`, timestamp)] : []),
+      ...(body.giftedCredits > 0 ? [domainEventStmt(db, { actor, type: 'course.credit.gift', entityType: 'course_package', entityId: packageId, studentId: body.studentId, occurredAt: timestamp, payload: { creditsDelta: body.giftedCredits } })] : []),
       auditStmt(db, actor.id, 'course_package.created', 'course_package', packageId, { studentId: body.studentId, purchasedCredits: body.purchasedCredits, giftedCredits: body.giftedCredits, paidAmountCents: body.paidAmountCents ?? null }),
+      domainEventStmt(db, { actor, type: 'course.package.created', entityType: 'course_package', entityId: packageId, studentId: body.studentId, occurredAt: body.purchasedAt, payload: { purchasedCredits: body.purchasedCredits, giftedCredits: body.giftedCredits } }),
     ]);
   } catch (error) {
     const raced = await one<any>(db, 'SELECT id,request_fingerprint FROM course_packages WHERE store_id=? AND create_key=?', actor.storeId, key);
@@ -119,6 +123,8 @@ courses.post('/packages/:packageId/status', async (c) => {
       db.prepare('UPDATE course_packages SET status=?,version=version+1,updated_at=? WHERE id=? AND store_id=? AND version=?').bind(body.status, timestamp, pkg.id, actor.storeId, pkg.version),
       db.prepare('INSERT INTO guard_fail (x) SELECT 0 WHERE changes() = 0'),
       auditStmt(db, actor.id, 'course_package.status_changed', 'course_package', pkg.id, { from: pkg.status, to: body.status }),
+      domainEventStmt(db, { actor, type: 'course.package.status_changed', entityType: 'course_package', entityId: pkg.id, occurredAt: timestamp,
+        payload: { from: pkg.status, to: body.status } }),
     ]);
   } catch (error) {
     if (/x = 1/.test(String((error as any)?.message ?? error))) throw conflict('课包状态已变化，请刷新后重试', 'STALE_PACKAGE');

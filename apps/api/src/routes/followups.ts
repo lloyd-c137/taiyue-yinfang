@@ -1,9 +1,9 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { Actor, Env, all, auditStmt, id, now, one } from '../lib/core';
+import { Actor, Env, all, auditStmt, domainEventStmt, id, now, one } from '../lib/core';
 import { requireAuth, requireRole } from '../lib/auth';
 
-type H = { Bindings: Env; Variables: { actor: Actor } };
+type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 type Insight = { id: string; studentId: string; student: string; type: 'CONSECUTIVE_ABSENCE' | 'PACKAGE_EXPIRING'; fingerprint: string; issue: string; refs: string[]; facts: Record<string, unknown> };
 export const followups = new Hono<H>();
 followups.use('*', requireAuth(), requireRole('ADMIN'));
@@ -98,6 +98,8 @@ followups.post('/', async (c) => {
         VALUES(?,?,?,?,?,?,?,?,?,'OPEN',NULL,?,?,?,?)`).bind(followupId, actor.storeId, insight.studentId, insight.type, insight.fingerprint, JSON.stringify(insight.refs), insight.issue, body.action, assigneeId, body.nextFollowupAt ?? null, actor.id, at, at),
       db.prepare(`INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)`)
         .bind(id(), actor.id, 'followup.created', 'followup', followupId, JSON.stringify({ studentId: insight.studentId, triggerType: insight.type, refs: insight.refs, facts: insight.facts }), at),
+      domainEventStmt(db, { actor, type: 'followup.created', entityType: 'followup', entityId: followupId, studentId: insight.studentId,
+        occurredAt: at, correlationId: c.get('requestId'), payload: { triggerType: insight.type, referenceCount: insight.refs.length } }),
     ]);
   } catch (e) {
     if (/UNIQUE constraint failed: followup_records/.test(String((e as any)?.message ?? e))) return c.json({ code: 'FOLLOWUP_ALREADY_OPEN', message: '这条提醒已经有未完成的跟进' }, 409);
@@ -123,6 +125,8 @@ followups.patch('/:id', async (c) => {
     db.prepare(`UPDATE followup_records SET ${assignments.join(',')} WHERE id=? AND store_id=?`).bind(...values),
     db.prepare(`INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)`)
       .bind(id(), actor.id, `followup.${body.status?.toLowerCase() ?? 'updated'}`, 'followup', recordId, JSON.stringify(body), at),
+    domainEventStmt(db, { actor, type: body.status ? `followup.${body.status.toLowerCase()}` : 'followup.updated', entityType: 'followup', entityId: recordId,
+      studentId: existing.student_id, occurredAt: at, correlationId: c.get('requestId'), payload: { status, hasActionUpdate: body.action !== undefined, hasResultUpdate: body.result !== undefined } }),
   ]);
   return c.json({ id: recordId, status, updatedAt: at, resolvedAt });
 });

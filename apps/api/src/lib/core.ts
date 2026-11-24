@@ -107,6 +107,19 @@ export const auditStmt = (db: D1Database, actorId: string | null, action: string
   stmt(db, 'INSERT INTO audit_logs (id, actor_id, action, entity_type, entity_id, detail_json, ip, created_at) VALUES (?,?,?,?,?,?,?,?)',
     id(), actorId, action, entityType, entityId, detail === undefined ? null : JSON.stringify(detail), ip ?? null, now());
 
+/** Versioned, minimal domain fact. Keep free text and sensitive fields out of payloads. */
+export const domainEventStmt = (db: D1Database, input: {
+  actor: Actor; type: string; entityType: string; entityId: string; payload?: Record<string, unknown>;
+  studentId?: string | null; teacherId?: string | null; occurredAt?: string; correlationId?: string; source?: 'API' | 'SYSTEM' | 'IMPORT';
+}) => {
+  const recordedAt = now();
+  return stmt(db, `INSERT INTO domain_events
+    (id,type,schema_version,store_id,actor_id,actor_role,entity_type,entity_id,student_id,teacher_id,occurred_at,recorded_at,correlation_id,source,payload_json)
+    VALUES(?,?,1,?,?,?,?,?,?,?,?,?,?,?,?)`, id(), input.type, input.actor.storeId, input.actor.id,
+    input.actor.role === 'ADMIN' ? 'ADMIN' : 'TEACHER', input.entityType, input.entityId, input.studentId ?? null, input.teacherId ?? null,
+    input.occurredAt ?? recordedAt, recordedAt, input.correlationId ?? id(), input.source ?? 'API', JSON.stringify(input.payload ?? {}));
+};
+
 export const notifyStmt = (db: D1Database, userId: string, type: string, title: string, link?: string) =>
   stmt(db, 'INSERT INTO notifications (id, user_id, type, title, link, created_at) VALUES (?,?,?,?,?,?)', id(), userId, type, title, link ?? null, now());
 
