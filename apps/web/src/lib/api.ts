@@ -7,11 +7,11 @@ export class ApiErr extends Error {
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
 
-export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; form?: FormData; idem?: boolean } = {}): Promise<T> {
+export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; form?: FormData; idem?: boolean; idempotencyKey?: string } = {}): Promise<T> {
   const method = opts.method ?? (opts.body !== undefined || opts.form ? 'POST' : 'GET');
   const headers: Record<string, string> = { 'x-requested-with': 'taiyue' };
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
-  if (method !== 'GET' && opts.idem !== false) headers['idempotency-key'] = newKey();
+  if (method !== 'GET' && opts.idem !== false) headers['idempotency-key'] = opts.idempotencyKey ?? newKey();
   let res: Response;
   try {
     res = await fetch(`/api/v1${path}`, { method, headers, credentials: 'same-origin', body: opts.form ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined) });

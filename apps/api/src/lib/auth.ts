@@ -63,7 +63,11 @@ export function requireRole(...roles: Role[]): MiddlewareHandler<{ Bindings: Env
 
 /** 老师可见的学生 = 任课班级的学生 */
 export async function teacherStudentIds(db: D1Database, teacherId: string): Promise<Set<string>> {
-  const rows = await all<{ user_id: string }>(db, `SELECT DISTINCT s.user_id FROM class_members t JOIN class_members s ON s.class_id = t.class_id AND s.member_role='STUDENT'
+  const rows = await all<{ user_id: string }>(db, `SELECT DISTINCT s.user_id FROM class_members t
+    JOIN class_members s ON s.class_id = t.class_id AND s.member_role='STUDENT'
+    JOIN users teacher ON teacher.id=t.user_id AND teacher.role='TEACHER'
+    JOIN users student ON student.id=s.user_id AND student.role='STUDENT' AND student.store_id=teacher.store_id
+    JOIN classes c ON c.id=t.class_id AND c.store_id=teacher.store_id
     WHERE t.user_id=? AND t.member_role='TEACHER'`, teacherId);
   return new Set(rows.map((r) => r.user_id));
 }

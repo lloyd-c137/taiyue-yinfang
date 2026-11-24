@@ -6,9 +6,11 @@ import { Loading } from './components/ui';
 import { Login, Mfa, ChangePassword } from './pages/Auth';
 import { Account } from './pages/shared/Account';
 import { TaskDetail } from './pages/shared/TaskDetail';
-import { TeacherHome, TeacherPoints, TeacherPrint, Handout, TeacherTasks } from './pages/teacher';
+import { TeacherHome, TeacherPoints, TeacherPrint, Handout, TeacherTasks, TeacherClassroom } from './pages/teacher';
 import { AdminShell, Today, Data, Print, Pickup, Points, Catalog, Printers, Accounts } from './pages/admin';
 import { TechApp } from './pages/tech/TechApp';
+import { CoursePackages } from './pages/admin/CoursePackages';
+import { ScheduleAdmin } from './pages/admin/ScheduleAdmin';
 
 export function App() {
   const { me, loading } = useAuth();
@@ -26,6 +28,7 @@ export function App() {
     <Routes>
       {me.role === 'TEACHER' && <>
         <Route path="/t" element={<TeacherHome />} />
+        <Route path="/t/classroom" element={<TeacherClassroom />} />
         <Route path="/t/points" element={<TeacherPoints />} />
         <Route path="/t/print" element={<TeacherPrint />} />
         <Route path="/t/handout" element={<Handout />} />
@@ -40,6 +43,8 @@ export function App() {
         <Route path="/a/print" element={<AdminShell><Print /></AdminShell>} />
         <Route path="/a/pickup" element={<AdminShell><Pickup /></AdminShell>} />
         <Route path="/a/points" element={<AdminShell><Points /></AdminShell>} />
+        <Route path="/a/courses" element={<AdminShell><CoursePackages /></AdminShell>} />
+        <Route path="/a/schedule" element={<AdminShell><ScheduleAdmin /></AdminShell>} />
         <Route path="/a/points/grant" element={<AdminShell><TeacherPoints embedded /></AdminShell>} />
         <Route path="/a/catalog" element={<AdminShell><Catalog /></AdminShell>} />
         <Route path="/a/printers" element={<AdminShell><Printers /></AdminShell>} />

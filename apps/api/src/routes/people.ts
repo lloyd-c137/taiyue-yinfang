@@ -141,11 +141,16 @@ async function createUser(db: D1Database, storeId: string, actorId: string, logi
   const pwd = student ? null : tempPassword();
   const h = await hashPassword(pwd ?? tempPassword() + tempPassword());
   const uid = id(), t = now();
+  const memberRole = role === 'TEACHER' ? 'TEACHER' : 'STUDENT';
   const stmts = [
     stmt(db, `INSERT INTO users (id, store_id, login, display_name, pinyin_initials, role, password_hash, password_salt, password_iter, must_change_password, created_at, updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, uid, storeId, login, name, pinyinInitials(name), role, h.hash, h.salt, h.iter, student ? 0 : 1, t, t),
     stmt(db, 'INSERT INTO wallets (user_id, updated_at) VALUES (?,?)', uid, t),
-    ...classIds.map((cid) => stmt(db, 'INSERT INTO class_members (class_id, user_id, member_role) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=?)', cid, uid, role === 'TEACHER' ? 'TEACHER' : 'STUDENT', cid, storeId)),
+    ...classIds.flatMap((cid) => [
+      stmt(db, 'INSERT INTO class_members (class_id, user_id, member_role) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=?)', cid, uid, memberRole, cid, storeId),
+      stmt(db, `INSERT INTO class_membership_history(id,store_id,class_id,user_id,member_role,valid_from,source,created_by,created_at)
+        SELECT ?,?,?,?,?,?,'V2',?,? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=?)`, id(), storeId, cid, uid, memberRole, t, actorId, t, cid, storeId),
+    ]),
     auditStmt(db, actorId, 'account.create', 'user', uid, { login, role }),
   ];
   return { uid, pwd, stmts };
@@ -205,8 +210,19 @@ people.patch('/admin/accounts/:id', requireRole('ADMIN'), async (c) => {
     b.displayName ?? null, b.displayName ? pinyinInitials(b.displayName) : null, b.role ?? null, b.status ?? null, now(), u.id)];
   if (b.classIds) {
     const role = (b.role ?? u.role) === 'TEACHER' ? 'TEACHER' : 'STUDENT';
+    const timestamp = now();
+    const oldMemberships = await all<any>(db, 'SELECT class_id,member_role FROM class_members WHERE user_id=?', u.id);
     stmts.push(stmt(db, 'DELETE FROM class_members WHERE user_id=?', u.id));
-    if ((b.role ?? u.role) !== 'ADMIN') for (const cid of b.classIds) stmts.push(stmt(db, 'INSERT INTO class_members (class_id, user_id, member_role) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=?)', cid, u.id, role, cid, a.storeId));
+    for (const old of oldMemberships) if (!b.classIds.includes(old.class_id) || old.member_role !== role) {
+      stmts.push(stmt(db, `UPDATE class_membership_history SET valid_until=? WHERE class_id=? AND user_id=? AND member_role=? AND valid_until IS NULL`, timestamp, old.class_id, u.id, old.member_role));
+    }
+    if ((b.role ?? u.role) !== 'ADMIN') for (const cid of b.classIds) {
+      stmts.push(stmt(db, 'INSERT INTO class_members (class_id, user_id, member_role) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=?)', cid, u.id, role, cid, a.storeId));
+      stmts.push(stmt(db, `INSERT INTO class_membership_history(id,store_id,class_id,user_id,member_role,valid_from,source,created_by,created_at)
+        SELECT ?,?,?,?,?,?,'V2',?,? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=?)
+        AND NOT EXISTS (SELECT 1 FROM class_membership_history WHERE class_id=? AND user_id=? AND member_role=? AND valid_until IS NULL)`,
+        id(), a.storeId, cid, u.id, role, timestamp, a.id, timestamp, cid, a.storeId, cid, u.id, role));
+    }
   }
   if (b.role || b.status === 'DISABLED') stmts.push(revokeUserSessions(db, u.id));
   stmts.push(auditStmt(db, a.id, 'account.update', 'user', u.id, b));

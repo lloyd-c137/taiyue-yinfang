@@ -7,15 +7,22 @@ Statuses: **IMPLEMENTED** = code exists; **PASS** = the named verification passe
 | Check | Status | Evidence |
 |---|---|---|
 | Current remote main | PASS | fetched `origin/main` at `0f0f2a8`; PR #10 is merged |
-| PR #5 | IMPLEMENTED / INTEGRATION IN PROGRESS | open, mergeable state CONFLICTING; head `a5732fe`; merged in local V2 worktree with 4 conflicts resolved, pending full review/commit |
+| PR #5 | IMPLEMENTED / INTEGRATION IN PROGRESS | open, mergeable state CONFLICTING; head `a5732fe`; integrated into local V2 branch; security and store-scope review ongoing |
 | PR #2 | NOT_INTEGRATED | open; separate duplicated Worker product, no integration selected |
-| Local TypeScript typecheck | PASS | `pnpm typecheck` after PR #5 merge |
-| Shared/API unit tests | PASS | `pnpm test`: 7 shared + 2 P2S 3MF tests |
-| Web build | PASS | `pnpm build` |
-| i18n catalog consistency | PASS | `node scripts/check-i18n.mjs` |
-| Python gateway tests | BLOCKED | Python environment lacks pytest; rerun via isolated `uv` environment |
-| Fresh all-migrations D1 test | NOT_TESTED | next phase-0 check |
-| Browser role/permission and responsive acceptance | NOT_TESTED | no V2 workflow yet |
+| Local TypeScript typecheck | PASS | latest `pnpm typecheck` after Chinese TECH overview/data explorer edits |
+| Shared/API unit tests | PASS | latest `pnpm test`: 7 shared + 5 API tests, including store-timezone and DST conversion |
+| Web build | PASS | latest `pnpm build` after classroom, package, and TECH console updates |
+| i18n catalog consistency | PASS | latest `pnpm i18n:check` |
+| Python gateway tests | PASS | isolated `uv` environment: 38 passed after declaring scipy, networkx, and lxml |
+| Fresh all-migrations D1 test | PASS | isolated local D1: `0001`, `0012`, `0013`, and `0014`–`0025` applied in order |
+| V1.2-to-V2 migration test | PASS | isolated local V1.2 D1 upgraded through `0025`; no production/shared database touched |
+| Local API business smoke | PASS | synthetic admin/teacher/student flow generated lesson/roster, marked attendance, consumed one credit on close, and repeated close without duplicate consumption |
+| Admin scheduling browser flow | PASS | schedule rules and store timezone rendered in Chinese; `output/playwright/v2-schedule-admin.png` |
+| Teacher attendance browser flow | PASS | 390×844: selected scheduled session, marked present, saved attendance, closed class; UI confirmed closed state and ledger success; `output/playwright/v2-classroom-mobile.png` |
+| Course package browser flow | PASS | package creation, pause/resume and adjustment checked; `output/playwright/v2-course-packages.png` |
+| TECH_OWNER isolation smoke | PASS | synthetic local session: overview omits user counts; business tables/files/models/audit endpoints denied; schema limited to technical tables; logs omit actor/context |
+| TECH console Chinese copy spot-check | PASS | refreshed local browser at `/tech` shows Chinese navigation, device overview, metrics, and task trace; `/tech/data` shows Chinese filters and technical-only collections; screenshot `output/playwright/v2-tech-overview.png` |
+| Full responsive matrix and broader role/permission acceptance | NOT_TESTED | 768×1024, 1024×768, 1280×800, 1440×900 and remaining object/field scopes remain |
 | Production deployment / physical printer | NOT_TESTED | intentionally outside current authorization |
 
 ## Required business scenarios
@@ -24,4 +31,4 @@ See source request scenarios A–N in the initiating V2 goal. Minimum critical i
 
 ## Browser matrix
 
-Check 390×844, 768×1024, 1024×768, 1280×800, 1440×900. Record role/account fixture, route, action, expected result, screenshot location, and status. Separate visual evidence from API/database invariants and human acceptance.
+Check 390×844, 768×1024, 1024×768, 1280×800, 1440×900. Record role/account fixture, route, action, expected result, screenshot location, and status. Current browser evidence is local and synthetic; it does not establish field usability or production/device acceptance.

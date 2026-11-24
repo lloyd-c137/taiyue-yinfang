@@ -11,6 +11,8 @@ import { Model } from '../shared/catalog';
 const NAV = [
   { to: '/a', icon: 'home', label: '今天', end: true, badge: 'today' }, { to: '/a/print', icon: 'printer', label: '打印', badge: 'problems' },
   { to: '/a/pickup', icon: 'gift', label: '发成品' }, { to: '/a/points', icon: 'coins', label: '积分' },
+  { to: '/a/courses', icon: 'book', label: '报名与课包' },
+  { to: '/a/schedule', icon: 'calendar', label: '班级与排课' },
   { to: '/a/catalog', icon: 'cube', label: '模型和价格' }, { to: '/a/printers', icon: 'wrench', label: '打印机' }, { to: '/a/accounts', icon: 'users', label: '账号和设置' },
 ];
 

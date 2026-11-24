@@ -10,7 +10,7 @@ import { Model, useFonts, useModels, pickFont, shortTitle, socialTag } from '../
 import { track, newFlowId } from '../../lib/track';
 
 export const TEACHER_TABS = [
-  { to: '/t', icon: 'home', label: '工作台', end: true }, { to: '/t/points', icon: 'coins', label: '登分' },
+  { to: '/t', icon: 'home', label: '工作台', end: true }, { to: '/t/classroom', icon: 'check', label: '课堂' }, { to: '/t/points', icon: 'coins', label: '登分' },
   { to: '/t/print', icon: 'printer', label: '帮兑换' }, { to: '/t/handout', icon: 'gift', label: '发成品' },
 ];
 
@@ -48,6 +48,40 @@ export function TeacherHome() {
       <Tabbar items={TEACHER_TABS} />
     </div>
   );
+}
+
+type LessonSession = { id: string; className: string | null; startsAt: string; endsAt: string; status: string; roster: { studentId: string; studentName: string; status: string }[] };
+export function TeacherClassroom() {
+  const qc = useQueryClient();
+  const query = useQuery({ queryKey: ['teacher-sessions-today'], queryFn: () => api<{ sessions: LessonSession[]; timezone: string }>('/teacher/sessions/today'), refetchInterval: 30_000 });
+  const [selectedId, setSelectedId] = useState(''), [statuses, setStatuses] = useState<Record<string, string>>({}), [message, setMessage] = useState('');
+  const current = query.data?.sessions.find((session) => session.id === selectedId) ?? query.data?.sessions[0];
+  useEffect(() => { if (current) { setSelectedId(current.id); setStatuses(Object.fromEntries(current.roster.map((row) => [row.studentId, row.status]))); setMessage(''); } }, [current?.id]);
+  const save = useMutation({ mutationFn: (session: LessonSession) => api('/teacher/sessions/' + encodeURIComponent(session.id) + '/attendance', { body: { records: session.roster.filter((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED').map((row) => ({ studentId: row.studentId, status: statuses[row.studentId] })) } }), onSuccess: () => qc.invalidateQueries({ queryKey: ['teacher-sessions-today'] }) });
+  const close = useMutation({ mutationFn: async (session: LessonSession) => {
+    const records = session.roster.filter((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED').map((row) => ({ studentId: row.studentId, status: statuses[row.studentId] }));
+    if (records.length) await api('/teacher/sessions/' + encodeURIComponent(session.id) + '/attendance', { body: { records } });
+    return api<{ creditResults: { studentId: string; status: string }[] }>('/teacher/sessions/' + encodeURIComponent(session.id) + '/close', { body: {} });
+  }, onSuccess: (result) => { const missing = result.creditResults.filter((row) => row.status === 'NO_VALID_CREDITS').length; setMessage(missing ? `课堂已保存；${missing} 位到课学生没有可用课时，请管理员核对课包。` : '课堂和课时记录已保存。'); qc.invalidateQueries({ queryKey: ['teacher-sessions-today'] }); }, onError: (error: any) => setMessage(error.message) });
+  if (query.isLoading) return <div className="ty phone"><Topbar title="课堂" /><main className="page"><Loading /></main><Tabbar items={TEACHER_TABS} /></div>;
+  return <div className="ty phone"><Topbar title="今天的课堂" />
+    <main className="page" style={{ gap: 14 }}>
+      <p className="note">按门店时区显示。只有实际到课或补课会尝试扣除课时；积分仍可单独登记。</p>
+      {query.error ? <Feedback ok={false} title="课堂暂时打不开" sub={(query.error as Error).message} button="知道了" onClose={() => void query.refetch()} /> : null}
+      {!query.data?.sessions.length ? <Empty text="今天没有排给你的课堂" /> : <>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>{query.data.sessions.map((session) => <button key={session.id} className={`chip${current?.id === session.id ? ' on' : ''}`} onClick={() => setSelectedId(session.id)}>{new Date(session.startsAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} · {session.className || '个人课'}</button>)}</div>
+        {current && <section className="card col" style={{ gap: 12, padding: 16 }}>
+          <div className="spread"><div><h2 style={{ fontSize: 21, fontWeight: 900 }}>{current.className || '个人课程'}</h2><span className="note">{new Date(current.startsAt).toLocaleString('zh-CN', { hour: '2-digit', minute: '2-digit' })}–{new Date(current.endsAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span></div><span className="pill p-sky">{current.status === 'COMPLETED' ? '已结束' : '课堂'}</span></div>
+          <button className="btn btn-w" disabled={current.status === 'COMPLETED'} onClick={() => setStatuses(Object.fromEntries(current.roster.map((row) => [row.studentId, 'PRESENT'])))}>全班确认到课</button>
+          {current.roster.map((row) => <div className="spread" key={row.studentId} style={{ minHeight: 54, borderBottom: '1px solid #eee' }}><b>{row.studentName}</b><select className="input" aria-label={`${row.studentName}到课状态`} style={{ width: 150, padding: '8px 10px' }} disabled={current.status === 'COMPLETED'} value={statuses[row.studentId] ?? row.status} onChange={(event) => setStatuses((prev) => ({ ...prev, [row.studentId]: event.target.value }))}>
+            <option value="UNCONFIRMED">待确认</option><option value="PRESENT">正常到课</option><option value="EXCUSED">请假</option><option value="ABSENT">缺课</option><option value="MAKEUP">补课到课</option><option value="CANCELLED">取消</option>
+          </select></div>)}
+          {message && <p className="note" role="status">{message}</p>}
+          {current.status !== 'COMPLETED' && <div className="row" style={{ gap: 10 }}><button className="btn btn-b" disabled={save.isPending || close.isPending || !current.roster.some((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED')} onClick={() => save.mutate(current)}>保存到课</button><button className="btn btn-g" disabled={close.isPending || statuses && current.roster.some((row) => !statuses[row.studentId] || statuses[row.studentId] === 'UNCONFIRMED')} onClick={() => close.mutate(current)}>{close.isPending ? '正在保存…' : '结束课堂'}</button></div>}
+        </section>}
+      </>}
+    </main><Tabbar items={TEACHER_TABS} />
+  </div>;
 }
 
 export function TeacherTasks() {

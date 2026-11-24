@@ -1,12 +1,12 @@
 # V2.0 Migration Plan
 
-**Status: no V2 migration applied.** All implementation work uses new sequential migration files. Never edit a migration already present on main or assumed applied elsewhere.
+**Status: V2 migrations `0024`–`0025` applied in isolated local D1 only.** No shared or production database was changed. All implementation work uses new sequential migration files. Never edit a migration already present on main or assumed applied elsewhere.
 
 ## Sequence
 
-1. Integrate/audit PR #5 migrations `0002`–`0011` ahead of current main's `0012` teacher-only and `0013` analytics. Verify a fresh database applies the full ordered chain.
-2. Add package/enrollment and immutable course-credit ledger schema with constraints/indexes.
-3. Add recurring schedules, lesson sessions, attendance snapshots/statuses, and historical relationship attribution.
+1. Preserve main migrations `0001`–`0013` unchanged. Re-sequence the unpublished PR #5 migrations after them as `0014`–`0023`, because deployed V1.2 databases already recorded `0012` and `0013`; adding older numbered migrations would make upgrade ordering unsafe.
+2. Add package/enrollment and immutable course-credit ledger schema as `0024` with constraints/indexes.
+3. `0025` adds recurring schedules, lesson sessions, attendance snapshots/statuses, correction history, and forward-only class relationship history. Legacy membership dates remain unknown and were not backfilled.
 4. Add follow-up and onboarding progress only when their domain paths are implemented.
 5. Add narrowly scoped durable event/experiment tables only where required by a working flywheel.
 

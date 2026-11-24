@@ -1,6 +1,6 @@
 # V2.0 Data Model
 
-**Status: target model; migrations not yet implemented.** Existing V1.2 tables remain the source of truth for users, classes, class membership, points, catalog, print tasks, audit, and product events.
+**Status: partial implementation.** Migrations `0024`–`0025` add enrollments, packages, an independent append-only course-credit ledger, recurring schedules, lesson instances, attendance snapshots, correction history, and forward-only class relationship history. Existing V1.2 tables remain authoritative for users, current classes, points, catalog, print tasks, audit, and product events. Legacy class relationship dates remain unknown and are not backfilled.
 
 ## Proposed entities
 
@@ -11,7 +11,9 @@
 | `course_credit_ledger` | Immutable purchase, gift, consume, refund, expiry, adjustment, reversal entries |
 | `schedule_rules` | Recurring class or individual schedule, effective dates, timezone |
 | `lesson_sessions` | Actual lesson instances, separate from recurring rules |
-| `attendance_records` | Student roster snapshot and real attendance status per lesson; unique session/student |
+| `lesson_roster` | Student, name, and class snapshot with current attendance status per lesson |
+| `attendance_changes` | Append-only attendance correction history with actor and reason |
+| `class_membership_history` | Class/teacher/student relationships recorded from V2 onward; V1 dates stay unknown |
 | `student_followups` | Evidence, owner, action, due date, outcome, and subsequent verification |
 | `onboarding_progress` | Role, version, lesson/step state, and observed task completion |
 | `domain_events` | Only reliable cross-domain events that need durable correlation; not full event sourcing |
@@ -26,6 +28,7 @@
 - Corrections append reversal/adjustment rows with actor, reason, and original reference.
 - Time ranges use the store timezone and store event UTC timestamps; schedule rule changes do not rewrite past sessions.
 - Relationships are historically attributable at event time even after teacher/class changes.
+- A lesson-session consumption reference is unique per store and student, preventing a second package from consuming the same lesson for that student.
 
 ## Legacy treatment
 

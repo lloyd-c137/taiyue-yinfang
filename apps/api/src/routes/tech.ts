@@ -13,15 +13,13 @@ const SESSION_MS = 12 * 60 * 60_000;
 const MAX_AGE_MS = 20_000;
 const dummySalt = 'A/f7unZ7AUVynp27rxaodg==';
 const tableSpec: Record<string, { label: string; columns: string[]; search: string[]; order: string[]; pk: string }> = {
-  users: { label: 'users', columns: ['id', 'login', 'display_name', 'role', 'status', 'last_login_at', 'created_at'], search: ['id', 'login', 'display_name', 'role'], order: ['created_at', 'login', 'role'], pk: 'id' },
-  print_tasks: { label: 'print_tasks', columns: ['id', 'task_no', 'student_id', 'printer_id', 'status', 'progress', 'points_total', 'created_at', 'started_at', 'finished_at'], search: ['id', 'task_no', 'student_id', 'printer_id', 'status'], order: ['created_at', 'status', 'task_no'], pk: 'id' },
-  point_ledger: { label: 'point_ledger', columns: ['id', 'user_id', 'task_id', 'kind', 'amount', 'balance_after', 'held_after', 'reason_text', 'created_at'], search: ['id', 'user_id', 'task_id', 'kind', 'reason_text'], order: ['created_at', 'kind', 'amount'], pk: 'id' },
-  printers: { label: 'printers', columns: ['id', 'name', 'model', 'serial', 'lan_ip', 'driver', 'status', 'last_telemetry_at', 'created_at', 'updated_at'], search: ['id', 'name', 'serial', 'model', 'status'], order: ['name', 'status', 'last_telemetry_at'], pk: 'id' },
-  task_events: { label: 'task_events', columns: ['id', 'task_id', 'from_status', 'to_status', 'actor_type', 'actor_id', 'note', 'created_at'], search: ['id', 'task_id', 'from_status', 'to_status', 'note'], order: ['created_at', 'to_status'], pk: 'id' },
-  audit_logs: { label: 'audit_logs', columns: ['id', 'actor_id', 'action', 'entity_type', 'entity_id', 'created_at'], search: ['id', 'actor_id', 'action', 'entity_type', 'entity_id'], order: ['created_at', 'action'], pk: 'id' },
-  sessions: { label: 'sessions', columns: ['user_id', 'created_at', 'last_seen_at', 'expires_at', 'ip', 'ua', 'mfa_pending', 'revoked_at'], search: ['user_id', 'ip', 'ua'], order: ['created_at', 'expires_at'], pk: 'user_id' },
-  models: { label: 'models', columns: ['id', 'title', 'category', 'status', 'points', 'license_note', 'created_at', 'updated_at'], search: ['id', 'title', 'category', 'status'], order: ['created_at', 'title', 'status'], pk: 'id' },
-  files: { label: 'files', columns: ['key', 'kind', 'content_type', 'size', 'sha256', 'created_at'], search: ['key', 'kind', 'content_type', 'sha256'], order: ['created_at', 'size', 'kind'], pk: 'key' },
+  printers: { label: '打印机', columns: ['id', 'name', 'model', 'serial', 'lan_ip', 'driver', 'status', 'connection_status', 'activation_level', 'last_telemetry_at', 'created_at', 'updated_at'], search: ['id', 'name', 'serial', 'model', 'status', 'connection_status'], order: ['name', 'status', 'last_telemetry_at'], pk: 'id' },
+  gateways: { label: '网关', columns: ['id', 'store_id', 'name', 'connector_id', 'version', 'last_seen_at', 'revoked_at', 'created_at'], search: ['id', 'name', 'connector_id', 'version'], order: ['created_at', 'name', 'last_seen_at'], pk: 'id' },
+  gateway_commands: { label: '网关命令', columns: ['id', 'type', 'printer_id', 'status', 'error', 'created_at', 'acked_at'], search: ['id', 'type', 'printer_id', 'status', 'error'], order: ['created_at', 'status', 'type'], pk: 'id' },
+  printer_connection_tests: { label: '设备连接诊断', columns: ['id', 'printer_id', 'gateway_id', 'status', 'network_result', 'tls_result', 'identity_result', 'mqtt_auth_result', 'subscribe_result', 'telemetry_result', 'ftps_result', 'error_code', 'started_at', 'completed_at'], search: ['id', 'printer_id', 'gateway_id', 'status', 'error_code'], order: ['started_at', 'status', 'completed_at'], pk: 'id' },
+  printer_file_operations: { label: '设备文件操作', columns: ['id', 'printer_id', 'gateway_id', 'kind', 'status', 'file_name', 'expected_size', 'progress_bytes', 'progress_total', 'error_code', 'created_at', 'completed_at'], search: ['id', 'printer_id', 'gateway_id', 'kind', 'status', 'file_name', 'error_code'], order: ['created_at', 'status', 'kind'], pk: 'id' },
+  printer_native_operations: { label: '设备原生操作', columns: ['id', 'printer_id', 'gateway_id', 'kind', 'status', 'file_name', 'plate_id', 'error_code', 'created_at', 'acked_at', 'telemetry_confirmed_at', 'completed_at'], search: ['id', 'printer_id', 'gateway_id', 'kind', 'status', 'file_name', 'error_code'], order: ['created_at', 'status', 'kind'], pk: 'id' },
+  app_logs: { label: '技术日志', columns: ['id', 'level', 'service', 'event', 'request_id', 'method', 'path', 'status', 'duration_ms', 'error_code', 'message', 'created_at'], search: ['id', 'level', 'service', 'event', 'request_id', 'path', 'status', 'error_code', 'message'], order: ['created_at', 'level', 'service'], pk: 'id' },
 };
 
 function jsonError(status: number, code: string, message: string) { return new Response(JSON.stringify({ code, messageKey: `errors.${code}`, message }), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } }); }
@@ -115,7 +113,8 @@ tech.get('/logs', async (c) => {
   const conditions: string[] = [];
   const args: unknown[] = [];
   if (level !== 'ALL') { conditions.push("level IN ('ERROR','WARN')"); if (level === 'ERROR') conditions[0] = "level='ERROR'"; else if (level === 'INFO') conditions[0] = "level IN ('ERROR','WARN','INFO')"; else if (level === 'DEBUG') conditions[0] = '1=1'; }
-  if (service) { conditions.push('service=?'); args.push(service); }
+  conditions.push("service IN ('gateway','tech','node-connector')");
+  if (service && ['gateway', 'tech', 'node-connector'].includes(service)) { conditions.push('service=?'); args.push(service); }
   if (query) {
     const pattern = `%${query.replace(/[\\%_]/g, '\\$&')}%`;
     conditions.push("(event LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\' OR request_id LIKE ? ESCAPE '\\' OR error_code LIKE ? ESCAPE '\\' OR message LIKE ? ESCAPE '\\' OR context_json LIKE ? ESCAPE '\\')");
@@ -124,9 +123,9 @@ tech.get('/logs', async (c) => {
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const [total, rows] = await Promise.all([
     one<{ total: number }>(c.env.DB, `SELECT COUNT(*) AS total FROM app_logs ${where}`, ...args),
-    all<any>(c.env.DB, `SELECT id,level,service,event,request_id AS requestId,actor_id AS actorId,method,path,status,duration_ms AS durationMs,error_code AS errorCode,message,context_json AS contextJson,created_at AS createdAt FROM app_logs ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`, ...args, perPage, (page - 1) * perPage),
+    all<any>(c.env.DB, `SELECT id,level,service,event,request_id AS requestId,method,path,status,duration_ms AS durationMs,error_code AS errorCode,message,created_at AS createdAt FROM app_logs ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`, ...args, perPage, (page - 1) * perPage),
   ]);
-  return c.json({ rows: rows.map((row) => { let context = {}; try { context = JSON.parse(row.contextJson || '{}'); } catch { context = {}; } return { ...row, context }; }), total: Number(total?.total ?? 0), page, perPage });
+  return c.json({ rows, total: Number(total?.total ?? 0), page, perPage });
 });
 
 tech.post('/logs/client', async (c) => {
@@ -150,14 +149,6 @@ async function sealGatewayCredential(publicKeyB64Url: string, bundle: unknown) {
   return b64(sealed);
 }
 
-tech.put('/auth/locale', async (c) => {
-  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
-  const body = await c.req.json<any>().catch(() => null);
-  if (!body || Object.keys(body).length !== 1 || !['zh-CN', 'en-US'].includes(body.locale)) return jsonError(400, 'INVALID_LOCALE', '语言设置不正确');
-  await c.env.DB.prepare('UPDATE tech_owners SET preferred_locale=?, updated_at=? WHERE id=?').bind(body.locale, now(), c.get('techOwner').id).run();
-  return c.json({ locale: body.locale });
-});
-
 tech.get('/overview', async (c) => {
   const db = c.env.DB, started = performance.now(), timestamp = now();
   const period = ['24h', '7d', '30d'].includes(c.req.query('period') ?? '') ? c.req.query('period')! : '24h';
@@ -165,33 +156,30 @@ tech.get('/overview', async (c) => {
   const since = new Date(Date.now() - windowMs).toISOString();
   await db.prepare('SELECT 1 AS ok').first();
   const d1LatencyMs = Math.max(0, Math.round(performance.now() - started));
-  const [printers, users, jobs, queue, events, failures, glance] = await Promise.all([
+  const [printers, jobs, queue, hourlyJobs, incidents, events, glance] = await Promise.all([
     one<{ total: number; online: number }>(db, `SELECT COUNT(*) AS total, SUM(CASE WHEN p.driver='LAN' AND p.last_telemetry_at >= ? AND EXISTS
       (SELECT 1 FROM gateways g WHERE g.store_id=p.store_id AND g.revoked_at IS NULL AND g.last_seen_at >= ?) THEN 1 ELSE 0 END) AS online
-      FROM printers p WHERE p.maintenance=0 AND p.status <> 'OFFLINE'`, new Date(Date.now() - MAX_AGE_MS).toISOString(), new Date(Date.now() - 30_000).toISOString()),
-    one<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM users'),
-    one<{ n: number; completed: number }>(db, "SELECT SUM(status IN ('STARTING','PRINTING','PAUSED')) AS n, SUM(status='COMPLETED') AS completed FROM print_tasks"),
-    one<{ n: number; failed: number }>(db, "SELECT SUM(status IN ('PENDING','SENT','ACKED')) AS n, SUM(status='FAILED') AS failed FROM gateway_commands"),
+      FROM printers p WHERE p.store_id=? AND p.maintenance=0 AND p.status <> 'OFFLINE'`, new Date(Date.now() - MAX_AGE_MS).toISOString(), new Date(Date.now() - 30_000).toISOString(), c.env.STORE_ID),
+    one<{ n: number; completed: number }>(db, "SELECT SUM(status IN ('STARTING','PRINTING','PAUSED')) AS n, SUM(status='COMPLETED') AS completed FROM print_tasks WHERE store_id=?", c.env.STORE_ID),
+    one<{ n: number; failed: number }>(db, `SELECT SUM(status IN ('PENDING','SENT','ACKED')) AS n, SUM(status='FAILED') AS failed FROM gateway_commands
+      WHERE printer_id IN (SELECT id FROM printers WHERE store_id=?) OR gateway_id IN (SELECT id FROM gateways WHERE store_id=?)`, c.env.STORE_ID, c.env.STORE_ID),
     all<any>(db, `SELECT strftime('%Y-%m-%dT%H:00:00Z', started_at) AS hour, COUNT(*) AS jobs
-      FROM print_tasks WHERE started_at >= ? GROUP BY hour ORDER BY hour`, since),
-    all<any>(db, `SELECT 'task' AS source, e.to_status AS type, t.task_no AS resource, COALESCE(e.note, e.to_status) AS message, e.created_at AS time
-      FROM task_events e JOIN print_tasks t ON t.id=e.task_id WHERE e.to_status='EXCEPTION'
-      UNION ALL SELECT 'gateway', 'FAILED', COALESCE(p.name, g.type), COALESCE(g.error, 'Gateway command failed'), COALESCE(g.acked_at,g.created_at)
+      FROM print_tasks WHERE store_id=? AND started_at >= ? GROUP BY hour ORDER BY hour`, c.env.STORE_ID, since),
+    all<any>(db, `SELECT 'gateway' AS source, 'FAILED' AS type, COALESCE(p.name, g.type) AS resource, COALESCE(g.error, 'Gateway command failed') AS message, COALESCE(g.acked_at,g.created_at) AS time
       FROM gateway_commands g LEFT JOIN printers p ON p.id=g.printer_id WHERE g.status='FAILED'
-      ORDER BY time DESC LIMIT 3`),
-    one<any>(db, `SELECT (SELECT COUNT(*) FROM printers) AS printers, (SELECT COUNT(*) FROM print_tasks) AS tasks,
-      (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM files) AS files`),
+        AND (p.store_id=? OR g.gateway_id IN (SELECT id FROM gateways WHERE store_id=?)) ORDER BY time DESC LIMIT 3`, c.env.STORE_ID, c.env.STORE_ID),
+    all<any>(db, `SELECT service AS source,event AS type,COALESCE(path,service) AS resource,COALESCE(error_code,message,event) AS message,created_at AS time
+      FROM app_logs WHERE service IN ('gateway','tech','node-connector') AND level IN ('WARN','ERROR') ORDER BY created_at DESC LIMIT 5`),
+    one<any>(db, `SELECT (SELECT COUNT(*) FROM printers WHERE store_id=?) AS printers, (SELECT COUNT(*) FROM print_tasks WHERE store_id=?) AS tasks,
+      (SELECT COUNT(*) FROM gateways WHERE store_id=? AND revoked_at IS NULL) AS gateways`, c.env.STORE_ID, c.env.STORE_ID, c.env.STORE_ID),
   ]);
-  const onlineGateways = (await all<any>(db, 'SELECT last_seen_at FROM gateways WHERE revoked_at IS NULL')).filter((g) => Date.now() - Date.parse(g.last_seen_at || '') < 30_000).length;
+  const onlineGateways = (await all<any>(db, 'SELECT last_seen_at FROM gateways WHERE store_id=? AND revoked_at IS NULL', c.env.STORE_ID)).filter((g) => Date.now() - Date.parse(g.last_seen_at || '') < 30_000).length;
   const printingTime = await all<any>(db, `SELECT strftime('%Y-%m-%dT%H:00:00Z', finished_at) AS hour,
     SUM(CAST(strftime('%s', finished_at) AS INTEGER) - CAST(strftime('%s', started_at) AS INTEGER)) AS seconds
-    FROM print_tasks WHERE finished_at >= ? AND started_at IS NOT NULL GROUP BY hour ORDER BY hour`, since);
-  const recentEvents = await all<any>(db, `SELECT 'task' AS source, e.created_at AS time, COALESCE(e.to_status,'EVENT') AS type,
-    t.task_no AS resource, COALESCE(e.note,e.to_status,'Task event') AS message
-    FROM task_events e JOIN print_tasks t ON t.id=e.task_id
-    UNION ALL SELECT 'audit', created_at, action, COALESCE(entity_type || ':' || entity_id, 'platform'), action
-    FROM audit_logs ORDER BY time DESC LIMIT 5`);
-  const traces = events.map((row) => ({ ...row, count: Number(row.events ?? 0), jobs: Number(row.jobs ?? 0) }));
+    FROM print_tasks WHERE store_id=? AND finished_at >= ? AND started_at IS NOT NULL GROUP BY hour ORDER BY hour`, c.env.STORE_ID, since);
+  const recentEvents = await all<any>(db, `SELECT service AS source,created_at AS time,event AS type,COALESCE(path,service) AS resource,COALESCE(error_code,message,event) AS message
+    FROM app_logs WHERE service IN ('gateway','tech','node-connector') ORDER BY created_at DESC LIMIT 5`);
+  const traces = hourlyJobs.map((row) => ({ ...row, count: Number(row.events ?? 0), jobs: Number(row.jobs ?? 0) }));
   return c.json({
     generatedAt: timestamp,
     metrics: [
@@ -204,35 +192,30 @@ tech.get('/overview', async (c) => {
     ],
     activity: { jobs: traces.map((row) => ({ hour: row.hour, value: row.jobs })), printingSeconds: printingTime.map((row) => ({ hour: row.hour, value: Number(row.seconds ?? 0) })), requests: null, queueSize: null },
     period,
-    incidents: failures,
+    incidents,
     events: recentEvents,
-    glance: { printers: glance?.printers ?? 0, tasks: glance?.tasks ?? 0, users: glance?.users ?? 0, files: glance?.files ?? 0, d1Storage: null, regions: null },
+    glance: { printers: glance?.printers ?? 0, tasks: glance?.tasks ?? 0, gateways: glance?.gateways ?? 0, d1Storage: null, regions: null },
   });
 });
 
 tech.get('/trace/:taskId', async (c) => {
   const key = c.req.param('taskId').slice(0, 80);
-  const task = await one<any>(c.env.DB, `SELECT id, task_no, status, points_total, created_at, started_at, finished_at, picked_up_at, progress, remaining_min, failure_code, failure_detail
-    FROM print_tasks WHERE id=? OR task_no=?`, key, key);
+  const task = await one<any>(c.env.DB, `SELECT id, task_no, status, printer_id, created_at, started_at, finished_at, progress, remaining_min, failure_code
+    FROM print_tasks WHERE store_id=? AND (id=? OR task_no=?)`, c.env.STORE_ID, key, key);
   if (!task) return c.json({ task: null });
-  const [events, held] = await Promise.all([
-    all<any>(c.env.DB, 'SELECT from_status, to_status, note, created_at FROM task_events WHERE task_id=? ORDER BY created_at', task.id),
-    one<any>(c.env.DB, "SELECT created_at FROM point_ledger WHERE task_id=? AND kind='HOLD' ORDER BY created_at LIMIT 1", task.id),
-  ]);
+  const events = await all<any>(c.env.DB, 'SELECT from_status, to_status, created_at FROM task_events WHERE task_id=? ORDER BY created_at', task.id);
   const generated = events.find((e) => e.to_status === 'MODEL_GENERATED');
   const sliced = events.find((e) => e.to_status === 'SLICED');
   const uploaded = events.find((e) => e.to_status === 'READY');
   const steps = [
     { label: 'Order Created', time: task.created_at, done: !!task.created_at },
-    { label: 'Points Held', time: held?.created_at ?? null, done: !!held },
     { label: 'Model Generated', time: generated?.created_at ?? null, done: !!generated },
     { label: 'Sliced', time: sliced?.created_at ?? null, done: !!sliced },
     { label: 'Uploaded', time: uploaded?.created_at ?? null, done: !!uploaded },
     { label: 'Started', time: task.started_at, done: !!task.started_at },
     { label: 'Completed', time: task.finished_at, done: !!task.finished_at },
-    { label: 'Picked Up', time: task.picked_up_at, done: !!task.picked_up_at },
   ];
-  return c.json({ task, steps, events, failure: task.failure_code ? { code: task.failure_code, detail: task.failure_detail } : null });
+  return c.json({ task, steps, events, failure: task.failure_code ? { code: task.failure_code } : null });
 });
 
 function printerView(row: any, gateway: boolean) {
@@ -479,8 +462,8 @@ tech.post('/devices/:id/activate', async (c) => {
 
 tech.get('/devices', async (c) => {
   const [rows, gateways] = await Promise.all([
-    all<any>(c.env.DB, 'SELECT * FROM printers ORDER BY name'),
-    all<any>(c.env.DB, 'SELECT id,last_seen_at FROM gateways WHERE revoked_at IS NULL'),
+    all<any>(c.env.DB, 'SELECT * FROM printers WHERE store_id=? ORDER BY name', c.env.STORE_ID),
+    all<any>(c.env.DB, 'SELECT id,last_seen_at FROM gateways WHERE store_id=? AND revoked_at IS NULL', c.env.STORE_ID),
   ]);
   const liveById = new Map(gateways.map((gateway) => [gateway.id, Date.now() - Date.parse(gateway.last_seen_at || '') < 30_000]));
   const items = rows.map((row) => ({ ...printerView(row, liveById.get(row.gateway_id) ?? false), storeId: row.store_id }));
@@ -488,7 +471,7 @@ tech.get('/devices', async (c) => {
 });
 
 tech.get('/devices/:id', async (c) => {
-  const row = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=?', c.req.param('id'));
+  const row = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', c.req.param('id'), c.env.STORE_ID);
   if (!row) throw new ApiError(404, 'NOT_FOUND', '找不到这台打印机');
   const gateway = await assignedGatewayOnline(c.env.DB, row.gateway_id);
   const device = { ...printerView(row, gateway), storeId: row.store_id };
@@ -514,9 +497,10 @@ tech.get('/devices/:id', async (c) => {
 });
 
 tech.get('/commands/:id', async (c) => {
-  const command = await one<any>(c.env.DB, "SELECT id,type,status,error,created_at,acked_at,printer_id FROM gateway_commands WHERE id=? AND type='printer.light'", c.req.param('id'));
+  const command = await one<any>(c.env.DB, `SELECT cmd.id,cmd.type,cmd.status,cmd.error,cmd.created_at,cmd.acked_at,cmd.printer_id FROM gateway_commands cmd
+    JOIN printers p ON p.id=cmd.printer_id WHERE cmd.id=? AND cmd.type='printer.light' AND p.store_id=?`, c.req.param('id'), c.env.STORE_ID);
   if (!command) throw new ApiError(404, 'NOT_FOUND', '找不到设备指令');
-  const printer = await one<any>(c.env.DB, 'SELECT telemetry_json,last_telemetry_at FROM printers WHERE id=?', command.printer_id);
+  const printer = await one<any>(c.env.DB, 'SELECT telemetry_json,last_telemetry_at FROM printers WHERE id=? AND store_id=?', command.printer_id, c.env.STORE_ID);
   const telemetry = printer?.telemetry_json ? JSON.parse(printer.telemetry_json) : {};
   const requested = await one<any>(c.env.DB, 'SELECT payload_json FROM gateway_commands WHERE id=?', command.id);
   const value = JSON.parse(requested?.payload_json ?? '{}').value;
@@ -533,7 +517,7 @@ tech.post('/devices/:id/light', async (c) => {
   if (!body || Object.keys(body).length !== 1 || !['on', 'off'].includes(body.value)) return c.json({ code: 'INVALID_COMMAND', message: '只支持灯光 on / off 指令' }, 400);
   const idempotency = c.req.header('idempotency-key') ?? '';
   if (!/^[0-9A-Za-z_-]{16,80}$/.test(idempotency)) return c.json({ code: 'IDEMPOTENCY_REQUIRED', message: '缺少有效的请求去重键' }, 400);
-  const row = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=?', c.req.param('id'));
+  const row = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', c.req.param('id'), c.env.STORE_ID);
   if (!row) throw new ApiError(404, 'NOT_FOUND', '找不到这台打印机');
   if (row.driver !== 'LAN') throw new ApiError(409, 'DRIVER_UNSUPPORTED', '灯光控制只对 LAN P2S 驱动开放');
   const seen = row.last_telemetry_at ? Date.now() - Date.parse(row.last_telemetry_at) <= MAX_AGE_MS : false;
@@ -774,7 +758,8 @@ tech.post('/devices/:id/trial-start', async (c) => {
 });
 
 tech.get('/devices/:id/native-operations', async (c) => {
-  const items = await all<any>(c.env.DB, `SELECT id,kind,status,file_name,plate_id,ams_mapping_json,error_code,created_at,acked_at,telemetry_confirmed_at,completed_at FROM printer_native_operations WHERE printer_id=? ORDER BY created_at DESC LIMIT 30`, c.req.param('id'));
+  const items = await all<any>(c.env.DB, `SELECT o.id,o.kind,o.status,o.file_name,o.plate_id,o.ams_mapping_json,o.error_code,o.created_at,o.acked_at,o.telemetry_confirmed_at,o.completed_at
+    FROM printer_native_operations o JOIN printers p ON p.id=o.printer_id WHERE o.printer_id=? AND p.store_id=? ORDER BY o.created_at DESC LIMIT 30`, c.req.param('id'), c.env.STORE_ID);
   return c.json({ items: items.map((item) => ({ ...item, amsMapping: item.ams_mapping_json ? JSON.parse(item.ams_mapping_json) : null, ams_mapping_json: undefined })) });
 });
 
@@ -809,7 +794,11 @@ tech.post('/devices/:id/native-control', async (c) => {
 
 tech.get('/data/schema', async (c) => {
   const items = await Promise.all(Object.entries(tableSpec).map(async ([table, spec]) => {
-    const count = await one<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n FROM ${table}`);
+    const scope = table === 'app_logs' ? "WHERE service IN ('gateway','tech','node-connector')" : table === 'printers' || table === 'gateways'
+      ? 'WHERE store_id=?' : table === 'gateway_commands' ? 'WHERE printer_id IN (SELECT id FROM printers WHERE store_id=?) OR gateway_id IN (SELECT id FROM gateways WHERE store_id=?)'
+      : 'WHERE printer_id IN (SELECT id FROM printers WHERE store_id=?)';
+    const args = table === 'app_logs' ? [] : table === 'gateway_commands' ? [c.env.STORE_ID, c.env.STORE_ID] : [c.env.STORE_ID];
+    const count = await one<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n FROM ${table} ${scope}`, ...args);
     return { name: table, label: spec.label, count: count?.n ?? 0 };
   }));
   return c.json({ items });
@@ -825,6 +814,10 @@ tech.get('/data/:table', async (c) => {
   const direction = c.req.query('direction') === 'asc' ? 'ASC' : 'DESC';
   const status = (c.req.query('status') ?? '').slice(0, 40);
   const conditions: string[] = [], args: unknown[] = [];
+  if (name === 'app_logs') conditions.push("service IN ('gateway','tech','node-connector')");
+  else if (name === 'printers' || name === 'gateways') { conditions.push('store_id=?'); args.push(c.env.STORE_ID); }
+  else if (name === 'gateway_commands') { conditions.push('(printer_id IN (SELECT id FROM printers WHERE store_id=?) OR gateway_id IN (SELECT id FROM gateways WHERE store_id=?))'); args.push(c.env.STORE_ID, c.env.STORE_ID); }
+  else { conditions.push('printer_id IN (SELECT id FROM printers WHERE store_id=?)'); args.push(c.env.STORE_ID); }
   if (q) { conditions.push(`(${spec.search.map((field) => `CAST(${field} AS TEXT) LIKE ?`).join(' OR ')})`); args.push(...spec.search.map(() => `%${q}%`)); }
   if (status && spec.columns.includes('status') && /^[A-Z_]+$/.test(status)) { conditions.push('status=?'); args.push(status); }
   const where = conditions.length ? ` WHERE ${conditions.join(' AND ')}` : '';
@@ -837,50 +830,14 @@ tech.get('/data/:table/:recordId/linked', async (c) => {
   const table = c.req.param('table'), recordId = c.req.param('recordId');
   if (!tableSpec[table]) throw new ApiError(404, 'COLLECTION_NOT_FOUND', '这个数据集合不存在或未开放只读查询');
   let links: any[] = [];
-  if (table === 'print_tasks') {
-    const task = await one<any>(c.env.DB, 'SELECT id,student_id,printer_id,handle_model_id FROM print_tasks WHERE id=?', recordId);
-    if (task) {
-      const [user, printer, model, events, ledger, audit] = await Promise.all([
-        one<any>(c.env.DB, 'SELECT id,login,display_name,role,status FROM users WHERE id=?', task.student_id),
-        task.printer_id ? one<any>(c.env.DB, 'SELECT id,name,model,status FROM printers WHERE id=?', task.printer_id) : null,
-        task.handle_model_id ? one<any>(c.env.DB, 'SELECT id,title,status FROM models WHERE id=?', task.handle_model_id) : null,
-        all<any>(c.env.DB, 'SELECT id,to_status AS status,note,created_at FROM task_events WHERE task_id=? ORDER BY created_at DESC LIMIT 10', task.id),
-        all<any>(c.env.DB, 'SELECT id,kind,amount,reason_text,created_at FROM point_ledger WHERE task_id=? ORDER BY created_at DESC LIMIT 10', task.id),
-        all<any>(c.env.DB, 'SELECT id,action,entity_type,created_at FROM audit_logs WHERE entity_id=? ORDER BY created_at DESC LIMIT 10', task.id),
-      ]);
-      if (user) links.push({ table: 'users', id: user.id, label: user.display_name, summary: `${user.role} · ${user.status}`, record: user });
-      if (printer) links.push({ table: 'printers', id: printer.id, label: printer.name, summary: `${printer.model} · ${printer.status}`, record: printer });
-      if (model) links.push({ table: 'models', id: model.id, label: model.title, summary: `Model · ${model.status}`, record: model });
-      if (events.length) links.push({ table: 'task_events', id: task.id, label: 'Task events', summary: `${events.length} recorded transitions`, records: events });
-      if (ledger.length) links.push({ table: 'point_ledger', id: task.id, label: 'Point ledger', summary: `${ledger.length} ledger rows`, records: ledger });
-      if (audit.length) links.push({ table: 'audit_logs', id: task.id, label: 'Audit trail', summary: `${audit.length} audit rows`, records: audit });
-    }
-  } else if (table === 'users') {
-    const tasks = await all<any>(c.env.DB, 'SELECT id,task_no,status,created_at FROM print_tasks WHERE student_id=? ORDER BY created_at DESC LIMIT 20', recordId);
-    links = tasks.map((record) => ({ table: 'print_tasks', id: record.id, label: record.task_no, summary: `Print task · ${record.status}`, record }));
-  } else if (table === 'printers') {
-    const tasks = await all<any>(c.env.DB, 'SELECT id,task_no,status,created_at FROM print_tasks WHERE printer_id=? ORDER BY created_at DESC LIMIT 20', recordId);
-    links = tasks.map((record) => ({ table: 'print_tasks', id: record.id, label: record.task_no, summary: `Print task · ${record.status}`, record }));
-  } else if (table === 'models') {
-    const tasks = await all<any>(c.env.DB, 'SELECT id,task_no,status,created_at FROM print_tasks WHERE handle_model_id=? ORDER BY created_at DESC LIMIT 20', recordId);
-    links = tasks.map((record) => ({ table: 'print_tasks', id: record.id, label: record.task_no, summary: `Print task · ${record.status}`, record }));
+  if (table === 'printers') {
+    if (!await one(c.env.DB, 'SELECT id FROM printers WHERE id=? AND store_id=?', recordId, c.env.STORE_ID)) throw new ApiError(404, 'NOT_FOUND', '找不到这台打印机');
+    const operations = await all<any>(c.env.DB, `SELECT id,kind,status,created_at FROM printer_native_operations WHERE printer_id=? ORDER BY created_at DESC LIMIT 20`, recordId);
+    links = operations.map((record) => ({ table: 'printer_native_operations', id: record.id, label: record.kind, summary: record.status, record }));
+  } else if (table === 'gateways') {
+    if (!await one(c.env.DB, 'SELECT id FROM gateways WHERE id=? AND store_id=?', recordId, c.env.STORE_ID)) throw new ApiError(404, 'NOT_FOUND', '找不到这个网关');
+    const commands = await all<any>(c.env.DB, `SELECT id,type,status,created_at FROM gateway_commands WHERE gateway_id=? ORDER BY created_at DESC LIMIT 20`, recordId);
+    links = commands.map((record) => ({ table: 'gateway_commands', id: record.id, label: record.type, summary: record.status, record }));
   }
   return c.json({ links, readOnly: true });
-});
-
-tech.get('/files/preview', async (c) => {
-  const key = c.req.query('key') ?? '';
-  const row = await one<any>(c.env.DB, 'SELECT key,content_type,size FROM files WHERE key=?', key);
-  if (!row) throw new ApiError(404, 'NOT_FOUND', '找不到文件记录');
-  const contentType = String(row.content_type ?? '');
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(contentType) || row.size > 12 * 1024 * 1024) throw new ApiError(415, 'PREVIEW_UNAVAILABLE', '此文件类型不支持安全预览');
-  const file = await c.env.FILES.get(row.key);
-  if (!file) throw new ApiError(404, 'NOT_FOUND', '对象存储中没有这个文件');
-  return new Response(file.body, { headers: { 'content-type': contentType, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-disposition': 'inline' } });
-});
-
-tech.get('/files/:key', async (c) => {
-  const key = c.req.param('key');
-  const meta = await one<any>(c.env.DB, 'SELECT key,kind,content_type,size,sha256,created_at FROM files WHERE key=?', key);
-  return meta ? c.json(meta) : c.json({ code: 'NOT_FOUND', message: '找不到文件记录' }, 404);
 });
