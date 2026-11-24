@@ -11,7 +11,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const method = opts.method ?? (opts.body !== undefined || opts.form ? 'POST' : 'GET');
   const headers: Record<string, string> = { 'x-requested-with': 'taiyue' };
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
-  if (method !== 'GET' && opts.idem !== false) headers['idempotency-key'] = opts.idempotencyKey ?? newKey();
+  if (method !== 'GET' && opts.idem !== false && !opts.form) headers['idempotency-key'] = opts.idempotencyKey ?? newKey();
   let res: Response;
   try {
     res = await fetch(`/api/v1${path}`, { method, headers, credentials: 'same-origin', body: opts.form ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined) });
