@@ -12,6 +12,7 @@ import { TechApp } from './pages/tech/TechApp';
 import { CoursePackages } from './pages/admin/CoursePackages';
 import { ScheduleAdmin } from './pages/admin/ScheduleAdmin';
 import { Followups } from './pages/admin/Followups';
+import { OnboardingGuide } from './components/OnboardingGuide';
 
 export function App() {
   const { me, loading } = useAuth();
@@ -26,7 +27,7 @@ export function App() {
   // 学生不登录（后端也会拒绝），这里只有老师和管理员
   const home = me.role === 'ADMIN' ? '/a' : '/t';
   return (
-    <Routes>
+    <><Routes>
       {me.role === 'TEACHER' && <>
         <Route path="/t" element={<TeacherHome />} />
         <Route path="/t/classroom" element={<TeacherClassroom />} />
@@ -54,6 +55,6 @@ export function App() {
         <Route path="/a/tasks/:id" element={<TaskDetail />} />
       </>}
       <Route path="*" element={<Navigate to={home} replace />} />
-    </Routes>
+    </Routes><OnboardingGuide me={me} /></>
   );
 }

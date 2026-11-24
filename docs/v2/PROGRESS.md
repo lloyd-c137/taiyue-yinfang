@@ -7,7 +7,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest pushed milestone: `1945337 Measure follow-on wishlist redemptions`; pending local close-idempotency fix and evidence update.
+- Latest pushed milestone: `263220f Prevent duplicate classroom completion writes`; local onboarding v1 implementation and browser evidence are pending commit.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; latest recorded state was `MERGEABLE` / `CLEAN`; no checks were reported. PR body includes profile, follow-up, event, wishlist, and incentive-analysis work.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
@@ -37,6 +37,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Local teacher browser flow passed add favorite → select goal → clear goal → remove favorite, then add/goal again; UI showed the actual 30-point price and 30-point gap from a synthetic 0-point wallet. Admin profile timeline showed the chosen target. Screenshot `output/playwright/v2-wishlist-teacher.png`; current worker console had 0 errors. Fresh isolated D1 chain passed through `0028`.
 - Admin shop analytics now counts current-period favorites, distinct students, later matching same-student/same-work redemptions within the selected window, and current active favorite/goal totals. It labels fewer than 10 selections as insufficient and explicitly says redemption is not attendance improvement or causal proof. Local browser verified synthetic values and zero console errors; screenshot `output/playwright/v2-wishlist-analytics.png`.
 - Repeated close of an already completed classroom now returns its existing credit-consumption result without another completion audit/event. A synthetic local API retry returned `alreadyCompleted: true` and `ALREADY_RECORDED`; the full typecheck, shared/API tests (7 + 6), build, i18n check, and `git diff --check` passed.
+- Onboarding guide v1 now provides a versioned teacher/admin drawer, resumable per-user server progress, cross-page links, skip, pause/resume, restart, and server-side verification against actual attendance, points, wishlist, redemption, course-package, schedule, and follow-up records. Local teacher/admin browser flows rendered and verified existing synthetic attendance/package evidence; screenshots `output/playwright/v2-onboarding-teacher.png` and `v2-onboarding-admin.png`. Migration `0029` applied in a clean isolated D1 initialized through `0028`; UI build and all standard local gates passed.
 
 ## In progress
 
@@ -44,12 +45,13 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Course/schedule behavior is a foundation, not complete: add automated database/API tests, corrections, exception paths, legacy reconciliation, and robust package assignment rules.
 - Profiles aggregate current facts including wishlists but do not yet support supplemental/editable personal fields, parent contact data, pagination, or profile-specific automated API tests.
 - Full automated API integration coverage for multi-write transaction rollback and role/object authorization around all new domain events remains missing; events currently have no public read route.
+- Onboarding remains a small first chapter: no spotlight targets, safe practice adapter, automatic action progression, full teacher/admin lesson coverage, tutorial center, or accessibility/focus-restoration acceptance yet. Pause choice is browser-tab scoped; step progress is server-persisted.
 - Finish Chinese copy and accessibility checks for device detail/command and remaining TECH pages.
 - Observe CI if checks appear after later pushes; no checks were reported immediately after creating PR #11.
 
 ## Not started
 
-- Onboarding engine and isolated practice environment.
+- Complete onboarding chapters and isolated practice environment (only guide engine v1 slice implemented).
 - Broader incentive/attendance outcome analysis, unified business metrics, experiments, operational insights, and measurable user/data/product flywheel loops.
 - Full teacher/admin workflows, production/fulfillment improvements, migration import/export and rollback drills, and end-to-end scenarios A–N.
 - Full viewport matrix (390×844, 768×1024, 1024×768, 1280×800, 1440×900) and human usability study.
