@@ -8,8 +8,8 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
 - Current code HEAD: `041a98c Handle concurrent attendance correction conflicts` (this document records the checkpoint).
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest functional milestone: `041a98c Handle concurrent attendance correction conflicts`; awaiting the documentation checkpoint push.
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; no CI checks were reported after the latest push. PR body includes profile, follow-up, event, wishlist, incentive analysis, and store-scope work.
+- Latest pushed functional milestone: `041a98c Handle concurrent attendance correction conflicts` (documented in `91e70d1 Record attendance correction concurrency verification`).
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft at latest pushed HEAD `91e70d1`; no CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, and attendance-correction concurrency evidence.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
