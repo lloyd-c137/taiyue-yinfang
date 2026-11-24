@@ -211,4 +211,19 @@ exports = [item for item in audit['items'] if item['action'] == 'data.export']
 check(any(item['entityType'] == 'analytics' and 'rowCount' in json.loads(item['detail']) for item in exports) and
       any(item['entityType'] == 'print_tasks' and 'rowCount' in json.loads(item['detail']) for item in exports),
       'both successful export types leave minimal audit records')
+
+next_class, _ = ok('POST', '/admin/classes', {'name': '换班后集成班'}, admin)
+ok('PATCH', f"/admin/accounts/{student['id']}", {'classIds': [next_class['id']]}, admin)
+ok('PATCH', f"/admin/accounts/{teacher['id']}", {'classIds': [next_class['id']]}, admin)
+student_record, _ = ok('GET', f"/admin/profiles/students/{student['id']}", token=admin)
+teacher_record, _ = ok('GET', f"/admin/profiles/teachers/{teacher['id']}", token=admin)
+teacher_profile_status, _, _, _ = call('GET', f"/admin/profiles/students/{student['id']}", token=teacher_token)
+check(any(item['id'] == next_class['id'] for item in student_record['classes']) and
+      any(item['classId'] == klass['id'] and item['untilAt'] for item in student_record['memberships']) and
+      any(item['classId'] == klass['id'] and item['className'] == '课时集成班' for item in student_record['attendance']),
+      'class transfer preserves historic membership and lesson snapshot on the student profile')
+check(any(item['id'] == next_class['id'] for item in teacher_record['classes']) and
+      any(item['classId'] == klass['id'] and item['untilAt'] for item in teacher_record['history']) and
+      teacher_profile_status == 403,
+      'teacher profile retains historical class ownership while teachers remain denied from full profiles')
 print('PASS isolated D1 migration chain and Worker API flow through course consumption')
