@@ -161,7 +161,7 @@ schedule.post('/teacher/sessions/:id/attendance', requireAuth(), requireRole('TE
 
 schedule.post('/teacher/sessions/:id/close', requireAuth(), requireRole('TEACHER'), async (c) => {
   const actor = c.get('actor'), db = c.env.DB, sessionId = c.req.param('id');
-  const session = await one<any>(db, 'SELECT id,class_id,status,starts_at,store_id FROM lesson_sessions WHERE id=? AND store_id=?', sessionId, actor.storeId);
+  const session = await one<any>(db, 'SELECT id,class_id,status,starts_at,updated_at,store_id FROM lesson_sessions WHERE id=? AND store_id=?', sessionId, actor.storeId);
   if (!session) throw bad('找不到这节课', 'LESSON_NOT_FOUND');
   if (Date.parse(session.starts_at) > Date.now()) throw conflict('课程开始后才能结束');
   if (session.status === 'CANCELLED') throw conflict('已取消的课程不能结束');
@@ -169,13 +169,22 @@ schedule.post('/teacher/sessions/:id/close', requireAuth(), requireRole('TEACHER
   if (!roster.length) throw conflict('课堂名单为空，无法结束');
   if (roster.some((row) => row.attendance_status === 'UNCONFIRMED')) throw conflict('请先确认每位学生的到课状态');
   await assertTeacherSession(db, actor, session, roster.map((row) => row.student_id));
+  if (session.status === 'COMPLETED') return c.json(await completedSessionResult(db, actor.storeId, session.updated_at, sessionId, roster));
   const timestamp = now();
-  await db.batch([
-    db.prepare("UPDATE lesson_sessions SET status='COMPLETED',updated_at=? WHERE id=? AND status IN ('SCHEDULED','IN_PROGRESS')").bind(timestamp, sessionId),
-    auditStmt(db, actor.id, 'lesson_session.completed', 'lesson_session', sessionId, { rosterSize: roster.length }),
-    domainEventStmt(db, { actor, type: 'attendance.session.completed', entityType: 'lesson_session', entityId: sessionId, occurredAt: timestamp,
-      correlationId: c.get('requestId'), payload: { rosterSize: roster.length } }),
-  ]);
+  try {
+    await db.batch([
+      db.prepare("UPDATE lesson_sessions SET status='COMPLETED',updated_at=? WHERE id=? AND status IN ('SCHEDULED','IN_PROGRESS')").bind(timestamp, sessionId),
+      db.prepare('INSERT INTO guard_fail (x) SELECT 0 WHERE changes() = 0'),
+      auditStmt(db, actor.id, 'lesson_session.completed', 'lesson_session', sessionId, { rosterSize: roster.length }),
+      domainEventStmt(db, { actor, type: 'attendance.session.completed', entityType: 'lesson_session', entityId: sessionId, occurredAt: timestamp,
+        correlationId: c.get('requestId'), payload: { rosterSize: roster.length } }),
+    ]);
+  } catch (error) {
+    if (!/x = 1/.test(String((error as any)?.message ?? error))) throw error;
+    const latest = await one<any>(db, 'SELECT status,updated_at FROM lesson_sessions WHERE id=? AND store_id=?', sessionId, actor.storeId);
+    if (latest?.status === 'COMPLETED') return c.json(await completedSessionResult(db, actor.storeId, latest.updated_at, sessionId, roster));
+    throw conflict('课堂状态已变化，请刷新后重试', 'STALE_LESSON');
+  }
   const creditResults: Array<{ studentId: string; status: string; packageId?: string }> = [];
   for (const student of roster.filter((r) => ['PRESENT', 'MAKEUP'].includes(r.attendance_status))) {
     const packages = await all<any>(db, `SELECT p.id,p.version,p.valid_from,p.expires_at,p.status,COALESCE(SUM(l.credits_delta),0) AS balance
@@ -195,6 +204,14 @@ schedule.post('/teacher/sessions/:id/close', requireAuth(), requireRole('TEACHER
   }
   return c.json({ ok: true, completedAt: timestamp, creditResults });
 });
+
+async function completedSessionResult(db: D1Database, storeId: string, completedAt: string, sessionId: string, roster: any[]) {
+  const consumed = await all<any>(db, `SELECT student_id AS studentId,package_id AS packageId FROM course_credit_ledger
+    WHERE store_id=? AND kind='CONSUME' AND reference_type='lesson_session' AND reference_id=?`, storeId, sessionId);
+  const byStudent = new Map(consumed.map((row) => [row.studentId, row.packageId]));
+  return { ok: true, alreadyCompleted: true, completedAt, creditResults: roster.filter((row) => ['PRESENT','MAKEUP'].includes(row.attendance_status))
+    .map((row) => ({ studentId: row.student_id, status: byStudent.has(row.student_id) ? 'ALREADY_RECORDED' : 'NO_VALID_CREDITS', packageId: byStudent.get(row.student_id) })) };
+}
 
 export function localDayUtc(at: Date, timezone: string) {
   const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' });

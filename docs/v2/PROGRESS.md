@@ -7,7 +7,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest pushed milestone: `1945337 Measure follow-on wishlist redemptions`.
+- Latest pushed milestone: `1945337 Measure follow-on wishlist redemptions`; pending local close-idempotency fix and evidence update.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; latest recorded state was `MERGEABLE` / `CLEAN`; no checks were reported. PR body includes profile, follow-up, event, wishlist, and incentive-analysis work.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
@@ -36,6 +36,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Added `0028_student_wishlists.sql` and teacher/admin-scoped APIs to add/remove catalog favorites and select/clear one current goal. Prices and point gaps use the current catalog pricing rule and actual available wallet balance. Wishlist domain events use minimal model identifiers. The admin student profile now lists active favorites/goal and adds them to the timeline.
 - Local teacher browser flow passed add favorite → select goal → clear goal → remove favorite, then add/goal again; UI showed the actual 30-point price and 30-point gap from a synthetic 0-point wallet. Admin profile timeline showed the chosen target. Screenshot `output/playwright/v2-wishlist-teacher.png`; current worker console had 0 errors. Fresh isolated D1 chain passed through `0028`.
 - Admin shop analytics now counts current-period favorites, distinct students, later matching same-student/same-work redemptions within the selected window, and current active favorite/goal totals. It labels fewer than 10 selections as insufficient and explicitly says redemption is not attendance improvement or causal proof. Local browser verified synthetic values and zero console errors; screenshot `output/playwright/v2-wishlist-analytics.png`.
+- Repeated close of an already completed classroom now returns its existing credit-consumption result without another completion audit/event. A synthetic local API retry returned `alreadyCompleted: true` and `ALREADY_RECORDED`; the full typecheck, shared/API tests (7 + 6), build, i18n check, and `git diff --check` passed.
 
 ## In progress
 
