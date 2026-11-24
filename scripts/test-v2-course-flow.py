@@ -199,6 +199,23 @@ makeup_balance = next(item['balance'] for item in makeup_profile['packages'] if 
 check(makeup_result['status'] == 'CONSUMED' and makeup_balance == 1,
       'makeup attendance consumes one valid credit and leaves the ordinary correction history intact')
 
+insufficient_refund_status, insufficient_refund, _, _ = call('POST', f"/admin/courses/packages/{package['id']}/entries", {
+    'kind': 'REFUND', 'creditsDelta': -2, 'amountCents': 6000, 'reason': '余额不足退款测试',
+}, admin, {'idempotency-key': f'course-refund-{suffix}-too-many'})
+check(insufficient_refund_status == 422 and insufficient_refund['code'] == 'INSUFFICIENT_COURSE_CREDITS',
+      'refund cannot remove more course credits than the authoritative package balance')
+refund_body = {'kind': 'REFUND', 'creditsDelta': -1, 'amountCents': 6000, 'reason': '剩余课时退款测试'}
+refund_key = {'idempotency-key': f'course-refund-{suffix}-remaining'}
+refund_status, refund, _, _ = call('POST', f"/admin/courses/packages/{package['id']}/entries", refund_body, admin, refund_key)
+refund_retry_status, refund_retry, _, _ = call('POST', f"/admin/courses/packages/{package['id']}/entries", refund_body, admin, refund_key)
+refunded_profile, _ = ok('GET', f"/admin/courses/students/{student['id']}", token=admin)
+refunded_package = next(item for item in refunded_profile['packages'] if item['id'] == package['id'])
+refund_rows = [item for item in refunded_profile['ledger'] if item['packageId'] == package['id'] and item['kind'] == 'REFUND']
+check(refund_status == 201 and refund_retry_status == 201 and refund_retry['id'] == refund['id'] and
+      len(refund_rows) == 1 and refund_rows[0]['creditsDelta'] == -1 and refund_rows[0]['amountCents'] == 6000 and
+      refunded_package['balance'] == 0 and refunded_package['status'] == 'REFUNDED',
+      'refund retry replays one ledger entry and reconciles the package to zero/refunded')
+
 unfunded, _ = ok('POST', '/admin/accounts', {
     'login': f'unfunded-{suffix}', 'displayName': '无课时集成学生', 'role': 'STUDENT', 'classIds': [klass['id']],
 }, admin)
