@@ -4,53 +4,50 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 ## Current state
 
-- Goal: improve effective lesson consumption via real attendance/package operations, teacher efficiency, incentives, and data-driven operational learning. See [GOAL.md](GOAL.md).
-- Git branch: `feat/taiyue-v2-platform` in `/private/tmp/taiyue-v2`.
+- Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
+- Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Current HEAD: `85c58aa` phase-0 integration commit on `feat/taiyue-v2-platform`; current verified milestone remains uncommitted pending final review. Existing original worktree `/Users/mac/Developing/taiyue-yinfang` still has prior uncommitted work untouched.
+- Latest code milestone: `9ff6cfc Build V2 course and attendance foundation`.
+- Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
 
-- Fetched origin and inspected branch/PR inventory. PR #5 is open and reported conflicting; PR #2 and PR #1 are also open; PR #6–#10 are merged.
-- Created isolated V2 worktree from latest main.
-- Merged PR #5 into V2 and resolved conflicts by retaining main's analytics and teacher-only product boundaries while including the tech API and both retention jobs.
-- `pnpm typecheck`, `pnpm test` (7 shared, 5 API), `pnpm build`, and `pnpm i18n:check` pass after the current course/schedule/classroom, TECH security, and Chinese UI changes.
-- Gateway tests: 38 passed in isolated `uv` environment after declaring `scipy`, `networkx`, and `lxml` dependencies.
-- Re-sequenced PR #5 unpublished migrations after main's releases (`0014`–`0023`); clean D1 install and simulated V1.2 upgrade both applied through `0025` successfully. No shared/production D1 was used.
-- Phase-0 integration and V2 continuity documents committed as `85c58aa`.
-- Language controls are removed. Admin, teacher, and the TECH overview/data explorer surfaces edited in this milestone use Chinese; some technical device routes still need a full copy/accessibility review.
-- Phase-0 integration and V2 continuity documents committed as `85c58aa`.
-- Isolated browser evidence: course package create/pause/resume/adjust; admin schedule rules and timezone; teacher 390×844 classroom attendance save and close. Screenshots under `output/playwright/`.
-- Synthetic API smoke: administrator creates class/package/schedule, generates a roster; teacher records attendance and closes class; exactly one credit consumed and retry does not double consume. Partial refund/reversal and over-refund guard also passed local DB smoke.
-- Synthetic TECH_OWNER API smoke confirms business profile, finance, audit, model, and file data endpoints are unavailable; schema is limited to technical collections; overview/log responses exclude user counts and actor context.
+- Audited remote branches and PRs. PR #5 remains open/conflicting and its code is integrated for review; PR #1 and #2 remain separate; PR #6–#10 are merged.
+- Created isolated V2 branch and recorded durable product, architecture, migration, data, acceptance, and progress documents.
+- Re-sequenced PR #5's unpublished migrations to `0014`–`0023`; added course/credit `0024` and scheduling/attendance `0025`.
+- Clean local D1 initialization and simulated V1.2-to-V2 upgrade both applied migrations through `0025`. No shared or production D1 was modified.
+- Added admin enrollment/course package APIs and UI, immutable credit ledger, idempotent consumption, refund cap and reversal, package pause/status, and audit history.
+- Added store-timezone weekly schedule generation, roster snapshots, teacher today's sessions, attendance correction history, and classroom close with idempotent credit consumption for PRESENT/MAKEUP only.
+- Added teacher classroom UI and admin schedule/package pages.
+- Restricted TECH_OWNER schema/data routes to technical collections and added store-scoped device access; representative business-data denials passed synthetic API smoke.
+- Removed the visible language selector and localized the TECH navigation, overview, and data explorer surfaces touched in this milestone.
+- Local browser acceptance: course package create/pause/resume/adjust; admin schedule and timezone; teacher attendance save/close at 390×844; TECH overview/data copy. Evidence: `output/playwright/*.png`.
+- Synthetic local API smoke: schedule and roster creation, teacher attendance, one credit consumed, duplicate close did not double consume; refund/reversal and over-refund guard passed.
+- Quality gates: `pnpm typecheck`, `pnpm test` (7 shared + 5 API), `pnpm build`, `pnpm i18n:check`; Gateway pytest 38/38.
 
 ## In progress
 
-- Continue PR #5 security review: representative store scoping and TECH_OWNER denial smoke passed; complete object/field, WebSocket, export, cache, and file-access audit remains.
-- V2 domain implementation is partial: course package/ledger and scheduling/attendance/close-consume foundation implemented; broader correction paths, package API tests, exception handling, and legacy reconciliation remain.
-- TECH navigation is Chinese; device detail/command and unconfigured routes still have English text needing localization review.
+- PR #5 security audit: store-scoped representative routes and TECH_OWNER business-data denials passed. Object/field access, WebSocket, export, cache, and file access still need complete audit and automated tests.
+- Course/schedule behavior is a foundation, not complete: add automated database/API tests, corrections, exception paths, legacy reconciliation, and robust package assignment rules.
+- Finish Chinese copy and accessibility checks for device detail/command and remaining TECH pages.
+- Complete first Draft PR preparation, push, and CI observation after reviewing the integrated changes.
 
 ## Not started
 
-- Dynamic student/teacher profiles, admin follow-up, onboarding, unified business metrics, incentives/wishlists, and business-data flywheels.
-- Complete production/fulfillment improvements, broader migration import/export and rollback drills, and end-to-end regression suite.
-- Full responsive matrix and human usability validation.
-- Draft PR and CI observation after milestone commits.
-- Class membership history records V2 account assignments; legacy membership start dates are unknown and were not reconstructed.
-- TECH_OWNER data explorer and device routes are being restricted to store-scoped technical/device fields; denial tests and complete route audit remain.
-- Student/teacher profiles, admin follow-up, onboarding, unified metrics, and operational flywheels are not started.
-- Student/teacher profiles, admin follow-up, onboarding, metrics contracts, business/data flywheels.
-- V2-specific end-to-end and permission tests.
+- Dynamic student/teacher profiles, follow-up workflows, onboarding engine and isolated practice environment.
+- Wishlists/incentives, unified business metrics, experiments, operational insights, and measurable user/data/product flywheel loops.
+- Full teacher/admin workflows, production/fulfillment improvements, migration import/export and rollback drills, and end-to-end scenarios A–N.
+- Full viewport matrix (390×844, 768×1024, 1024×768, 1280×800, 1440×900) and human usability study.
 
-## Blockers / boundaries
+## Blockers and boundaries
 
-- Physical P2S write/start operations require onsite authorization; no such operation is part of this work.
-- Production database migrations/deployment are not authorized.
-- Real-user lesson-consumption outcomes require operation in the institution and cannot be proved by local tests.
+- Physical P2S write/start requires onsite authorization; no such operation was performed.
+- Production deployment and production database migration are outside authorization and remain untested.
+- Real user outcomes and any actual improvement in lesson consumption require operational measurement and cannot be proven locally.
 
-## Next concrete actions
+## Next actions
 
-1. Complete TECH route/object scope and authorization tests; inspect local browser after Chinese TECH edits.
-2. Add automated course ledger/schedule integration tests and exercise correction, missing credit, refunds, and retries.
-3. Continue profiles, follow-up, onboarding, incentives, metrics, production/fulfillment, and measurable flywheel loops.
-4. Extend browser viewport matrix and record exact acceptance evidence; then commit and open/update a Draft PR when the next coherent milestone is ready.
+1. Finish security route/object-scope review and automated permission tests.
+2. Add automated package-ledger and schedule/attendance database/API tests, including concurrency, retry, corrections, and no-credit cases.
+3. Implement profile/follow-up and core onboarding, then incentives and at least one real operational insight/action/feedback loop.
+4. Expand browser matrix and acceptance evidence; push the isolated branch and create/update a Draft PR without merging or deploying.
