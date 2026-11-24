@@ -3,7 +3,7 @@ import { EventsReq } from '@taiyue/shared';
 import { Env, Actor, all, one, stmt, now, id, getSettings, storeTz, tzOffsetMinutes, storeDate } from '../lib/core';
 import { requireAuth, requireRole } from '../lib/auth';
 import { itemLabel, TaskRow } from '../services/tasks';
-import { lessonMetricRates } from '../services/lesson-metrics';
+import { lessonMetricRates, summarizeTeacherEfficiency } from '../services/lesson-metrics';
 
 /**
  * 数据与埋点。
@@ -78,6 +78,25 @@ analytics.get('/admin/analytics/lessons', async (c) => {
       creditCoverageRate: '已有消课结果中，实际扣课的课次 ÷（实际扣课 + 无有效课时）；只统计到课/补课。',
       source: 'lesson_sessions、lesson_roster、lesson_credit_outcomes 与课时账本；排除旧积分推算课堂。',
     } });
+});
+
+analytics.get('/admin/analytics/teacher-efficiency', async (c) => {
+  const actor = c.get('actor'), db = c.env.DB, q = c.req.query();
+  const days = q.days == null ? 30 : Number(q.days);
+  if (![7, 30, 90].includes(days)) return c.json({ code: 'INVALID_RANGE', message: '时间范围只能选近 7、30 或 90 天' }, 400);
+  const from = new Date(Date.now() - days * 86400_000).toISOString();
+  const rows = await all<any>(db, `SELECT session_id AS flowId,
+      MAX(CASE WHEN name='classroom_completed' THEN CAST(json_extract(props_json,'$.durationSeconds') AS REAL) END) AS durationSeconds,
+      MAX(CASE WHEN name IN ('classroom_open','classroom_completed') THEN CAST(json_extract(props_json,'$.rosterSize') AS REAL) END) AS rosterSize,
+      MAX(name='classroom_failed') AS failed
+    FROM events WHERE store_id=? AND role='TEACHER' AND created_at>=?
+      AND name IN ('classroom_open','classroom_completed','classroom_failed') AND session_id IS NOT NULL
+    GROUP BY session_id HAVING MAX(name='classroom_open')=1`, actor.storeId, from);
+  const metrics = summarizeTeacherEfficiency(rows.map((row) => ({ durationSeconds: row.durationSeconds == null ? null : Number(row.durationSeconds),
+    rosterSize: row.rosterSize == null ? null : Number(row.rosterSize), failed: !!row.failed })));
+  const timezone = await storeTz(db, actor.storeId);
+  return c.json({ window: { days, from, to: new Date().toISOString(), timezone }, metrics,
+    note: '基于课堂页面开始/结束的浏览器计时，受暂停和设备时间影响；样本描述流程，不用于评价教师，也不证明改进因果。10 次以下样本不足。' });
 });
 
 // ---------- 上课：每个学生上次 / 这次 / 间隔 ----------

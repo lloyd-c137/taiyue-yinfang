@@ -87,7 +87,7 @@ export const SettingsReq = z.object({
 });
 
 /** 埋点（前端批量上报） */
-export const TRACK_EVENTS = ['shop_open', 'shop_filter', 'shop_search', 'shop_more', 'model_pick', 'base_step', 'base_choice', 'confirm_view', 'redeem_submit', 'redeem_fail', 'flow_back'] as const;
+export const TRACK_EVENTS = ['shop_open', 'shop_filter', 'shop_search', 'shop_more', 'model_pick', 'base_step', 'base_choice', 'confirm_view', 'redeem_submit', 'redeem_fail', 'flow_back', 'classroom_open', 'classroom_attendance_saved', 'classroom_completed', 'classroom_failed'] as const;
 export const EventsReq = z.object({
   events: z.array(z.object({
     name: z.enum(TRACK_EVENTS),

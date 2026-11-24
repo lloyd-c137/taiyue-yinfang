@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { localDayUtc, localTimeUtc } from '../src/routes/schedule';
-import { lessonMetricRates } from '../src/services/lesson-metrics';
+import { lessonMetricRates, summarizeTeacherEfficiency } from '../src/services/lesson-metrics';
 
 describe('store-local schedule time conversion', () => {
   it('uses the configured store timezone to find the local calendar day', () => {
@@ -27,5 +27,14 @@ describe('authoritative lesson metrics', () => {
     expect(rates.attendanceRate).toBe(0.75);
     expect(rates.creditCoverageRate).toBe(2 / 3);
     expect(lessonMetricRates({ completedSessions: 0, present: 0, makeup: 0, absent: 0, excused: 0, consumedCredits: 0, noValidCredits: 0, pendingCreditOutcomes: 0 }).attendanceRate).toBeNull();
+  });
+
+  it('summarizes classroom timings without treating empty or failed flows as completed', () => {
+    expect(summarizeTeacherEfficiency([
+      { durationSeconds: 20, rosterSize: 5, failed: false },
+      { durationSeconds: 40, rosterSize: 10, failed: true },
+      { durationSeconds: null, rosterSize: 8, failed: false },
+    ])).toEqual({ startedFlows: 3, completedFlows: 2, failedFlows: 1, completionRate: 2 / 3, failureRate: 1 / 3, medianDurationSeconds: 30, averageRosterSize: 7.5 });
+    expect(summarizeTeacherEfficiency([]).medianDurationSeconds).toBeNull();
   });
 });

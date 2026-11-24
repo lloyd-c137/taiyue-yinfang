@@ -147,6 +147,7 @@ function ClassesData() {
   const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
   const q = useQuery({ queryKey: ['an-students', cls], queryFn: () => api<any>(`/admin/analytics/students${cls ? `?classId=${cls}` : ''}`) });
   const lessons = useQuery({ queryKey: ['lesson-metrics', days, cls], queryFn: () => api<any>(`/admin/analytics/lessons?days=${days}${cls ? `&classId=${encodeURIComponent(cls)}` : ''}`) });
+  const teacherEfficiency = useQuery({ queryKey: ['teacher-efficiency', days], queryFn: () => api<any>(`/admin/analytics/teacher-efficiency?days=${days}`) });
   if (!q.data) return <Loading />;
   const d = q.data, s = d.summary;
   const k = kw.trim().toLowerCase();
@@ -166,6 +167,17 @@ function ClassesData() {
           <p className="note">{lessons.data.definitions.creditCoverageRate} 时间范围：近 {days} 天 · {lessons.data.window.timezone}。这些指标描述记录完整度与课堂事实，不代表教师质量。</p>
           {lessons.data.counts.pendingCreditOutcomes > 0 && <p className="err" role="status">有到课记录尚无扣课结果，请检查课时账本。</p>}
         </>}
+        <div style={{ borderTop: '1px solid #eee', paddingTop: 12 }}><h3 className="sec">老师课堂操作</h3>
+          {teacherEfficiency.isLoading ? <Loading /> : teacherEfficiency.isError ? <p className="err" role="alert">课堂操作数据暂时无法读取。</p> : teacherEfficiency.data && <>
+            <Kpis items={[
+              ['课堂流程开始', `${teacherEfficiency.data.metrics.startedFlows} 次`],
+              ['完成记录', `${teacherEfficiency.data.metrics.completedFlows} 次`, teacherEfficiency.data.metrics.completionRate == null ? '暂无数据' : `完成 ${Math.round(teacherEfficiency.data.metrics.completionRate * 100)}%`],
+              ['中位用时', teacherEfficiency.data.metrics.medianDurationSeconds == null ? '暂无数据' : `${teacherEfficiency.data.metrics.medianDurationSeconds} 秒`],
+              ['曾遇失败', `${teacherEfficiency.data.metrics.failedFlows} 次`],
+            ]} />
+            <p className="note">{teacherEfficiency.data.note}</p>
+          </>}
+        </div>
       </section>
       <p className="note" style={{ fontSize: 15 }}>历史参考：「上课」按 V1.2 积分流水推算：学生当天被老师加过或扣过分就记一次；撤回的不算。它不是 V2 实际到课或消课数据。</p>
       <Kpis items={[

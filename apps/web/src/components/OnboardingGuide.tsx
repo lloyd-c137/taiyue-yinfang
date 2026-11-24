@@ -28,12 +28,13 @@ export function OnboardingGuide({ me }: { me: Me }) {
   const done = new Map((progress.data?.steps ?? []).map((row) => [row.stepId, row.status]));
   const completedCount = steps.filter((step) => done.get(step.id) === 'COMPLETED').length;
   const next = steps.find((step) => !done.has(step.id));
+  const launcher = { ...launcherStyle, bottom: me.role === 'TEACHER' ? 'calc(82px + env(safe-area-inset-bottom))' : '18px' };
   useEffect(() => { if (!open) return; panel.current?.focus(); const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, [open]);
   useEffect(() => { try { sessionStorage.setItem(pauseKey, paused ? '1' : '0'); } catch { /* in-memory preference remains available */ } }, [paused, pauseKey]);
   const togglePause = () => setPaused((value) => !value);
-  if (paused) return <button type="button" onClick={() => { setPaused(false); setOpen(true); }} style={launcherStyle}>继续学习引导 · {completedCount}/{steps.length}</button>;
+  if (paused) return <button type="button" className={me.role === 'ADMIN' ? 'onboarding-launcher onboarding-launcher-admin' : 'onboarding-launcher'} onClick={() => { setPaused(false); setOpen(true); }} style={launcher}>继续学习引导 · {completedCount}/{steps.length}</button>;
   return <>
-    <button type="button" aria-expanded={open} aria-controls="onboarding-guide" onClick={() => setOpen((value) => !value)} style={launcherStyle}>新手引导 · {completedCount}/{steps.length}</button>
+    <button type="button" className={me.role === 'ADMIN' ? 'onboarding-launcher onboarding-launcher-admin' : 'onboarding-launcher'} aria-expanded={open} aria-controls="onboarding-guide" onClick={() => setOpen((value) => !value)} style={launcher}>新手引导 · {completedCount}/{steps.length}</button>
     {open && <>
       <button aria-label="关闭新手引导" onClick={() => setOpen(false)} style={scrimStyle} />
       <aside id="onboarding-guide" ref={panel} tabIndex={-1} aria-label="新手引导" style={panelStyle}>
