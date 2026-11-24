@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { GrantReq, AccountCreateReq, AccountPatchReq } from '@taiyue/shared';
 import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, unprocessable, auditStmt, notifyStmt, getSettings, storeDate, storeTz } from '../lib/core';
-import { requireAuth, requireRole, teacherStudentIds, assertCanActOnStudent, revokeUserSessions } from '../lib/auth';
+import { requireAuth, requireRole, teacherStudentSubquery, assertCanActOnStudent, revokeUserSessions } from '../lib/auth';
 import { hashPassword, tempPassword } from '../lib/crypto';
 import { pinyinInitials } from '../lib/pinyin';
 import { ledgerStmts, reversiblePointLedger, runBatch } from '../services/ledger';
@@ -22,11 +22,11 @@ people.get('/students', requireRole('TEACHER', 'ADMIN'), async (c) => {
   let sql = `SELECT u.id, u.login, u.display_name AS name, u.pinyin_initials AS py, w.balance - w.held AS available, w.held,
       (SELECT GROUP_CONCAT(cl.name, '、') FROM class_members cm JOIN classes cl ON cl.id=cm.class_id WHERE cm.user_id=u.id AND cm.member_role='STUDENT' AND cl.store_id=u.store_id) AS classes
     FROM users u JOIN wallets w ON w.user_id=u.id WHERE u.store_id=? AND u.role='STUDENT' AND u.status='ACTIVE'`;
+  if (a.role === 'TEACHER') { sql += ` AND u.id IN (${teacherStudentSubquery})`; args.push(a.id); }
   if (classId) { sql += ` AND u.id IN (SELECT m.user_id FROM class_members m JOIN classes cl ON cl.id=m.class_id WHERE m.class_id=? AND m.member_role='STUDENT' AND cl.store_id=u.store_id)`; args.push(classId); }
   if (q) { sql += ' AND (u.display_name LIKE ? OR lower(u.login) LIKE ? OR u.pinyin_initials LIKE ?)'; args.push(`%${q}%`, `%${q}%`, `${q}%`); }
   sql += ' ORDER BY u.display_name LIMIT 200';
-  let rows = await all<any>(c.env.DB, sql, ...args);
-  if (a.role === 'TEACHER') { const mine = await teacherStudentIds(c.env.DB, a.id); rows = rows.filter((r) => mine.has(r.id)); }
+  const rows = await all<any>(c.env.DB, sql, ...args);
   return c.json({ items: rows });
 });
 

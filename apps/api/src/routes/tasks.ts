@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { TaskCreateReq, CancelReq, IssueReq, PickupConfirmReq, ISSUE_TYPES } from '@taiyue/shared';
 import { Env, Actor, one, all, stmt, now, id, bad, forbidden, unprocessable, auditStmt, getSettings } from '../lib/core';
 import { requireAuth, requireRole, teacherStudentIds, assertCanActOnStudent } from '../lib/auth';
-import { createTask, loadTask, presentTask, cancelTask, transition, adminNotifyStmts, TaskRow } from '../services/tasks';
+import { buildTaskListQuery, createTask, loadTask, presentTask, cancelTask, transition, adminNotifyStmts, TaskRow } from '../services/tasks';
 import { invalidate, kick } from '../lib/hub';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
@@ -37,15 +37,8 @@ tasks.post('/tasks', async (c) => {
 tasks.get('/tasks', async (c) => {
   const a = c.get('actor');
   const q = c.req.query();
-  const args: unknown[] = [a.storeId];
-  let sql = `SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id AND u.store_id=t.store_id WHERE t.store_id=?`;
-  if (q.studentId) { sql += ' AND t.student_id=?'; args.push(q.studentId); }
-  if (q.status) { const ss = q.status.split(','); sql += ` AND t.status IN (${ss.map(() => '?').join(',')})`; args.push(...ss); }
-  if (q.q) { sql += ' AND (t.task_no LIKE ? OR u.display_name LIKE ? OR u.pinyin_initials LIKE ?)'; args.push(`%${q.q}%`, `%${q.q}%`, `${q.q.toLowerCase()}%`); }
-  if (q.cancelRequested) sql += ' AND t.cancel_requested_at IS NOT NULL';
-  sql += ` ORDER BY CASE t.status WHEN 'COMPLETED' THEN 0 WHEN 'PRINTING' THEN 1 WHEN 'STARTING' THEN 1 WHEN 'PAUSED' THEN 1 ELSE 2 END, t.created_at DESC LIMIT ${Math.min(200, Number(q.limit) || 100)}`;
-  let rows = await all<TaskRow & { student_name: string }>(c.env.DB, sql, ...args);
-  if (a.role === 'TEACHER') { const mine = await teacherStudentIds(c.env.DB, a.id); rows = rows.filter((r) => mine.has(r.student_id)); }
+  const { sql, args } = buildTaskListQuery(a.storeId, a, q);
+  const rows = await all<TaskRow & { student_name: string }>(c.env.DB, sql, ...args);
   return c.json({ items: rows.map((t) => presentTask(t, a.role, { studentName: t.student_name })) });
 });
 

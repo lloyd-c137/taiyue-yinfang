@@ -27,6 +27,11 @@ export const conflict = (msg: string, code = 'CONFLICT', details?: unknown) => n
 export const unprocessable = (msg: string, code = 'UNPROCESSABLE', details?: unknown) => new ApiError(422, code, msg, details);
 export const isGuardFailure = (error: unknown) => /x\s*=\s*1/i.test(String((error as any)?.message ?? error));
 export const idempotencyRecordKey = (method: string, path: string, key: string) => `${method.toUpperCase()}:${path}:${key}`;
+export function boundedListLimit(raw: string | undefined, fallback = 100, maximum = 200) {
+  if (raw == null || raw.trim() === '') return fallback;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? Math.max(1, Math.min(maximum, parsed)) : fallback;
+}
 
 export const now = () => new Date().toISOString();
 

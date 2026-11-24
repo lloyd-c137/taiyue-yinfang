@@ -11,7 +11,8 @@ function fakeDb(visibleStudentIds: string[] = [], adminStudentInStore = true) {
             async all() {
               expect(sql).toContain("s.member_role='STUDENT'");
               expect(sql).toContain("t.member_role='TEACHER'");
-              expect(sql).toContain('student.store_id=teacher.store_id');
+              expect(sql).toContain('JOIN classes c ON c.id=t.class_id AND c.store_id=teacher.store_id');
+              expect(sql).toContain('student.store_id=c.store_id');
               return { results: visibleStudentIds.map((user_id) => ({ user_id })) };
             },
             async first() {

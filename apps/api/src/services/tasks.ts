@@ -1,6 +1,7 @@
 import { nextStatus, TaskEvent, TaskStatus, PricingRule, DEFAULT_RULE, handlePointsFor, basePointsFor, quote, SealDesign, colorById, sealText, FRIENDLY_LABEL, friendlyStatus } from '@taiyue/shared';
-import { Env, one, all, stmt, id, now, conflict, unprocessable, notFound, bad, auditStmt, notifyStmt, storeDate, storeTz, Actor } from '../lib/core';
+import { Env, one, all, stmt, id, now, conflict, unprocessable, notFound, bad, auditStmt, notifyStmt, storeDate, storeTz, Actor, boundedListLimit } from '../lib/core';
 import { ledgerStmts, guard, runBatch } from './ledger';
+import { teacherStudentSubquery } from '../lib/auth';
 
 export interface TaskRow {
   id: string; task_no: string; store_id: string; student_id: string; created_by: string; created_by_role: string;
@@ -10,6 +11,23 @@ export interface TaskRow {
   progress: number; remaining_min: number | null; started_at: string | null; finished_at: string | null; pickup_code: string | null;
   picked_up_at: string | null; picked_up_by: string | null; cancel_requested_at: string | null; failure_code: string | null; failure_detail: string | null;
   resolution: string | null; reprint_of: string | null; revision: number; status_changed_at: string; created_at: string; est_seconds: number | null;
+}
+
+export function buildTaskListQuery(storeId: string, actor: Actor, query: Record<string, string | undefined>) {
+  const args: unknown[] = [storeId];
+  let sql = `SELECT t.*, u.display_name AS student_name FROM print_tasks t
+    JOIN users u ON u.id=t.student_id AND u.store_id=t.store_id WHERE t.store_id=?`;
+  if (actor.role === 'TEACHER') { sql += ` AND t.student_id IN (${teacherStudentSubquery})`; args.push(actor.id); }
+  if (query.studentId) { sql += ' AND t.student_id=?'; args.push(query.studentId); }
+  if (query.status) {
+    const statuses = query.status.split(',').filter(Boolean);
+    if (statuses.length) { sql += ` AND t.status IN (${statuses.map(() => '?').join(',')})`; args.push(...statuses); }
+  }
+  if (query.q) { sql += ' AND (t.task_no LIKE ? OR u.display_name LIKE ? OR u.pinyin_initials LIKE ?)'; args.push(`%${query.q}%`, `%${query.q}%`, `${query.q.toLowerCase()}%`); }
+  if (query.cancelRequested) sql += ' AND t.cancel_requested_at IS NOT NULL';
+  sql += ` ORDER BY CASE t.status WHEN 'COMPLETED' THEN 0 WHEN 'PRINTING' THEN 1 WHEN 'STARTING' THEN 1 WHEN 'PAUSED' THEN 1 ELSE 2 END, t.created_at DESC LIMIT ?`;
+  args.push(boundedListLimit(query.limit));
+  return { sql, args };
 }
 
 export async function currentRule(db: D1Database): Promise<{ version: number; rule: PricingRule }> {
