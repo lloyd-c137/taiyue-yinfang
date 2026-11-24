@@ -8,8 +8,8 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
 - Current code HEAD: `025131f Enforce store scope for class membership views` (this document records the checkpoint).
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest functional milestone: `025131f Enforce store scope for class membership views`; local gates passed and documentation/PR update is in progress.
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; latest pushed HEAD before this milestone was `cf53225`. No CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, and route-scoped idempotency evidence.
+- Latest pushed functional milestone: `025131f Enforce store scope for class membership views` (documented in `9484585 Record class membership scope audit`).
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft at the current branch head; no CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, route-scoped idempotency, and class-membership scope evidence.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
