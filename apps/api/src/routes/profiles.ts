@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { Actor, Env, all, one } from '../lib/core';
+import { Actor, Env, all, one, boundedListLimit, notFound } from '../lib/core';
 import { requireAuth, requireRole } from '../lib/auth';
 import { itemLabel, TaskRow } from '../services/tasks';
 import { currentStoreClasses, membershipHistory, teacherPointHistory } from '../services/profile';
@@ -7,6 +7,57 @@ import { currentStoreClasses, membershipHistory, teacherPointHistory } from '../
 type H = { Bindings: Env; Variables: { actor: Actor } };
 export const profiles = new Hono<H>();
 profiles.use('*', requireAuth(), requireRole('ADMIN'));
+
+export function buildStudentTimelineQuery(storeId: string, studentId: string, limit: number, offset: number) {
+  const source = `
+    SELECT s.starts_at AS at,'ATTENDANCE' AS type,'课堂 · '||r.attendance_status AS label,COALESCE(c.name,s.source) AS detail,s.id AS referenceId
+      FROM lesson_roster r JOIN lesson_sessions s ON s.id=r.lesson_session_id
+      LEFT JOIN classes c ON c.id=r.snapshot_class_id AND c.store_id=s.store_id
+      WHERE r.store_id=? AND r.student_id=?
+    UNION ALL
+    SELECT l.created_at,'POINTS','积分 · '||l.kind,l.reason_text,l.id FROM point_ledger l
+      WHERE l.user_id=? AND EXISTS(SELECT 1 FROM users u WHERE u.id=l.user_id AND u.store_id=?)
+    UNION ALL
+    SELECT l.created_at,'COURSE_CREDIT','课时 · '||l.kind,
+      CASE WHEN l.reason IS NOT NULL THEN (CASE WHEN l.credits_delta>0 THEN '+' ELSE '' END)||l.credits_delta||' · '||l.reason
+           ELSE (CASE WHEN l.credits_delta>0 THEN '+' ELSE '' END)||l.credits_delta||' · '||p.name END,l.id
+      FROM course_credit_ledger l JOIN course_packages p ON p.id=l.package_id AND p.store_id=l.store_id
+      WHERE l.store_id=? AND l.student_id=?
+    UNION ALL
+    SELECT t.created_at,'ORDER','兑换 · '||t.status,COALESCE(json_extract(t.snapshot_json,'$.handle.title'),'作品'),t.id
+      FROM print_tasks t WHERE t.store_id=? AND t.student_id=?
+    UNION ALL
+    SELECT e.enrolled_at,'ENROLLMENT','报名记录',e.course_type,e.id FROM enrollments e WHERE e.store_id=? AND e.student_id=?`;
+  const wish = `SELECT w.created_at AS at,'WISHLIST' AS type,CASE WHEN w.is_goal=1 THEN '学习心愿目标' ELSE '收藏作品' END AS label,m.title AS detail,w.id AS referenceId
+      FROM student_wishlists w JOIN models m ON m.id=w.model_id WHERE w.store_id=? AND w.student_id=?`;
+  const args = [storeId, studentId, studentId, storeId, storeId, studentId, storeId, studentId, storeId, studentId];
+  const wishArgs = [storeId, studentId];
+  return {
+    listSql: `SELECT at,type,label,detail,referenceId FROM (
+      SELECT * FROM (SELECT * FROM (${source}) ORDER BY at DESC,type,referenceId LIMIT ?)
+      UNION ALL
+      SELECT * FROM (SELECT * FROM (${wish}) ORDER BY at DESC,type,referenceId LIMIT ?)
+    ) ORDER BY at DESC,type,referenceId LIMIT ? OFFSET ?`,
+    countSql: `SELECT (SELECT COUNT(*) FROM (${source})) + (SELECT COUNT(*) FROM (${wish})) AS total`,
+    listArgs: [...args, offset + limit, ...wishArgs, offset + limit, limit, offset],
+    countArgs: [...args, ...wishArgs],
+  };
+}
+
+profiles.get('/students/:id/timeline', async (c) => {
+  const actor = c.get('actor'), db = c.env.DB, studentId = c.req.param('id');
+  if (!await one(db, "SELECT id FROM users WHERE id=? AND store_id=? AND role='STUDENT'", studentId, actor.storeId)) throw notFound('找不到这个学生');
+  const limit = boundedListLimit(c.req.query('limit'), 50, 100);
+  const rawOffset = Number(c.req.query('offset') ?? 0);
+  const offset = Number.isSafeInteger(rawOffset) ? Math.max(0, Math.min(100_000, rawOffset)) : 0;
+  const query = buildStudentTimelineQuery(actor.storeId, studentId, limit, offset);
+  const [items, count] = await Promise.all([
+    all<any>(db, query.listSql, ...query.listArgs),
+    one<{ total: number }>(db, query.countSql, ...query.countArgs),
+  ]);
+  const total = count?.total ?? 0;
+  return c.json({ items, total, limit, offset, hasPrevious: offset > 0, hasMore: offset + items.length < total });
+});
 
 profiles.get('/students/:id', async (c) => {
   const actor = c.get('actor'), db = c.env.DB, studentId = c.req.param('id');
@@ -54,17 +105,9 @@ profiles.get('/students/:id', async (c) => {
     lastSession: sessions[0] ?? null,
   };
   const taskItems = orders.map((task) => ({ id: task.id, taskNo: task.task_no, at: task.created_at, item: itemLabel(task), points: task.points_total, status: task.status, pickedUpAt: task.picked_up_at, failureCode: task.failure_code }));
-  const timeline = [
-    ...attendance.map((x) => ({ at: x.startsAt, type: 'ATTENDANCE', label: `课堂 · ${x.status}`, detail: x.className ?? x.source, referenceId: x.sessionId })),
-    ...points.map((x) => ({ at: x.at, type: 'POINTS', label: `积分 · ${x.kind}`, detail: x.reason, referenceId: x.id })),
-    ...creditLedger.map((x) => ({ at: x.at, type: 'COURSE_CREDIT', label: `课时 · ${x.kind}`, detail: `${x.creditsDelta > 0 ? '+' : ''}${x.creditsDelta} · ${x.reason ?? x.packageName}`, referenceId: x.id })),
-    ...taskItems.map((x) => ({ at: x.at, type: 'ORDER', label: `兑换 · ${x.status}`, detail: x.item, referenceId: x.id })),
-    ...enrollments.map((x) => ({ at: x.enrolledAt, type: 'ENROLLMENT', label: '报名记录', detail: x.courseType, referenceId: x.id })),
-    ...wishlist.map((x) => ({ at: x.selectedAt, type: 'WISHLIST', label: x.isGoal ? '学习心愿目标' : '收藏作品', detail: x.title, referenceId: x.id })),
-  ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 500);
   return c.json({ student, classes, memberships, enrollments, packages, creditLedger, attendance, attendanceSummary,
     points: { balance: wallet?.balance ?? 0, held: wallet?.held ?? 0, available: (wallet?.balance ?? 0) - (wallet?.held ?? 0), ledger: points },
-    orders: taskItems, wishlist: wishlist.map((x) => ({ ...x, isGoal: !!x.isGoal })), timeline });
+    orders: taskItems, wishlist: wishlist.map((x) => ({ ...x, isGoal: !!x.isGoal })) });
 });
 
 profiles.get('/teachers/:id', async (c) => {

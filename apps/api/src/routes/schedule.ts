@@ -330,6 +330,23 @@ async function settleSessionCredits(db: D1Database, actor: Actor, completedAt: s
       outcome = await recordCreditOutcome(db, actor.storeId, sessionId, studentId, consumed.packageId, ledger?.id ?? null, 'CONSUMED', completedAt);
       creditResults.push({ studentId, status: retry || consumed.duplicate || outcome?.status !== 'CONSUMED' ? 'ALREADY_RECORDED' : 'CONSUMED', packageId: consumed.packageId });
     } else {
+      // A concurrent close may have consumed the credit after this request read the package
+      // version/balance. Reconcile the authoritative ledger before persisting NO_VALID_CREDITS.
+      const priorConsume = await one<any>(db, `SELECT l.id,l.package_id AS packageId,
+          EXISTS(SELECT 1 FROM course_credit_ledger r WHERE r.reverses_id=l.id AND r.kind='REVERSAL') AS reversed
+        FROM course_credit_ledger l WHERE l.store_id=? AND l.student_id=? AND l.kind='CONSUME'
+          AND l.reference_type='lesson_session' AND l.reference_id=? ORDER BY l.created_at DESC LIMIT 1`,
+        actor.storeId, studentId, sessionId);
+      if (priorConsume && !priorConsume.reversed) {
+        outcome = await recordCreditOutcome(db, actor.storeId, sessionId, studentId, priorConsume.packageId, priorConsume.id, 'CONSUMED', completedAt);
+        creditResults.push({ studentId, status: 'ALREADY_RECORDED', packageId: priorConsume.packageId });
+        continue;
+      }
+      if (priorConsume?.reversed) {
+        outcome = await recordCreditOutcome(db, actor.storeId, sessionId, studentId, null, null, 'REVERSED', completedAt);
+        creditResults.push({ studentId, status: 'REVERSED' });
+        continue;
+      }
       outcome = await recordCreditOutcome(db, actor.storeId, sessionId, studentId, null, null, 'NO_VALID_CREDITS', completedAt);
       creditResults.push({ studentId, status: outcome?.status === 'CONSUMED' ? 'ALREADY_RECORDED' : 'NO_VALID_CREDITS', packageId: outcome?.packageId ?? undefined });
     }
@@ -337,9 +354,11 @@ async function settleSessionCredits(db: D1Database, actor: Actor, completedAt: s
   return creditResults;
 }
 
-async function recordCreditOutcome(db: D1Database, storeId: string, sessionId: string, studentId: string, packageId: string | null, ledgerId: string | null, status: 'CONSUMED' | 'NO_VALID_CREDITS', resolvedAt: string) {
+async function recordCreditOutcome(db: D1Database, storeId: string, sessionId: string, studentId: string, packageId: string | null, ledgerId: string | null, status: 'CONSUMED' | 'NO_VALID_CREDITS' | 'REVERSED', resolvedAt: string) {
   if (status === 'CONSUMED') await db.prepare(`UPDATE lesson_credit_outcomes SET package_id=?,status='CONSUMED',credit_ledger_id=?,resolved_at=?
     WHERE store_id=? AND lesson_session_id=? AND student_id=? AND status='NO_VALID_CREDITS'`).bind(packageId, ledgerId, resolvedAt, storeId, sessionId, studentId).run();
+  if (status === 'REVERSED') await db.prepare(`UPDATE lesson_credit_outcomes SET package_id=NULL,status='REVERSED',credit_ledger_id=NULL,resolved_at=?
+    WHERE store_id=? AND lesson_session_id=? AND student_id=? AND status='NO_VALID_CREDITS'`).bind(resolvedAt, storeId, sessionId, studentId).run();
   await db.prepare(`INSERT OR IGNORE INTO lesson_credit_outcomes(lesson_session_id,store_id,student_id,package_id,status,credit_ledger_id,resolved_at)
     VALUES(?,?,?,?,?,?,?)`).bind(sessionId, storeId, studentId, packageId, status, ledgerId, resolvedAt).run();
   return one<any>(db, 'SELECT status,package_id AS packageId,credit_ledger_id AS creditLedgerId FROM lesson_credit_outcomes WHERE store_id=? AND lesson_session_id=? AND student_id=?', storeId, sessionId, studentId);

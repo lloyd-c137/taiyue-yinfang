@@ -214,6 +214,8 @@ function ClassesData() {
 
 function StudentTimeline({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ['profile-student', id], queryFn: () => api<any>(`/admin/profiles/students/${id}`) });
+  const [timelineOffset, setTimelineOffset] = useState(0);
+  const timeline = useQuery({ queryKey: ['profile-student-timeline', id, timelineOffset], queryFn: () => api<any>(`/admin/profiles/students/${id}/timeline?limit=50&offset=${timelineOffset}`) });
   const attendanceLabel: Record<string, string> = { UNCONFIRMED: '待确认', PRESENT: '到课', EXCUSED: '请假', ABSENT: '缺课', MAKEUP: '补课', CANCELLED: '取消' };
   return <Modal label="学生动态档案" onClose={onClose}>
     {q.isLoading ? <Loading /> : q.isError ? <div className="card" role="alert" style={{ padding: 16, color: '#B42A22' }}>学生档案暂时无法读取，请稍后重试。</div> : q.data ? <>
@@ -225,7 +227,11 @@ function StudentTimeline({ id, onClose }: { id: string; onClose: () => void }) {
         <section className="col" style={{ gap: 8 }}><b className="big">积分流水</b>{q.data.points.ledger.slice(0, 40).map((p: any) => <div key={p.id} className="card row" style={{ padding: '9px 12px', justifyContent: 'space-between' }}><span>{fmtTime(p.at)} · {p.reason || p.kind}</span><b>{p.amount > 0 ? '+' : ''}{p.amount}</b></div>)}{!q.data.points.ledger.length && <p className="note">还没有积分流水</p>}</section>
         <section className="col" style={{ gap: 8 }}><b className="big">作品心愿 · {q.data.wishlist.length} 件</b>{q.data.wishlist.map((w: any) => <div key={w.id} className="card spread" style={{ padding: '9px 12px' }}><span>{w.title}{w.isGoal ? ' · 当前目标' : ''}</span><span className={`pill ${w.modelStatus === 'LISTED' ? 'p-green' : 'p-gray'}`}>{w.modelStatus === 'LISTED' ? '可兑换' : '暂不可兑换'}</span></div>)}{!q.data.wishlist.length && <p className="note">还没有收藏或心愿目标</p>}</section>
         <section className="col" style={{ gap: 8 }}><b className="big">兑换与交付 · {q.data.orders.length} 笔</b>{q.data.orders.slice(0, 40).map((r: any) => <div key={r.id} className="card col" style={{ padding: '10px 12px', gap: 2 }}><div className="spread"><b>{fmtTime(r.at)}</b><span className="coin"><Coin s={14} />{r.points}</span></div><span style={{ fontSize: 14 }}>{r.item}</span><span className="note" style={{ fontSize: 13 }}>{r.status}{r.pickedUpAt ? ` · 已于 ${fmtTime(r.pickedUpAt)} 交付` : ''}</span></div>)}{!q.data.orders.length && <p className="note">还没有兑换记录</p>}</section>
-        <section className="col" style={{ gap: 8, gridColumn: '1 / -1' }}><b className="big">个人时间线</b>{q.data.timeline.slice(0, 80).map((e: any) => <div key={`${e.type}-${e.referenceId}-${e.at}`} className="spread card" style={{ padding: '8px 12px', gap: 12 }}><span>{e.label}</span><span className="note" style={{ flex: 1 }}>{e.detail}</span><time className="note">{fmtTime(e.at)}</time></div>)}{!q.data.timeline.length && <p className="note">暂无可追溯的业务记录</p>}</section>
+        <section className="col" style={{ gap: 8, gridColumn: '1 / -1' }}><b className="big">个人时间线 · 共 {timeline.data?.total ?? '…'} 条</b>
+          {timeline.isLoading ? <p className="note">正在读取记录…</p> : timeline.isError ? <p className="err" role="alert">时间线暂时无法读取，请重试。</p> : timeline.data?.items.map((e: any) => <div key={`${e.type}-${e.referenceId}-${e.at}`} className="spread card" style={{ padding: '8px 12px', gap: 12 }}><span>{e.label}</span><span className="note" style={{ flex: 1 }}>{e.detail}</span><time className="note">{fmtTime(e.at)}</time></div>)}
+          {!timeline.isLoading && !timeline.isError && !timeline.data?.total && <p className="note">暂无可追溯的业务记录</p>}
+          {!!timeline.data?.total && <div className="row" style={{ justifyContent: 'space-between', marginTop: 4 }}><button className="btn btn-w btn-sm" disabled={!timeline.data.hasPrevious || timeline.isFetching} onClick={() => setTimelineOffset(Math.max(0, timelineOffset - 50))}>上一页</button><span className="note">第 {Math.floor(timelineOffset / 50) + 1} / {Math.max(1, Math.ceil(timeline.data.total / 50))} 页</span><button className="btn btn-w btn-sm" disabled={!timeline.data.hasMore || timeline.isFetching} onClick={() => setTimelineOffset(timelineOffset + 50)}>下一页</button></div>}
+        </section>
       </div>
     </> : null}
   </Modal>;
