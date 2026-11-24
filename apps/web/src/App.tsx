@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './lib/auth';
 import { connectRealtime } from './lib/api';
 import { Loading } from './components/ui';
-import { Login, Mfa, ChangePassword } from './pages/Auth';
+import { Login, ChangePassword } from './pages/Auth';
 import { Account } from './pages/shared/Account';
 import { TaskDetail } from './pages/shared/TaskDetail';
 import { TeacherHome, TeacherPoints, TeacherPrint, Handout, TeacherTasks, TeacherClassroom } from './pages/teacher';
@@ -17,12 +17,11 @@ import { OnboardingGuide } from './components/OnboardingGuide';
 export function App() {
   const { me, loading } = useAuth();
   const loc = useLocation();
-  useEffect(() => { if (!loc.pathname.startsWith('/tech') && me && !me.mfa && !me.mustChangePassword) return connectRealtime(); }, [me?.id, me?.mfa, me?.mustChangePassword, loc.pathname]);
+  useEffect(() => { if (!loc.pathname.startsWith('/tech') && me && !me.mustChangePassword) return connectRealtime(); }, [me?.id, me?.mustChangePassword, loc.pathname]);
   useEffect(() => { window.scrollTo(0, 0); }, [loc.pathname]);
   if (loc.pathname.startsWith('/tech')) return <TechApp />;
   if (loading) return <div className="ty phone"><Loading /></div>;
   if (!me) return <Login />;
-  if (me.mfa) return <Mfa mode={me.mfa} />;
   if (me.mustChangePassword) return <ChangePassword />;
   // 学生不登录（后端也会拒绝），这里只有老师和管理员
   const home = me.role === 'ADMIN' ? '/a' : '/t';

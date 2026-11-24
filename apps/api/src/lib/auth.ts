@@ -8,12 +8,12 @@ export const COOKIE = '__Host-ty_sid';
 const IDLE_MS: Record<Role, number> = { STUDENT: 7 * 86400_000, TEACHER: 7 * 86400_000, ADMIN: 8 * 3600_000 };
 const ABS_MS = 30 * 86400_000;
 
-export async function createSession(c: AppCtx, userId: string, mfaPending: boolean) {
+export async function createSession(c: AppCtx, userId: string) {
   const token = randomToken(32);
   const sid = await sha256Hex(token);
   const t = now();
-  await c.env.DB.prepare('INSERT INTO sessions (id, user_id, mfa_pending, created_at, last_seen_at, expires_at, ip, ua) VALUES (?,?,?,?,?,?,?,?)')
-    .bind(sid, userId, mfaPending ? 1 : 0, t, t, new Date(Date.now() + ABS_MS).toISOString(), c.req.header('cf-connecting-ip') ?? null, (c.req.header('user-agent') ?? '').slice(0, 200)).run();
+  await c.env.DB.prepare('INSERT INTO sessions (id, user_id, mfa_pending, created_at, last_seen_at, expires_at, ip, ua) VALUES (?,?,0,?,?,?,?,?)')
+    .bind(sid, userId, t, t, new Date(Date.now() + ABS_MS).toISOString(), c.req.header('cf-connecting-ip') ?? null, (c.req.header('user-agent') ?? '').slice(0, 200)).run();
   setCookie(c, COOKIE, token, { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: ABS_MS / 1000 });
   return sid;
 }
@@ -27,12 +27,12 @@ export async function endSession(c: AppCtx) {
 export const revokeUserSessions = (db: D1Database, userId: string) =>
   db.prepare('UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').bind(now(), userId);
 
-interface SessionRow { id: string; user_id: string; mfa_pending: number; last_seen_at: string; expires_at: string; role: Role; display_name: string; store_id: string; status: string; must_change_password: number }
+interface SessionRow { id: string; user_id: string; last_seen_at: string; expires_at: string; role: Role; display_name: string; store_id: string; status: string; must_change_password: number }
 
 export async function loadSession(env: Env, token: string | undefined) {
   if (!token) return null;
   const sid = await sha256Hex(token);
-  const s = await one<SessionRow>(env.DB, `SELECT s.id, s.user_id, s.mfa_pending, s.last_seen_at, s.expires_at, u.role, u.display_name, u.store_id, u.status, u.must_change_password
+  const s = await one<SessionRow>(env.DB, `SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, u.role, u.display_name, u.store_id, u.status, u.must_change_password
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id=? AND s.revoked_at IS NULL`, sid);
   // 学生不登录（老师代为兑换），遗留的学生会话一律无效
   if (!s || s.status !== 'ACTIVE' || s.role === 'STUDENT') return null;
@@ -42,12 +42,11 @@ export async function loadSession(env: Env, token: string | undefined) {
   return s;
 }
 
-/** 认证：要求有效会话；完成 MFA；首次登录先改密码（白名单路径除外）。 */
-export function requireAuth(opts: { allowMfaPending?: boolean; allowMustChange?: boolean } = {}): MiddlewareHandler<{ Bindings: Env; Variables: { actor: Actor; requestId: string } }> {
+/** 认证：要求有效会话；首次登录先改密码（白名单路径除外）。 */
+export function requireAuth(opts: { allowMustChange?: boolean } = {}): MiddlewareHandler<{ Bindings: Env; Variables: { actor: Actor; requestId: string } }> {
   return async (c, next) => {
     const s = await loadSession(c.env, getCookie(c, COOKIE));
     if (!s) throw new ApiError(401, 'UNAUTHENTICATED', '请先登录');
-    if (s.mfa_pending && !opts.allowMfaPending) throw new ApiError(401, 'MFA_REQUIRED', '请输入 6 位验证码');
     if (s.must_change_password && !opts.allowMustChange) throw new ApiError(403, 'MUST_CHANGE_PASSWORD', '第一次登录，请先改一个新密码');
     c.set('actor', { id: s.user_id, role: s.role, displayName: s.display_name, storeId: s.store_id, mustChangePassword: !!s.must_change_password, sessionId: s.id });
     await next();

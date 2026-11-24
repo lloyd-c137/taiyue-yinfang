@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { MODEL_CATEGORIES } from './domain';
 
 export const LoginReq = z.object({ login: z.string().trim().min(1).max(64), password: z.string().min(1).max(200) });
-export const MfaReq = z.object({ code: z.string().regex(/^\d{6}$/) });
 export const ChangePasswordReq = z.object({ oldPassword: z.string().min(1), newPassword: z.string().min(8).max(200) });
 
 export const GrantReq = z.object({

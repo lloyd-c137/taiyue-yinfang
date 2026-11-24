@@ -62,37 +62,6 @@ export async function hmacHex(keyBytes: Uint8Array | string, msg: string, hash: 
   return hex(await crypto.subtle.sign('HMAC', k, enc.encode(msg)));
 }
 
-// ---- TOTP (RFC 6238, SHA-1, 6 digits, 30 s) ----
-const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-export function base32Encode(bytes: Uint8Array) {
-  let bits = 0, val = 0, out = '';
-  for (const b of bytes) { val = (val << 8) | b; bits += 8; while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; } }
-  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
-  return out;
-}
-export function base32Decode(s: string) {
-  const clean = s.replace(/=+$/, '').toUpperCase();
-  let bits = 0, val = 0; const out: number[] = [];
-  for (const ch of clean) { const i = B32.indexOf(ch); if (i < 0) continue; val = (val << 5) | i; bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } }
-  return new Uint8Array(out);
-}
-export const newTotpSecret = () => base32Encode(crypto.getRandomValues(new Uint8Array(20)));
-export async function totp(secretB32: string, t = Date.now(), step = 30) {
-  const counter = Math.floor(t / 1000 / step);
-  const msg = new Uint8Array(8); let c = counter;
-  for (let i = 7; i >= 0; i--) { msg[i] = c & 255; c = Math.floor(c / 256); }
-  const k = await crypto.subtle.importKey('raw', base32Decode(secretB32), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
-  const h = new Uint8Array(await crypto.subtle.sign('HMAC', k, msg));
-  const o = h[h.length - 1] & 15;
-  const code = (((h[o] & 127) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1_000_000;
-  return code.toString().padStart(6, '0');
-}
-export async function verifyTotp(secretB32: string, code: string) {
-  const now = Date.now();
-  for (const d of [-30_000, 0, 30_000]) if (timingSafeEqual(await totp(secretB32, now + d), code)) return true;
-  return false;
-}
-
 // ---- ULID ----
 const CROCK = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 export function ulid(t = Date.now()) {

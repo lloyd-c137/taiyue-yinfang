@@ -11,3 +11,4 @@
 | V2-D007 | PR #5 tech console is evaluated/integrated on V2 branch, not merged to main | Allows conflict resolution, regression tests, and later draft PR review | In progress |
 | V2-D008 | PR #2 separate remote Workers are not integrated in phase 0 | Overlaps existing Workers/DO/Node Connector technical boundary; security and runtime duplication need evidence first | Provisional |
 | V2-D009 | Product UI is Chinese-only | Explicit user direction in the current project history | Accepted |
+| V2-D010 | Remove authenticator setup and MFA login; retain password/session and role-based authorization | User explicitly requested removal to reduce login friction. Migration `0031` clears stored TOTP secrets and pending setup state; account lockout, password rules, secure session cookies, expiry, and server-side role/object scopes remain | Accepted |

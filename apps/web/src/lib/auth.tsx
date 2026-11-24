@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
 
 export interface Me {
-  id: string; login: string; role: 'STUDENT' | 'TEACHER' | 'ADMIN'; displayName: string; mustChangePassword: boolean; mfa: 'verify' | 'setup' | null;
+  id: string; login: string; role: 'STUDENT' | 'TEACHER' | 'ADMIN'; displayName: string; mustChangePassword: boolean;
   preferredLocale: 'zh-CN' | 'en-US';
   classes: { id: string; name: string; role: string }[]; wallet: { balance: number; held: number; available: number } | null; unread: number;
 }
