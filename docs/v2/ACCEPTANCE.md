@@ -31,6 +31,7 @@ Statuses: **IMPLEMENTED** = code exists; **PASS** = the named verification passe
 | Fresh migration chain through 0028 | PASS | isolated local D1 at `/tmp/taiyue-v2-clean-0028` applied the full chain |
 | Domain-event statement contract | PASS | API unit test checks schema version, bind count, actor/store/entity/correlation fields, and minimal payload; core course, schedule, attendance, and follow-up writes include events in their D1 batches |
 | Teacher wishlist and goal browser flow | PASS | synthetic teacher in assigned class added a listed model to a student's favorites, selected and cleared the goal, removed the favorite, then repeated favorite/goal selection; real points (0) and model price (30) showed a 30-point gap. Admin profile timeline showed the chosen goal. Screenshot: `output/playwright/v2-wishlist-teacher.png`; no console errors on the current worker |
+| Admin wishlist outcome observation | PASS | admin shop analytics reported 2 synthetic selections, 1 student, 0 same-student/same-work redemptions after selection, current 1 favorite/1 goal, and the insufficient-sample/correlation warning; screenshot `output/playwright/v2-wishlist-analytics.png`; browser console had 0 errors |
 | Full responsive matrix and broader role/permission acceptance | NOT_TESTED | 768×1024, 1024×768, 1280×800, 1440×900 and remaining object/field scopes remain |
 | Production deployment / physical printer | NOT_TESTED | intentionally outside current authorization |
 

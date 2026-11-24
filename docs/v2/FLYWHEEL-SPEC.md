@@ -11,7 +11,7 @@ Normal teacher/admin use → minimal, versioned business and product records →
 1. **Teacher efficiency:** lesson open/save events and measured flow time → identify repetitive work/errors → improve roster/batch action → compare same flow again.
 2. **Attendance recovery:** real missed/attended sessions → transparent rule and cited rows → assigned follow-up → later real attendance result.
 3. **Production quality:** task/device failure and delivery timestamps → actionable model/device cohort → controlled operational fix → compare failure/delivery outcomes.
-4. **Learning incentives (first slice implemented):** a student voluntarily chooses works with a teacher → the platform stores favorites and one current goal → the catalog shows real points and gap → the teacher helps redeem → later compare real participation/attendance. Redemption alone is not a success metric. Wishlists persist actor, timestamps, model, and goal; removed choices remain historical rows.
+4. **Learning incentives (first slice implemented):** a student voluntarily chooses works with a teacher → the platform stores favorites and one current goal → the catalog shows real points and gap → the teacher helps redeem → admin compares same-student/same-work redemptions after selection and later participation. The first measure is a bounded behavior observation, not an attendance outcome or causal claim. Under 10 selections, the UI labels the sample insufficient. Wishlists persist actor, timestamps, model, and goal; removed choices remain historical rows.
 
 ## Event discipline
 

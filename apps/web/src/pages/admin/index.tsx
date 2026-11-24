@@ -255,6 +255,13 @@ function ShopData() {
           <div className="bar" style={{ height: 14 }}><i style={{ width: `${(s.n / top) * 100}%`, background: i === f.length - 1 ? '#3FA02F' : '#7CC4EE' }} /></div></div>)}
         <p className="note" style={{ fontSize: 13 }}>同期实际兑换 {q.data.tasks} 件（含管理员下单、埋点没记上的）</p></section>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 18 }}>
+        <section className="card col" style={{ padding: 22 }}><h2 className="sec">学生心愿与后续兑换</h2>
+          <div className="spread"><span>本期收藏记录</span><b>{q.data.wishlist.selections}</b></div>
+          <div className="spread"><span>涉及学生</span><b>{q.data.wishlist.students}</b></div>
+          <div className="spread"><span>收藏后兑换同一作品</span><b>{q.data.wishlist.redeemedAfterSelection} · {pct(q.data.wishlist.redeemedAfterSelection, q.data.wishlist.selections)}</b></div>
+          <div className="spread"><span>当前有效收藏 / 心愿目标</span><b>{q.data.wishlist.activeFavorites} / {q.data.wishlist.currentGoals}</b></div>
+          <p className="note" style={{ fontSize: 13 }}>{q.data.wishlist.selections < 10 ? '样本不足，当前只展示观察数量。' : '按本期收藏记录之后、所选时间范围内的同学生同作品兑换统计。'} 兑换行为不代表到课改善，也不能证明心愿导致了兑换。</p>
+        </section>
         <section className="card col" style={{ padding: 22 }}><h2 className="sec">角标有没有用</h2>
           <table className="tbl"><thead><tr><th>把手上的角标</th><th>被点开</th><th>最后兑换</th><th>转化</th><th>平均位置</th></tr></thead><tbody>
             {q.data.tags.map((t: any) => <tr key={t.tag}><td>{tagName[t.tag] ?? t.tag}</td><td>{t.picks}</td><td>{t.redeemed}</td><td>{pct(t.redeemed, t.picks)}</td><td className="muted">第 {t.avgPos ? Math.round(t.avgPos) : '—'} 个</td></tr>)}

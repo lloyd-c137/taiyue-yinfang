@@ -174,6 +174,16 @@ analytics.get('/admin/analytics/shop', async (c) => {
   const filters = await all<any>(db, `SELECT json_extract(props_json,'$.kind') AS kind, json_extract(props_json,'$.value') AS value, COUNT(*) AS n
     FROM events WHERE ${W} AND name='shop_filter' GROUP BY 1, 2 ORDER BY n DESC LIMIT 20`, ...A);
   const bases = await all<any>(db, `SELECT json_extract(props_json,'$.choice') AS choice, COUNT(*) AS n FROM events WHERE ${W} AND name='base_choice' GROUP BY 1`, ...A);
+  const wishlist = await one<any>(db, `SELECT
+    (SELECT COUNT(*) FROM student_wishlists w WHERE w.store_id=? AND w.created_at>=? AND w.created_at<?) AS selections,
+    (SELECT COUNT(DISTINCT w.student_id) FROM student_wishlists w WHERE w.store_id=? AND w.created_at>=? AND w.created_at<?) AS students,
+    (SELECT COUNT(*) FROM student_wishlists w WHERE w.store_id=? AND w.created_at>=? AND w.created_at<? AND EXISTS (
+      SELECT 1 FROM print_tasks t WHERE t.store_id=w.store_id AND t.student_id=w.student_id AND t.handle_model_id=w.model_id
+        AND t.created_at>=w.created_at AND t.created_at<? AND t.status NOT IN ('CANCELLED','REJECTED')
+    )) AS redeemedAfterSelection,
+    (SELECT COUNT(*) FROM student_wishlists w WHERE w.store_id=? AND w.status='ACTIVE') AS activeFavorites,
+    (SELECT COUNT(*) FROM student_wishlists w WHERE w.store_id=? AND w.status='ACTIVE' AND w.is_goal=1) AS currentGoals`,
+    a.storeId, from, to, a.storeId, from, to, a.storeId, from, to, to, a.storeId, a.storeId);
   return c.json({
     funnel: [
       { id: 'shop_open', label: '打开商城', n: step('shop_open') },
@@ -183,6 +193,7 @@ analytics.get('/admin/analytics/shop', async (c) => {
       { id: 'redeem_submit', label: '兑换成功', n: step('redeem_submit') },
     ],
     tasks: tasks?.n ?? 0, models, searches, tags, filters, bases,
+    wishlist: wishlist ?? { selections: 0, students: 0, redeemedAfterSelection: 0, activeFavorites: 0, currentGoals: 0 },
   });
 });
 
