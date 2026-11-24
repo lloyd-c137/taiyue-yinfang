@@ -6,10 +6,10 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current code HEAD: `025131f Enforce store scope for class membership views` (this document records the checkpoint).
+- Current code HEAD: `424192c Filter teacher task and student lists before pagination` (this document records the checkpoint).
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest pushed functional milestone: `025131f Enforce store scope for class membership views` (documented in `9484585 Record class membership scope audit`).
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft at the current branch head; no CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, route-scoped idempotency, and class-membership scope evidence.
+- Latest functional milestone: `424192c Filter teacher task and student lists before pagination`; local gates passed, documentation/PR update is in progress.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; latest pushed HEAD before this milestone was `8ab9899`. No CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, route-scoped idempotency, and class-membership scope evidence.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
@@ -24,6 +24,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Follow-up API boundary checks with isolated D1 confirmed that correcting an absent student to present without an eligible package keeps attendance PRESENT, records `NO_VALID_CREDITS`, and creates no ledger row. A different-store lesson ID returned `LESSON_NOT_FOUND` and the foreign roster remained unchanged.
 - Fixed global idempotency response collisions: records now include the authenticated user's HTTP method and exact route in their scope, so reuse of a client key on a different endpoint cannot replay an unrelated response. Middleware tests verify same-route retries replay once, different-route reuse executes the other route, and route side effects are not repeated. Full gates pass at 7 shared + 33 API tests, typecheck, web build, i18n, and diff check.
 - Closed class-membership store-scope gaps in account lists/edits, `/me`, class counts/teacher names, and student/teacher profile history. Cross-store class names and members are filtered; account edits delete and close history only for classes in the account store; promotion to ADMIN closes prior local membership history. Six query-contract tests cover list, count/name aggregation, membership cleanup/history, and profile views. Full gates pass at 7 shared + 39 API tests, typecheck, web build, i18n, and diff check.
+- Teacher student and task lists now apply class membership scope in SQL before ordering/limits, preventing hidden classes from consuming the result window. Task list limits are bound parameters and clamp negative/oversized values to 1–200, with a safe default for malformed input. Three query-builder tests cover teacher scope, admin store scope, and limit bounds. Full gates pass at 7 shared + 42 API tests, typecheck, web build, i18n, and diff check.
 
 - Audited remote branches and PRs. PR #5 remains open/conflicting and its code is integrated for review; PR #1 and #2 remain separate; PR #6–#10 are merged.
 - Created isolated V2 branch and recorded durable product, architecture, migration, data, acceptance, and progress documents.
