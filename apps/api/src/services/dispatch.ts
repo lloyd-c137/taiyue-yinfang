@@ -3,7 +3,7 @@ import { Env, one, all, getSettings, storeTime, storeTz } from '../lib/core';
 import type { TaskRow } from './tasks';
 
 export interface PrinterRow {
-  id: string; store_id: string; name: string; model: string; serial: string; lan_ip: string; access_code_enc: string | null; driver: string;
+  id: string; store_id: string; name: string; model: string; serial: string; lan_ip: string; access_code_enc: string | null; driver: string; gateway_id: string | null;
   status: string; maintenance: number; maintenance_note: string | null; needs_bed_clear: number; current_task_id: string | null;
   telemetry_json: string | null; last_telemetry_at: string | null;
 }

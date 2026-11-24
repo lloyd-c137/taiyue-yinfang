@@ -709,7 +709,7 @@ export function Printers() {
           <button className="btn btn-w btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => gw.mutate()}>生成网关令牌（安装新网关用）</button>
         </section>
       </>}
-      {add && <AddPrinter onClose={() => setAdd(false)} onDone={() => { setAdd(false); setToast({ m: '加好了，网关正在连接', ok: true }); qc.invalidateQueries(); }} />}
+      {add && <AddPrinter gateways={q.data.gateways.filter((g: any) => !g.revokedAt)} onClose={() => setAdd(false)} onDone={() => { setAdd(false); setToast({ m: '加好了，网关正在连接', ok: true }); qc.invalidateQueries(); }} />}
       {detail && <Modal label="打印机详情" onClose={() => setDetail(null)}>
         <h2 style={{ fontSize: 24, fontWeight: 900 }}>{detail.name}</h2>
         <div className="col note" style={{ gap: 4 }}><span>型号：{detail.model} · 序列号：{detail.serial}</span><span>IP：{detail.lanIp} · {detail.driver === 'SIMULATED' ? '模拟打印机' : '局域网直连'}{detail.telemetry.firmware ? ` · 固件 ${detail.telemetry.firmware}` : ''}</span>
@@ -725,18 +725,19 @@ export function Printers() {
   );
 }
 
-function AddPrinter({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [f, setF] = useState({ name: '', serial: '', lanIp: '', accessCode: '', driver: 'LAN' }), [err, setErr] = useState<string | null>(null);
+function AddPrinter({ gateways, onClose, onDone }: { gateways: { id: string; name: string }[]; onClose: () => void; onDone: () => void }) {
+  const [f, setF] = useState({ name: '', serial: '', lanIp: '', accessCode: '', driver: 'LAN', gatewayId: gateways[0]?.id ?? '' }), [err, setErr] = useState<string | null>(null);
   const go = useMutation({ mutationFn: () => api('/admin/printers', { body: f }), onSuccess: onDone, onError: (e: any) => setErr(e.message) });
   const field = (k: keyof typeof f, label: string, ph = '', type = 'text') => <div className="field"><label htmlFor={`p-${k}`}>{label}</label><input id={`p-${k}`} type={type} className="input" value={f[k]} placeholder={ph} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></div>;
   return (
     <Modal label="加一台打印机" onClose={onClose}>
       <h2 style={{ fontSize: 24, fontWeight: 900 }}>加一台打印机</h2>
-      <p className="note">先在打印机屏幕上打开「局域网模式」和「开发者模式」，在同一页能看到 IP 和 8 位访问码。</p>
-      {field('name', '名字', 'P2S-01')}{field('serial', '序列号', '在打印机「设置 → 设备」里')}{field('lanIp', 'IP 地址', '192.168.1.40')}{field('accessCode', '访问码', '8 位', 'password')}
+      <p className="note">{f.driver === 'SIMULATED' ? '模拟打印机只用于软件验收和演示，不会连接或启动真实设备。' : '先在打印机屏幕上打开「局域网模式」和「开发者模式」，在同一页能看到 IP 和 8 位访问码。'}</p>
+      <div className="field"><label htmlFor="p-gatewayId">所属网关</label><select id="p-gatewayId" className="input" value={f.gatewayId} onChange={(e) => setF({ ...f, gatewayId: e.target.value })}><option value="">请选择网关</option>{gateways.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>{!gateways.length && <span className="note">请先生成网关令牌，再添加打印机。</span>}</div>
+      {field('name', '名字', 'P2S-01')}{field('serial', '序列号', f.driver === 'SIMULATED' ? 'SIM-LOCAL-01' : '在打印机「设置 → 设备」里')}{field('lanIp', 'IP 地址', f.driver === 'SIMULATED' ? '127.0.0.1' : '192.168.1.40')}{f.driver === 'LAN' && field('accessCode', '访问码', '8 位', 'password')}
       <div className="row"><button className={`chip${f.driver === 'LAN' ? ' on' : ''}`} onClick={() => setF({ ...f, driver: 'LAN' })}>真打印机</button><button className={`chip${f.driver === 'SIMULATED' ? ' on' : ''}`} onClick={() => setF({ ...f, driver: 'SIMULATED' })}>模拟打印机（演示用）</button></div>
       {err && <p className="err">{err}</p>}
-      <button className="btn btn-g" disabled={!f.name || !f.serial || !f.lanIp || go.isPending} onClick={() => go.mutate()}>加好了</button>
+      <button className="btn btn-g" disabled={!f.name || !f.serial || !f.lanIp || !f.gatewayId || go.isPending} onClick={() => go.mutate()}>加好了</button>
     </Modal>
   );
 }

@@ -172,7 +172,7 @@ admin.post('/tasks/:id/cancel-request', async (c) => {
 // ---------- 打印机（A-07）----------
 function presentPrinter(p: PrinterRow) {
   const tel = telemetryOf(p);
-  return { id: p.id, name: p.name, model: p.model, serial: p.serial, lanIp: p.lan_ip, driver: p.driver, status: p.status, maintenance: !!p.maintenance, maintenanceNote: p.maintenance_note,
+  return { id: p.id, name: p.name, model: p.model, serial: p.serial, lanIp: p.lan_ip, driver: p.driver, gatewayId: p.gateway_id ?? null, status: p.status, maintenance: !!p.maintenance, maintenanceNote: p.maintenance_note,
     needsBedClear: !!p.needs_bed_clear, currentTaskId: p.current_task_id, lastTelemetryAt: p.last_telemetry_at, hasAccessCode: !!p.access_code_enc,
     telemetry: { progress: tel.progress, remainingMin: tel.remainingMin, nozzle: tel.nozzle, bed: tel.bed, ams: tel.ams ?? [], hms: tel.hms ?? [], gcodeState: tel.gcodeState, firmware: tel.firmware } };
 }
@@ -192,10 +192,12 @@ admin.get('/printers', async (c) => {
 admin.post('/printers', async (c) => {
   const a = c.get('actor');
   const b = PrinterUpsertReq.parse(await c.req.json());
+  const gateway = await one<{ id: string }>(c.env.DB, 'SELECT id FROM gateways WHERE id=? AND store_id=? AND revoked_at IS NULL', b.gatewayId, a.storeId);
+  if (!gateway) throw bad('请先选择当前门店的有效网关', 'GATEWAY_NOT_FOUND');
   const pid = id();
   try {
-    await c.env.DB.batch([stmt(c.env.DB, 'INSERT INTO printers (id, store_id, name, serial, lan_ip, access_code_enc, driver, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
-      pid, a.storeId, b.name, b.serial, b.lanIp, b.accessCode ? await encrypt(c.env.DATA_KEY, b.accessCode) : null, b.driver, now(), now()),
+    await c.env.DB.batch([stmt(c.env.DB, 'INSERT INTO printers (id, store_id, name, serial, lan_ip, access_code_enc, driver, gateway_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      pid, a.storeId, b.name, b.serial, b.lanIp, b.accessCode ? await encrypt(c.env.DATA_KEY, b.accessCode) : null, b.driver, gateway.id, now(), now()),
       enqueueStmt(c.env.DB, 'config.reload', {}, { storeId: a.storeId, printerId: pid, dedupe: `reload:${pid}` }), auditStmt(c.env.DB, a.id, 'printer.create', 'printer', pid, { ...b, accessCode: b.accessCode ? '***' : null })]);
   } catch (e) { if (/UNIQUE/.test(String(e))) throw unprocessable('这个序列号已经加过了'); throw e; }
   kick(c.env, a.storeId, wu(c));
@@ -207,8 +209,9 @@ admin.patch('/printers/:id', async (c) => {
   const b = PrinterUpsertReq.partial().parse(await c.req.json());
   const p = await one<PrinterRow>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', c.req.param('id'), a.storeId);
   if (!p) throw notFound();
-  await c.env.DB.batch([stmt(c.env.DB, 'UPDATE printers SET name=COALESCE(?,name), serial=COALESCE(?,serial), lan_ip=COALESCE(?,lan_ip), driver=COALESCE(?,driver), access_code_enc=COALESCE(?,access_code_enc), updated_at=? WHERE id=? AND store_id=?',
-    b.name ?? null, b.serial ?? null, b.lanIp ?? null, b.driver ?? null, b.accessCode ? await encrypt(c.env.DATA_KEY, b.accessCode) : null, now(), p.id, a.storeId),
+  if (b.gatewayId && !await one(c.env.DB, 'SELECT id FROM gateways WHERE id=? AND store_id=? AND revoked_at IS NULL', b.gatewayId, a.storeId)) throw bad('请先选择当前门店的有效网关', 'GATEWAY_NOT_FOUND');
+  await c.env.DB.batch([stmt(c.env.DB, 'UPDATE printers SET name=COALESCE(?,name), serial=COALESCE(?,serial), lan_ip=COALESCE(?,lan_ip), driver=COALESCE(?,driver), gateway_id=COALESCE(?,gateway_id), access_code_enc=COALESCE(?,access_code_enc), updated_at=? WHERE id=? AND store_id=?',
+    b.name ?? null, b.serial ?? null, b.lanIp ?? null, b.driver ?? null, b.gatewayId ?? null, b.accessCode ? await encrypt(c.env.DATA_KEY, b.accessCode) : null, now(), p.id, a.storeId),
     enqueueStmt(c.env.DB, 'config.reload', {}, { storeId: a.storeId, printerId: p.id, dedupe: `reload:${p.id}:${Date.now()}` }), auditStmt(c.env.DB, a.id, 'printer.update', 'printer', p.id, { ...b, accessCode: b.accessCode ? '***' : undefined })]);
   kick(c.env, a.storeId, wu(c));
   return c.json({ ok: true });

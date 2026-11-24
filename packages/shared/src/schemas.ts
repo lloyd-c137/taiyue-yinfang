@@ -60,6 +60,7 @@ export const AccountPatchReq = z.object({
 export const PrinterUpsertReq = z.object({
   name: z.string().trim().min(1).max(20), serial: z.string().trim().min(4).max(40),
   lanIp: z.string().trim().regex(/^\d{1,3}(\.\d{1,3}){3}$/), accessCode: z.string().trim().max(32).optional(),
+  gatewayId: z.string().min(1),
   driver: z.enum(['LAN', 'SIMULATED']).default('LAN'),
 });
 export const PricingSaveReq = z.object({

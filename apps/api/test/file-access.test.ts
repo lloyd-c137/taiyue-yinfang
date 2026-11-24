@@ -81,8 +81,12 @@ describe('R2 file object authorization', () => {
     const modelKey = 'models/01M00000000000000000000000/handle.stl';
     await expect(assertGatewayCanReadFile(gatewayDb({ activeModel: true }), gateway, modelKey)).resolves.toBeUndefined();
     await expect(assertGatewayCanReadFile(gatewayDb(), gateway, modelKey)).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertGatewayCanReadFile(gatewayDb({ activeModel: true }), gateway, 'models/mw-1218053/handle.stl')).resolves.toBeUndefined();
+    await expect(assertGatewayCanReadFile(gatewayDb(), gateway, 'models/mw-1218053/handle.stl')).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
     await expect(assertGatewayCanReadFile(gatewayDb({ validation: true }), gateway, 'models/01M00000000000000000000000/source-v2.stl')).resolves.toBeUndefined();
     await expect(assertGatewayCanReadFile(gatewayDb(), gateway, 'models/01M00000000000000000000000/source-v2.stl')).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertGatewayCanReadFile(gatewayDb({ validation: true }), gateway, 'models/mw-1218053/source-v2.stl')).resolves.toBeUndefined();
+    await expect(assertGatewayCanReadFile(gatewayDb(), gateway, 'models/mw-1218053/source-v2.stl')).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
     await expect(assertGatewayCanReadFile(gatewayDb({ font: true }), gateway, 'fonts/font_1.woff2')).resolves.toBeUndefined();
     await expect(assertGatewayCanReadFile(gatewayDb(), gateway, 'fonts/unknown.woff2')).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
     await expect(assertGatewayCanReadFile(gatewayDb(), gateway, 'tasks/01M00000000000000000000000/handle.stl')).resolves.toBeUndefined();

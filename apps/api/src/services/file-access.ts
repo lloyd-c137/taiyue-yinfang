@@ -46,11 +46,11 @@ export async function assertGatewayCanReadFile(db: D1Database, gateway: GatewayI
   const font = /^fonts\/[A-Za-z0-9_-]{1,80}\.(?:ttf|otf|ttc|woff2?)$/i.test(key);
   if (font && await one(db, 'SELECT id FROM fonts WHERE file_key=?', key)) return;
 
-  const modelValidation = /^models\/[0-9A-Z]{26}\/source(?:-v[1-9][0-9]*)?\.(?:stl|3mf)$/i.test(key);
+  const modelValidation = /^models\/(?:[0-9A-Z]{26}|mw-[0-9]{1,12})\/source(?:-v[1-9][0-9]*)?\.(?:stl|3mf)$/i.test(key);
   if (modelValidation && await one(db, `SELECT m.id FROM models m JOIN gateway_commands c ON c.model_id=m.id
     WHERE m.source_key=? AND m.status='VALIDATING' AND c.store_id=? AND c.type='model.validate' AND c.status IN ('PENDING','SENT','ACKED')`, key, gateway.store_id)) return;
 
-  const activeModel = /^models\/[0-9A-Z]{26}\/[A-Za-z0-9._-]{1,80}$/i.test(key);
+  const activeModel = /^models\/(?:[0-9A-Z]{26}|mw-[0-9]{1,12})\/[A-Za-z0-9._-]{1,80}$/i.test(key);
   if (activeModel && await one(db, `SELECT t.id FROM print_tasks t
     WHERE t.store_id=? AND t.status IN ('QUEUED','PREPARING','READY','PRINTING','PAUSED')
       AND json_extract(t.snapshot_json,'$.handle.stlKey')=?`, gateway.store_id, key)) return;
