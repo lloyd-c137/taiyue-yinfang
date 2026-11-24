@@ -26,14 +26,17 @@ def call(method, path, body=None, token=None, extra=None):
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             raw = response.read()
-            data = json.loads(raw) if raw else None
+            is_json = 'application/json' in response.headers.get('content-type', '')
+            data = json.loads(raw) if raw and is_json else raw.decode('utf-8') if raw else None
             cookie = http.cookies.SimpleCookie()
             cookie.load(response.headers.get('set-cookie') or '')
             token_out = cookie['__Host-ty_sid'].value if '__Host-ty_sid' in cookie else None
-            return response.status, data, token_out, dict(response.headers)
+            return response.status, data, token_out, {key.lower(): value for key, value in response.headers.items()}
     except urllib.error.HTTPError as error:
         raw = error.read()
-        return error.code, json.loads(raw) if raw else None, None, dict(error.headers)
+        is_json = 'application/json' in error.headers.get('content-type', '')
+        data = json.loads(raw) if raw and is_json else raw.decode('utf-8') if raw else None
+        return error.code, data, None, {key.lower(): value for key, value in error.headers.items()}
 
 
 def ok(method, path, body=None, token=None, extra=None):
@@ -114,5 +117,21 @@ check(sum(item['kind'] == 'PURCHASE' and item['creditsDelta'] == 2 for item in e
 check(all(result['ok'] for result in close_results), 'parallel close requests return coherent outcomes')
 repeat_close, _ = ok('POST', f"/teacher/sessions/{session['id']}/close", None, teacher_token)
 check(repeat_close['alreadyCompleted'] is True and repeat_close['creditResults'][0]['status'] == 'ALREADY_RECORDED',
-      'completed classroom retry does not debit another credit')
+      f'completed classroom retry does not debit another credit (actual: {repeat_close})')
+
+csv_status, csv_body, _, csv_headers = call('GET', '/admin/analytics/export?type=classes&from=2000-01-01T00%3A00%3A00Z&to=2099-01-01T00%3A00%3A00Z', token=admin)
+check(csv_status == 200 and csv_headers.get('content-type', '').startswith('text/csv') and csv_body.startswith('\ufeff学生,学号'),
+      'admin analytics export returns store-scoped CSV')
+report_status, report_body, _, report_headers = call('GET', '/admin/reports/export', token=admin)
+check(report_status == 200 and report_headers.get('content-type', '').startswith('text/csv') and report_body.startswith('\ufeff任务号,学生'),
+      'admin print report export returns CSV')
+invalid_status, invalid_data, _, _ = call('GET', '/admin/analytics/export?type=bad%0d%0aX-Test%3a+injected', token=admin)
+check(invalid_status == 400 and invalid_data['code'] == 'INVALID_EXPORT_TYPE', 'analytics export rejects unrecognized filename type')
+teacher_export_status, _, _, _ = call('GET', '/admin/analytics/export?type=classes', token=teacher_token)
+check(teacher_export_status == 403, 'teacher cannot use administrator analytics export')
+audit, _ = ok('GET', '/admin/audit', token=admin)
+exports = [item for item in audit['items'] if item['action'] == 'data.export']
+check(any(item['entityType'] == 'analytics' and 'rowCount' in json.loads(item['detail']) for item in exports) and
+      any(item['entityType'] == 'print_tasks' and 'rowCount' in json.loads(item['detail']) for item in exports),
+      'both successful export types leave minimal audit records')
 print('PASS isolated D1 migration chain and Worker API flow through course consumption')

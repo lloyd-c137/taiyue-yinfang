@@ -1,10 +1,11 @@
 import { Hono } from 'hono';
 import { EventsReq } from '@taiyue/shared';
-import { Env, Actor, all, one, stmt, now, id, getSettings, storeTz, tzOffsetMinutes, storeDate } from '../lib/core';
+import { Env, Actor, all, one, stmt, now, id, getSettings, storeTz, tzOffsetMinutes, storeDate, auditStmt } from '../lib/core';
 import { requireAuth, requireRole } from '../lib/auth';
 import { itemLabel, TaskRow } from '../services/tasks';
 import { lessonMetricRates, summarizeTeacherEfficiency } from '../services/lesson-metrics';
 import { shopModelOutcomes } from '../services/shop-analytics';
+import { csvCell } from '../lib/csv';
 
 /**
  * 数据与埋点。
@@ -16,6 +17,7 @@ export const analytics = new Hono<{ Bindings: Env; Variables: { actor: Actor } }
 analytics.use('*', requireAuth());
 
 const LIVE = "status NOT IN ('CANCELLED','REJECTED')";
+const MAX_EXPORT_ROWS = 50_000;
 const days = (a: string | null, b: string | null) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 86400_000 * 10) / 10 : null);
 
 async function tzMod(db: D1Database, storeId: string) {
@@ -246,22 +248,39 @@ analytics.get('/admin/analytics/shop', async (c) => {
 // ---------- 导出 ----------
 analytics.get('/admin/analytics/export', async (c) => {
   const a = c.get('actor'); const db = c.env.DB; const q = c.req.query(); const type = q.type ?? 'classes';
+  if (!['classes', 'redemptions', 'events'].includes(type)) return c.json({ code: 'INVALID_EXPORT_TYPE', message: '不支持这种导出类型' }, 400);
   const { mod } = await tzMod(db, a.storeId);
   const from = q.from ?? '2000-01-01T00:00:00Z', to = q.to ?? new Date(Date.now() + 86400_000).toISOString();
-  const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) || /^[=+\-@]/.test(s) ? `"${s.replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"` : s; };
-  let lines: string[];
+  if (!Number.isFinite(Date.parse(from)) || !Number.isFinite(Date.parse(to)) || Date.parse(from) >= Date.parse(to)) {
+    return c.json({ code: 'INVALID_RANGE', message: '导出时间范围无效' }, 400);
+  }
+  let lines: string[]; let rowCount: number;
   if (type === 'classes') {
     const rows = await all<any>(db, `WITH ${CLASS_DAYS} SELECT u.display_name, u.login, ${CLASS_NAMES} AS classes, g.day, g.first_at, g.last_at, g.prev_day, julianday(g.day)-julianday(g.prev_day) AS gap, g.net, g.teachers
-      FROM gaps g JOIN users u ON u.id=g.sid WHERE g.first_at >= ?3 AND g.first_at < ?4 ORDER BY u.display_name, g.day`, mod, a.storeId, from, to);
-    lines = ['学生,学号,班级,上课日期,第一次登分时间,最后一次登分时间,上一次上课日期,间隔天数,当天积分变化,登分老师', ...rows.map((r) => [r.display_name, r.login, r.classes, r.day, r.first_at, r.last_at, r.prev_day, r.gap, r.net, r.teachers].map(esc).join(','))];
+      FROM gaps g JOIN users u ON u.id=g.sid WHERE g.first_at >= ?3 AND g.first_at < ?4 ORDER BY u.display_name, g.day LIMIT ?5`, mod, a.storeId, from, to, MAX_EXPORT_ROWS + 1);
+    if (rows.length > MAX_EXPORT_ROWS) return c.json({ code: 'EXPORT_TOO_LARGE', message: '记录超过导出上限，请缩短时间范围后重试' }, 413);
+    lines = ['学生,学号,班级,上课日期,第一次登分时间,最后一次登分时间,上一次上课日期,间隔天数,当天积分变化,登分老师', ...rows.map((r) => [r.display_name, r.login, r.classes, r.day, r.first_at, r.last_at, r.prev_day, r.gap, r.net, r.teachers].map(csvCell).join(','))];
+    rowCount = rows.length;
   } else if (type === 'redemptions') {
-    const rows = await all<any>(db, `SELECT t.task_no, u.display_name, u.login, t.created_at, LAG(t.created_at) OVER (PARTITION BY t.student_id ORDER BY t.created_at) AS prev_at, t.points_total, t.status, t.snapshot_json, cb.display_name AS by_name
-      FROM print_tasks t JOIN users u ON u.id=t.student_id AND u.store_id=t.store_id LEFT JOIN users cb ON cb.id=t.created_by AND cb.store_id=t.store_id WHERE t.store_id=? AND t.${LIVE}`, a.storeId);
-    lines = ['任务号,学生,学号,兑换时间,上一次兑换时间,间隔天数,积分,状态,物品,经手人', ...rows.filter((r) => r.created_at >= from && r.created_at < to).map((r) => { const s = JSON.parse(r.snapshot_json); return [r.task_no, r.display_name, r.login, r.created_at, r.prev_at, days(r.prev_at, r.created_at), r.points_total, r.status, `${s.handle.title}${s.base ? '+底座' : ''}`, r.by_name].map(esc).join(','); })];
+    const rows = await all<any>(db, `WITH ordered AS (
+        SELECT t.task_no, u.display_name, u.login, t.student_id, t.created_at,
+          LAG(t.created_at) OVER (PARTITION BY t.student_id ORDER BY t.created_at) AS prev_at,
+          t.points_total, t.status, t.snapshot_json, cb.display_name AS by_name
+        FROM print_tasks t JOIN users u ON u.id=t.student_id AND u.store_id=t.store_id
+        LEFT JOIN users cb ON cb.id=t.created_by AND cb.store_id=t.store_id
+        WHERE t.store_id=? AND t.${LIVE}
+      ) SELECT task_no, display_name, login, created_at, prev_at, points_total, status, snapshot_json, by_name
+        FROM ordered WHERE created_at>=? AND created_at<? ORDER BY created_at LIMIT ?`, a.storeId, from, to, MAX_EXPORT_ROWS + 1);
+    if (rows.length > MAX_EXPORT_ROWS) return c.json({ code: 'EXPORT_TOO_LARGE', message: '记录超过导出上限，请缩短时间范围后重试' }, 413);
+    lines = ['任务号,学生,学号,兑换时间,上一次兑换时间,间隔天数,积分,状态,物品,经手人', ...rows.map((r) => { const s = JSON.parse(r.snapshot_json); return [r.task_no, r.display_name, r.login, r.created_at, r.prev_at, days(r.prev_at, r.created_at), r.points_total, r.status, `${s.handle.title}${s.base ? '+底座' : ''}`, r.by_name].map(csvCell).join(','); })];
+    rowCount = lines.length - 1;
   } else {
     const rows = await all<any>(db, `SELECT e.created_at, e.name, u.display_name, e.session_id, s.display_name AS student, m.title, e.props_json FROM events e LEFT JOIN users u ON u.id=e.user_id AND u.store_id=e.store_id LEFT JOIN users s ON s.id=e.student_id AND s.store_id=e.store_id LEFT JOIN models m ON m.id=e.model_id
-      WHERE e.store_id=? AND e.created_at >= ? AND e.created_at < ? ORDER BY e.created_at LIMIT 50000`, a.storeId, from, to);
-    lines = ['时间,事件,操作人,流程ID,学生,模型,参数', ...rows.map((r) => [r.created_at, r.name, r.display_name, r.session_id, r.student, r.title, r.props_json].map(esc).join(','))];
+      WHERE e.store_id=? AND e.created_at >= ? AND e.created_at < ? ORDER BY e.created_at LIMIT ?`, a.storeId, from, to, MAX_EXPORT_ROWS + 1);
+    if (rows.length > MAX_EXPORT_ROWS) return c.json({ code: 'EXPORT_TOO_LARGE', message: '记录超过导出上限，请缩短时间范围后重试' }, 413);
+    lines = ['时间,事件,操作人,流程ID,学生,模型,参数', ...rows.map((r) => [r.created_at, r.name, r.display_name, r.session_id, r.student, r.title, r.props_json].map(csvCell).join(','))];
+    rowCount = rows.length;
   }
+  await db.batch([auditStmt(db, a.id, 'data.export', 'analytics', type, { from, to, rowCount }, c.req.header('cf-connecting-ip'))]);
   return new Response('﻿' + lines.join('\n'), { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="taiyue-${type}.csv"` } });
 });

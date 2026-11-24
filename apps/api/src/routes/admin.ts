@@ -8,6 +8,7 @@ import { ledgerStmts, runBatch } from '../services/ledger';
 import { startChecks, suggestPrinter, gatewayOnline, PrinterRow, telemetryOf } from '../services/dispatch';
 import { enqueueStmt, revokeGatewayStmt } from '../services/gateway';
 import { listStoreAuditEvents } from '../services/audit';
+import { csvCell } from '../lib/csv';
 import { hubCall, invalidate, kick } from '../lib/hub';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
@@ -297,11 +298,15 @@ admin.get('/reports/summary', async (c) => {
 });
 admin.get('/reports/export', async (c) => {
   const a = c.get('actor'); const f = filters(c.req.query(), a.storeId);
+  if (!Number.isFinite(Date.parse(f.from)) || !Number.isFinite(Date.parse(f.to)) || Date.parse(f.from) >= Date.parse(f.to)) {
+    return c.json({ code: 'INVALID_RANGE', message: '导出时间范围无效' }, 400);
+  }
   const rows = await all<any>(c.env.DB, `SELECT t.task_no, u.display_name, u.login, t.status, t.quantity, t.points_total, t.created_at, t.started_at, t.finished_at, t.picked_up_at, p.name AS printer, t.snapshot_json
-    FROM print_tasks t JOIN users u ON u.id=t.student_id AND u.store_id=t.store_id LEFT JOIN printers p ON p.id=t.printer_id AND p.store_id=t.store_id WHERE ${f.where} ORDER BY t.created_at`, ...f.args);
-  const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) || /^[=+\-@]/.test(s) ? `"${s.replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"` : s; };
+    FROM print_tasks t JOIN users u ON u.id=t.student_id AND u.store_id=t.store_id LEFT JOIN printers p ON p.id=t.printer_id AND p.store_id=t.store_id WHERE ${f.where} ORDER BY t.created_at LIMIT 50001`, ...f.args);
+  if (rows.length > 50_000) return c.json({ code: 'EXPORT_TOO_LARGE', message: '记录超过导出上限，请缩短时间范围后重试' }, 413);
   const lines = ['任务号,学生,学号,状态,物品,套数,积分,提交时间,开始时间,完成时间,取件时间,打印机'];
-  for (const r of rows) { const s = JSON.parse(r.snapshot_json); lines.push([r.task_no, r.display_name, r.login, ADMIN_STATUS_LABEL[r.status as keyof typeof ADMIN_STATUS_LABEL], `${s.handle.title}${s.base ? '+底座' : ''}`, r.quantity, r.points_total, r.created_at, r.started_at, r.finished_at, r.picked_up_at, r.printer].map(esc).join(',')); }
+  for (const r of rows) { const s = JSON.parse(r.snapshot_json); lines.push([r.task_no, r.display_name, r.login, ADMIN_STATUS_LABEL[r.status as keyof typeof ADMIN_STATUS_LABEL], `${s.handle.title}${s.base ? '+底座' : ''}`, r.quantity, r.points_total, r.created_at, r.started_at, r.finished_at, r.picked_up_at, r.printer].map(csvCell).join(',')); }
+  await c.env.DB.batch([auditStmt(c.env.DB, a.id, 'data.export', 'print_tasks', null, { from: f.from, to: f.to, rowCount: rows.length }, c.req.header('cf-connecting-ip'))]);
   return new Response('﻿' + lines.join('\n'), { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="taiyue-tasks.csv"` } });
 });
 
