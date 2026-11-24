@@ -86,6 +86,12 @@ retry_status, retry_body, _, retry_headers = call('POST', '/admin/courses/packag
 check(retry_status == 201 and retry_body['id'] == package['id'] and retry_headers.get('x-idempotent-replay') == '1', 'identical package retry replays original response')
 changed_status, changed, _, _ = call('POST', '/admin/courses/packages', {**package_body, 'name': '内容已变化'}, admin, idem)
 check(changed_status == 409 and changed['code'] == 'IDEMPOTENCY_CONFLICT', 'same key with changed package content is rejected')
+enrolled_profile, _ = ok('GET', f"/admin/courses/students/{student['id']}", token=admin)
+enrolled_package = next(item for item in enrolled_profile['packages'] if item['id'] == package['id'])
+enrolled_entries = [item for item in enrolled_profile['ledger'] if item['packageId'] == package['id']]
+check(any(item['id'] == enrollment['id'] for item in enrolled_profile['enrollments']) and enrolled_package['balance'] == 3 and
+      sum(item['kind'] == 'PURCHASE' for item in enrolled_entries) == 1 and sum(item['kind'] == 'GIFT' for item in enrolled_entries) == 1,
+      'student course profile reconciles enrollment, initial package balance, purchase, and gift')
 
 session, _ = ok('POST', '/admin/sessions', {
     'classId': klass['id'], 'startsAt': (now - timedelta(hours=2)).isoformat(),
