@@ -104,6 +104,40 @@ ok('POST', '/auth/password', {
 }, teacher_token)
 me, _ = ok('GET', '/auth/me', token=teacher_token)
 check(me['user']['mustChangePassword'] is False, 'teacher password change completes in the active session')
+
+catalog, _ = ok('GET', f"/models?forStudent={student['id']}", token=teacher_token)
+model = next((item for item in catalog['items'] if item['id'] == 'mw-1218053'), None)
+check(bool(model and model['status'] == 'LISTED' and model['price'] == 20),
+      'isolated synthetic catalog fixture is listed with its configured price')
+ok('POST', '/points/grants', {
+    'studentIds': [student['id']], 'direction': 'ADD', 'amount': 100, 'reason': '心愿兑换测试奖励',
+}, teacher_token, extra={'idempotency-key': f'wishlist-points-{suffix}'})
+favorite, _ = ok('POST', '/wishlist', {'studentId': student['id'], 'modelId': model['id']}, teacher_token)
+ok('POST', f"/wishlist/{favorite['id']}/goal", None, teacher_token)
+wishlist, _ = ok('GET', f"/wishlist?studentId={student['id']}", token=teacher_token)
+goal = next(item for item in wishlist['items'] if item['id'] == favorite['id'])
+check(goal['isGoal'] is True and goal['price'] == 20 and goal['gap'] == 0 and wishlist['available'] == 100,
+      'student wish goal shows real wallet balance, price, and affordability')
+quote, _ = ok('POST', '/quotes', {
+    'studentId': student['id'], 'handleModelId': model['id'], 'quantity': 1,
+}, teacher_token)
+task_body = {'studentId': student['id'], 'handleModelId': model['id'], 'handleColor': 'red', 'quantity': 1, 'expectedTotal': quote['total']}
+order_key = {'idempotency-key': f'wish-redemption-{suffix}'}
+order_status, order, _, _ = call('POST', '/tasks', task_body, teacher_token, order_key)
+order_retry_status, order_retry, _, order_retry_headers = call('POST', '/tasks', task_body, teacher_token, order_key)
+changed_order_status, changed_order, _, _ = call('POST', '/tasks', {**task_body, 'quantity': 2}, teacher_token, order_key)
+reserved_wallet, _ = ok('GET', f"/wallet?studentId={student['id']}", token=teacher_token)
+check(order_status == 200 and order['status'] == 'QUEUED' and order_retry_status == 200 and order_retry['id'] == order['id'] and
+      order_retry_headers.get('x-idempotent-replay') == '1' and changed_order_status == 409 and changed_order['code'] == 'IDEMPOTENCY_CONFLICT' and
+      reserved_wallet['available'] == 80 and reserved_wallet['held'] == 20,
+      'wish redemption reserves real points once and rejects changed-payload replay')
+cancelled, _ = ok('POST', f"/tasks/{order['id']}/cancel", {'reason': '隔离集成取消'}, teacher_token)
+released_wallet, _ = ok('GET', f"/wallet?studentId={student['id']}", token=teacher_token)
+order_detail, _ = ok('GET', f"/tasks/{order['id']}", token=teacher_token)
+check(cancelled['cancelled'] is True and order_detail['task']['status'] == 'CANCELLED' and
+      released_wallet['available'] == 100 and released_wallet['held'] == 0,
+      'cancelled synthetic order releases its held points without capture')
+
 attendance, _ = ok('POST', f"/teacher/sessions/{session['id']}/attendance", {
     'records': [{'studentId': student['id'], 'status': 'PRESENT'}],
 }, teacher_token)

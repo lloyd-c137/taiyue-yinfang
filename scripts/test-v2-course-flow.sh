@@ -22,6 +22,7 @@ trap cleanup EXIT
 
 cd "$repo_dir/apps/api"
 pnpm exec wrangler d1 migrations apply DB --local --persist-to "$state_dir" >/dev/null
+pnpm exec wrangler d1 execute DB --local --persist-to "$state_dir" --command "UPDATE models SET status='LISTED', handle_stl_key='models/test-fixtures/seal-handle.stl', cover_key='covers/test-fixtures/seal-handle.png', points=20, est_grams=10 WHERE id='mw-1218053';" >/dev/null
 pnpm exec wrangler dev --local --port "$api_port" --persist-to "$state_dir" \
   --var DATA_KEY:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
   --var SETUP_TOKEN:v2-integration-setup-token >"$state_dir/worker.log" 2>&1 &
