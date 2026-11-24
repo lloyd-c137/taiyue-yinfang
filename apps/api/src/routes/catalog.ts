@@ -35,7 +35,7 @@ catalog.get('/files/*', async (c) => {
   await assertCanReadFile(c.env.DB, c.get('actor'), { key, kind: f.kind, createdBy: f.created_by });
   const obj = await c.env.FILES.get(key);
   if (!obj) throw notFound();
-  return new Response(obj.body, { headers: { 'content-type': f.content_type, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" } });
+  return new Response(obj.body, { headers: { 'content-type': f.content_type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" } });
 });
 
 // ---------- 把手库（老师帮学生兑换时挑；管理员 all=1 看全部，包括缺文件的）----------
