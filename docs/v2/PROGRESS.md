@@ -8,6 +8,8 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest code milestone: `9ff6cfc Build V2 course and attendance foundation`.
+- Branch head: `373de29 Record V2 course attendance milestone`.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and reported mergeable against `main`; GitHub reports no checks for this branch yet.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
@@ -30,7 +32,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 - PR #5 security audit: store-scoped representative routes and TECH_OWNER business-data denials passed. Object/field access, WebSocket, export, cache, and file access still need complete audit and automated tests.
 - Course/schedule behavior is a foundation, not complete: add automated database/API tests, corrections, exception paths, legacy reconciliation, and robust package assignment rules.
 - Finish Chinese copy and accessibility checks for device detail/command and remaining TECH pages.
-- Complete first Draft PR preparation, push, and CI observation after reviewing the integrated changes.
+- Observe CI if checks appear after later pushes; no checks were reported immediately after creating PR #11.
 
 ## Not started
 
@@ -50,4 +52,4 @@ Updated: 2026-11-24 (Asia/Singapore)
 1. Finish security route/object-scope review and automated permission tests.
 2. Add automated package-ledger and schedule/attendance database/API tests, including concurrency, retry, corrections, and no-credit cases.
 3. Implement profile/follow-up and core onboarding, then incentives and at least one real operational insight/action/feedback loop.
-4. Expand browser matrix and acceptance evidence; push the isolated branch and create/update a Draft PR without merging or deploying.
+4. Expand browser matrix and acceptance evidence, keep PR #11 as draft, and update it with each coherent milestone without merging or deploying.
