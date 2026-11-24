@@ -7,6 +7,7 @@ import { loadTask, presentTask, transition, releaseStmts, itemLabel, TaskRow } f
 import { ledgerStmts, runBatch } from '../services/ledger';
 import { startChecks, suggestPrinter, gatewayOnline, PrinterRow, telemetryOf } from '../services/dispatch';
 import { enqueueStmt } from '../services/gateway';
+import { listStoreAuditEvents } from '../services/audit';
 import { hubCall, invalidate, kick } from '../lib/hub';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
@@ -300,6 +301,9 @@ admin.get('/reports/export', async (c) => {
   return new Response('﻿' + lines.join('\n'), { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="taiyue-tasks.csv"` } });
 });
 
-admin.get('/audit', async (c) => c.json({ items: await all(c.env.DB, 'SELECT a.action, a.entity_type AS entityType, a.entity_id AS entityId, a.detail_json AS detail, a.created_at AS createdAt, u.display_name AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.created_at DESC LIMIT 200') }));
+admin.get('/audit', async (c) => {
+  const actor = c.get('actor');
+  return c.json({ items: await listStoreAuditEvents(c.env.DB, actor.storeId) });
+});
 
 export { presentPrinter };
