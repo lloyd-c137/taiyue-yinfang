@@ -181,8 +181,8 @@ admin.get('/printers', async (c) => {
   const out = [];
   for (const p of ps) {
     let job = null;
-    if (p.current_task_id) { const t = await one<TaskRow & { student_name: string }>(c.env.DB, 'SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id WHERE t.id=?', p.current_task_id); if (t) job = { id: t.id, label: `${t.student_name}的${itemLabel(t)}`, progress: t.progress, remainingMin: t.remaining_min, status: t.status }; }
-    const last = p.needs_bed_clear ? await one<TaskRow>(c.env.DB, 'SELECT * FROM print_tasks WHERE printer_id=? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1', p.id) : null;
+    if (p.current_task_id) { const t = await one<TaskRow & { student_name: string }>(c.env.DB, 'SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id WHERE t.id=? AND t.store_id=?', p.current_task_id, a.storeId); if (t) job = { id: t.id, label: `${t.student_name}的${itemLabel(t)}`, progress: t.progress, remainingMin: t.remaining_min, status: t.status }; }
+    const last = p.needs_bed_clear ? await one<TaskRow>(c.env.DB, 'SELECT * FROM print_tasks WHERE printer_id=? AND store_id=? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1', p.id, a.storeId) : null;
     out.push({ ...presentPrinter(p), job, lastJobLabel: last ? itemLabel(last) : null });
   }
   return c.json({ items: out, gatewayOnline: await gatewayOnline(c.env.DB, a.storeId), gateways: await all(c.env.DB, 'SELECT id, name, version, last_seen_at AS lastSeenAt, revoked_at AS revokedAt FROM gateways WHERE store_id=?', a.storeId), colors: COLORS });
@@ -206,8 +206,8 @@ admin.patch('/printers/:id', async (c) => {
   const b = PrinterUpsertReq.partial().parse(await c.req.json());
   const p = await one<PrinterRow>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', c.req.param('id'), a.storeId);
   if (!p) throw notFound();
-  await c.env.DB.batch([stmt(c.env.DB, 'UPDATE printers SET name=COALESCE(?,name), serial=COALESCE(?,serial), lan_ip=COALESCE(?,lan_ip), driver=COALESCE(?,driver), access_code_enc=COALESCE(?,access_code_enc), updated_at=? WHERE id=?',
-    b.name ?? null, b.serial ?? null, b.lanIp ?? null, b.driver ?? null, b.accessCode ? await encrypt(c.env.DATA_KEY, b.accessCode) : null, now(), p.id),
+  await c.env.DB.batch([stmt(c.env.DB, 'UPDATE printers SET name=COALESCE(?,name), serial=COALESCE(?,serial), lan_ip=COALESCE(?,lan_ip), driver=COALESCE(?,driver), access_code_enc=COALESCE(?,access_code_enc), updated_at=? WHERE id=? AND store_id=?',
+    b.name ?? null, b.serial ?? null, b.lanIp ?? null, b.driver ?? null, b.accessCode ? await encrypt(c.env.DATA_KEY, b.accessCode) : null, now(), p.id, a.storeId),
     enqueueStmt(c.env.DB, 'config.reload', {}, { dedupe: `reload:${p.id}:${Date.now()}` }), auditStmt(c.env.DB, a.id, 'printer.update', 'printer', p.id, { ...b, accessCode: b.accessCode ? '***' : undefined })]);
   kick(c.env, a.storeId, wu(c));
   return c.json({ ok: true });
@@ -222,12 +222,12 @@ admin.post('/printers/:id/:action{maintenance|available|bed-clear|pause|resume|s
   if (action === 'maintenance') {
     if (p.current_task_id) throw conflict('正在打印，先停止或等打完');
     const { note } = await c.req.json<{ note?: string }>().catch(() => ({ note: undefined }));
-    stmts.push(stmt(db, "UPDATE printers SET maintenance=1, maintenance_note=?, status='MAINTENANCE', updated_at=? WHERE id=?", note ?? null, now(), p.id));
+    stmts.push(stmt(db, "UPDATE printers SET maintenance=1, maintenance_note=?, status='MAINTENANCE', updated_at=? WHERE id=? AND store_id=?", note ?? null, now(), p.id, a.storeId));
   } else if (action === 'available') {
-    stmts.push(stmt(db, "UPDATE printers SET maintenance=0, maintenance_note=NULL, status=CASE WHEN needs_bed_clear=1 THEN 'NEEDS_BED_CLEAR' ELSE 'IDLE' END, updated_at=? WHERE id=?", now(), p.id));
+    stmts.push(stmt(db, "UPDATE printers SET maintenance=0, maintenance_note=NULL, status=CASE WHEN needs_bed_clear=1 THEN 'NEEDS_BED_CLEAR' ELSE 'IDLE' END, updated_at=? WHERE id=? AND store_id=?", now(), p.id, a.storeId));
   } else if (action === 'bed-clear') {
     if (p.current_task_id) throw conflict('正在打印，不能清台');
-    stmts.push(stmt(db, "UPDATE printers SET needs_bed_clear=0, status=CASE WHEN maintenance=1 THEN 'MAINTENANCE' WHEN status IN ('NEEDS_BED_CLEAR','ERROR') THEN 'IDLE' ELSE status END, bed_clear_confirmed_at=?, bed_clear_confirmed_by=?, updated_at=? WHERE id=?", now(), a.id, now(), p.id));
+    stmts.push(stmt(db, "UPDATE printers SET needs_bed_clear=0, status=CASE WHEN maintenance=1 THEN 'MAINTENANCE' WHEN status IN ('NEEDS_BED_CLEAR','ERROR') THEN 'IDLE' ELSE status END, bed_clear_confirmed_at=?, bed_clear_confirmed_by=?, updated_at=? WHERE id=? AND store_id=?", now(), a.id, now(), p.id, a.storeId));
   } else {
     if (!p.current_task_id) throw conflict('现在没有在打印');
     stmts.push(enqueueStmt(db, `printer.${action}`, { printerId: p.id, taskId: p.current_task_id, code: action === 'stop' ? 'STOPPED_BY_ADMIN' : undefined }, { printerId: p.id, taskId: p.current_task_id, dedupe: `${action}:${p.id}:${Date.now()}` }));

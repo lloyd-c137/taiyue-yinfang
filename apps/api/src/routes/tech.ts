@@ -360,8 +360,8 @@ tech.patch('/devices/:id', async (c) => {
       connection_status=CASE WHEN ? THEN 'NOT_TESTED' ELSE connection_status END,
       activation_level=CASE WHEN ? THEN 'UNVERIFIED' ELSE activation_level END,
       last_connection_test_at=CASE WHEN ? THEN NULL ELSE last_connection_test_at END,
-      last_connection_error=CASE WHEN ? THEN NULL ELSE last_connection_error END,updated_at=? WHERE id=?`)
-      .bind(name.trim(), ip, serial, gatewayId, identityChanged ? 1 : 0, identityChanged ? 1 : 0, identityChanged ? 1 : 0, identityChanged ? 1 : 0, now(), id_),
+      last_connection_error=CASE WHEN ? THEN NULL ELSE last_connection_error END,updated_at=? WHERE id=? AND store_id=?`)
+      .bind(name.trim(), ip, serial, gatewayId, identityChanged ? 1 : 0, identityChanged ? 1 : 0, identityChanged ? 1 : 0, identityChanged ? 1 : 0, now(), id_, c.env.STORE_ID),
     auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'printer.config.updated', 'printer', id_, { identityChanged }),
     ...(identityChanged ? [gatewayReloadStmt(c.env.DB, id_)] : []),
   ]);
@@ -377,7 +377,7 @@ tech.put('/devices/:id/credentials', async (c) => {
   if (!row) return jsonError(404, 'NOT_FOUND', '找不到这台打印机');
   const encrypted = await encrypt(c.env.DATA_KEY, b.accessCode);
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE printers SET access_code_enc=?,connection_status='NOT_TESTED',activation_level='UNVERIFIED',last_connection_test_at=NULL,last_connection_error=NULL,updated_at=? WHERE id=?").bind(encrypted, now(), id_),
+    c.env.DB.prepare("UPDATE printers SET access_code_enc=?,connection_status='NOT_TESTED',activation_level='UNVERIFIED',last_connection_test_at=NULL,last_connection_error=NULL,updated_at=? WHERE id=? AND store_id=?").bind(encrypted, now(), id_, c.env.STORE_ID),
     auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'printer.credentials.replaced', 'printer', id_),
     gatewayReloadStmt(c.env.DB, id_),
   ]);
@@ -420,7 +420,7 @@ tech.get('/connection-tests/:testId', async (c) => {
     await c.env.DB.batch([
       c.env.DB.prepare("UPDATE printer_connection_tests SET status='TIMEOUT',completed_at=?,error_code='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND status IN ('QUEUED','RUNNING')").bind(now(), test.id),
       c.env.DB.prepare("UPDATE gateway_commands SET status='EXPIRED',error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND type='printer.probe' AND status='PENDING'").bind(test.id),
-      c.env.DB.prepare("UPDATE printers SET connection_status='FAILED',last_connection_error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND connection_status='NOT_TESTED'").bind(test.printer_id),
+      c.env.DB.prepare("UPDATE printers SET connection_status='FAILED',last_connection_error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND store_id=? AND connection_status='NOT_TESTED'").bind(test.printer_id, c.env.STORE_ID),
     ]);
     test.status = 'TIMEOUT'; test.error_code = 'P2S_TELEMETRY_TIMEOUT';
   }
@@ -439,13 +439,13 @@ tech.post('/devices/:id/activate', async (c) => {
   if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
   const row = await one<any>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', c.req.param('id'), c.env.STORE_ID);
   if (!row) return jsonError(404, 'NOT_FOUND', '找不到这台打印机');
-  const test = await one<any>(c.env.DB, `SELECT * FROM printer_connection_tests WHERE printer_id=? AND status='PASS' ORDER BY completed_at DESC LIMIT 1`, row.id);
+  const test = await one<any>(c.env.DB, `SELECT * FROM printer_connection_tests WHERE printer_id=? AND gateway_id=? AND status='PASS' ORDER BY completed_at DESC LIMIT 1`, row.id, row.gateway_id);
   const required = test && Date.now() - Date.parse(test.completed_at ?? '') <= 60_000 &&
     ['network_result','tls_result','identity_result','mqtt_auth_result','subscribe_result','telemetry_result'].every((key) => test[key] === 'PASS');
   const live = row.status !== 'OFFLINE' && await assignedGatewayOnline(c.env.DB, row.gateway_id) && !!row.last_telemetry_at && Date.now() - Date.parse(row.last_telemetry_at) <= MAX_AGE_MS;
   if (!required || !live || test.gateway_id !== row.gateway_id) return jsonError(409, 'P2S_NOT_CONNECTED', '需要当前 Gateway 分配下的最新真实连接测试与新鲜遥测');
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE printers SET activation_level='CONNECTED',connection_status='CONNECTED',updated_at=? WHERE id=?").bind(now(), row.id),
+    c.env.DB.prepare("UPDATE printers SET activation_level='CONNECTED',connection_status='CONNECTED',updated_at=? WHERE id=? AND store_id=?").bind(now(), row.id, c.env.STORE_ID),
     auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'printer.activated.connected', 'printer', row.id, { testId: test.id }),
   ]);
   return c.json({ id: row.id, activationLevel: 'CONNECTED', printSchedulingEnabled: false });
