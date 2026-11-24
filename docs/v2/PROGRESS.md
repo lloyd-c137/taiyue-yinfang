@@ -6,7 +6,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Latest functional code commit: pending onboarding v2 milestone; latest integration coverage commit: `b9da690 Verify course package refund reconciliation`.
+- Latest functional code commit: `6100378 Expand role-specific onboarding guides`; latest integration coverage commit: `b9da690 Verify course package refund reconciliation`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: future-attendance guard (`4227033`); latest scenario coverage: class transfer (`aaada89`) and teacher-mediated redemption/cancellation (`80ddb98`).
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft with course profile reconciliation, historical class transfer verification, future-attendance guard, redemption/cancellation, and simulated production fulfillment evidence pushed; GitHub reports no CI checks. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, payload-bound idempotency, export authorization/audit, and CSV safety evidence.
