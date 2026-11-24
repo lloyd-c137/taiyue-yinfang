@@ -6,10 +6,10 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current code HEAD: `088846a Record gateway command scope milestone`.
+- Current code HEAD: `7af75cd Scope profile and shop analytics by store` (this progress update follows that functional commit).
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest pushed functional milestone: `a71ad5f Scope gateway command dispatch by store`; tenant-scoped profile/report query work is being validated.
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; latest recorded state was `MERGEABLE` / `CLEAN`; no checks were reported. PR body includes profile, follow-up, event, wishlist, and incentive-analysis work.
+- Latest pushed functional milestone: `7af75cd Scope profile and shop analytics by store`.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; no CI checks were reported after the latest push. PR body includes profile, follow-up, event, wishlist, incentive analysis, and store-scope work.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
