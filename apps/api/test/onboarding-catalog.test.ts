@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADMIN_GUIDE, ONBOARDING_VERSION, TEACHER_GUIDE } from '@taiyue/shared';
+import { ADMIN_GUIDE, ONBOARDING_VERSION, onboardingStepsForOperation, TEACHER_GUIDE } from '@taiyue/shared';
 import { onboardingEvidenceIds } from '../src/routes/onboarding';
 
 describe('role-specific onboarding catalog', () => {
@@ -21,5 +21,36 @@ describe('role-specific onboarding catalog', () => {
     const actionSteps = [...TEACHER_GUIDE, ...ADMIN_GUIDE].filter((step) => step.kind === 'action');
     expect(actionSteps.every((step) => onboardingEvidenceIds.has(step.id))).toBe(true);
     expect(ADMIN_GUIDE.filter((step) => step.kind === 'read').length).toBeGreaterThan(0);
+  });
+
+  it('automatically matches successful requests to only the lesson they demonstrate', () => {
+    expect(onboardingStepsForOperation('TEACHER', 'POST', '/teacher/sessions/s1/attendance', {})).toEqual(['teacher-attendance']);
+    expect(onboardingStepsForOperation('TEACHER', 'POST', '/points/grants', { studentIds: ['a', 'b'] })).toEqual(['teacher-batch-points']);
+    expect(onboardingStepsForOperation('TEACHER', 'POST', '/points/grants', { studentIds: ['a'] })).toEqual(['teacher-extra-points', 'teacher-single-points']);
+    expect(onboardingStepsForOperation('TEACHER', 'POST', '/wishlist', {})).toEqual(['teacher-favorite']);
+    expect(onboardingStepsForOperation('TEACHER', 'POST', '/wishlist/w1/goal', {})).toEqual(['teacher-goal']);
+    expect(onboardingStepsForOperation('TEACHER', 'POST', '/tasks', { baseDesignId: 'd1' })).toEqual(['teacher-redemption', 'teacher-seal-design']);
+    expect(onboardingStepsForOperation('TEACHER', 'POST', '/tasks/t1/issues', {})).toEqual(['teacher-cancel-issue']);
+    expect(onboardingStepsForOperation('TEACHER', 'POST', '/tasks/t1/cancel', {})).toEqual(['teacher-cancel-issue']);
+    expect(onboardingStepsForOperation('TEACHER', 'POST', '/tasks/pickups/confirm', {})).toEqual(['teacher-handoff']);
+    expect(onboardingStepsForOperation('ADMIN', 'PUT', '/admin/settings', {})).toEqual(['admin-settings']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/accounts', { role: 'TEACHER' })).toEqual(['admin-teacher-account']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/accounts', { role: 'STUDENT' })).toEqual(['admin-student-create']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/accounts/import', {}, { created: [{ login: 's1' }] })).toEqual(['admin-student-import']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/accounts/import', {}, { created: [] })).toEqual([]);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/classes', {})).toEqual(['admin-classes']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/schedule-rules', { classId: 'c1' })).toEqual(['admin-class-schedule']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/schedule-rules', { studentId: 's1' })).toEqual(['admin-student-schedule']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/courses/packages', {})).toEqual(['admin-packages']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/courses/packages/p1/entries', { kind: 'REFUND' })).toEqual(['admin-credit-correction']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/points/grants', { studentIds: ['s1'] })).toEqual(['admin-points-rules']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/models/m1/file', undefined, {})).toEqual(['admin-catalog']);
+    expect(onboardingStepsForOperation('ADMIN', 'PUT', '/admin/pricing', {})).toEqual(['admin-pricing']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/printers', {})).toEqual(['admin-printers']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/tasks/t1/resolve', {})).toEqual(['admin-print-issue']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/tasks/pickups/confirm', {})).toEqual(['admin-delivery']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/followups', {})).toEqual(['admin-student-followup']);
+    expect(onboardingStepsForOperation('ADMIN', 'GET', '/admin/analytics/export?type=classes')).toEqual(['admin-data-export']);
+    expect(onboardingStepsForOperation(null, 'POST', '/admin/classes', {})).toEqual([]);
   });
 });

@@ -8,6 +8,7 @@ export type OnboardingStep = {
 };
 
 export const ONBOARDING_VERSION = 2;
+export type OnboardingRole = 'TEACHER' | 'ADMIN';
 
 export const TEACHER_GUIDE: OnboardingStep[] = [
   { id: 'teacher-workbench', chapter: '工作台与课堂', title: '认识老师工作台', detail: '工作台集中显示课堂入口、登分、帮兑换和待交付成品。学生不登录平台，由老师协助操作。', path: '/t', kind: 'read' },
@@ -35,7 +36,7 @@ export const ADMIN_GUIDE: OnboardingStep[] = [
   { id: 'admin-settings', chapter: '日常管理', title: '检查门店基础设置', detail: '账号与设置页面维护门店规则。修改前确认积分额度、时区和生产参数适用于本门店。', path: '/a/accounts', kind: 'action' },
   { id: 'admin-teacher-account', chapter: '学生、老师与班级', title: '创建老师账号', detail: '使用独立账号并按最小需要分配班级；首次登录后由老师设置自己的密码。', path: '/a/accounts', kind: 'action' },
   { id: 'admin-student-create', chapter: '学生、老师与班级', title: '创建学生资料', detail: '只记录开展教学所需的信息。学生不登录平台，日常操作由老师协助。', path: '/a/accounts', kind: 'action' },
-  { id: 'admin-student-import', chapter: '学生、老师与班级', title: '批量导入学生', detail: '导入前核对列名、必填项和重复项；处理失败行后再确认结果。', path: '/a/accounts', kind: 'read' },
+  { id: 'admin-student-import', chapter: '学生、老师与班级', title: '批量导入学生', detail: '先预览列名、必填项和重复项；确认无错误后再导入，并核对新增人数。', path: '/a/accounts', kind: 'action' },
   { id: 'admin-classes', chapter: '学生、老师与班级', title: '创建和管理班级', detail: '维护班级、学生成员和负责老师；成员调整保留历史关系。', path: '/a/accounts', kind: 'action' },
   { id: 'admin-class-schedule', chapter: '课程、课包与消课', title: '设置班级固定排课', detail: '按门店时区设置每周时段和有效日期；修改规则不改写历史课堂。', path: '/a/schedule', kind: 'action' },
   { id: 'admin-student-schedule', chapter: '课程、课包与消课', title: '设置学生个人排课', detail: '可为学生设置独立时段或额外课程；检查与班级时段的冲突提示。', path: '/a/schedule', kind: 'action' },
@@ -58,3 +59,42 @@ export const ADMIN_GUIDE: OnboardingStep[] = [
   { id: 'admin-security', chapter: '账号、安全与帮助', title: '检查账号权限与审计', detail: '老师只能查看授权教学范围；管理员专属档案、财务和经营数据不得通过分享链接外泄。', path: '/a/accounts', kind: 'read' },
   { id: 'admin-help', chapter: '账号、安全与帮助', title: '继续学习帮助内容', detail: '按当前任务分段学习。教程会区分已阅读内容与已验证的实际操作。', path: '/a', kind: 'read' },
 ];
+
+/** Match a successful business request to the lesson it demonstrates. The API
+ * still verifies the actual persisted evidence and the actor's role. */
+export function onboardingStepsForOperation(role: OnboardingRole | null, method: string, path: string, body?: unknown, result?: any): string[] {
+  if (!role) return [];
+  const verb = method.toUpperCase(), route = path.split('?')[0].replace(/\/$/, ''), payload = body && typeof body === 'object' ? body as Record<string, any> : {};
+  if (role === 'TEACHER') {
+    if (verb === 'POST' && /^\/teacher\/sessions\/[^/]+\/attendance$/.test(route)) return ['teacher-attendance'];
+    if (verb === 'POST' && route === '/points/grants') {
+      const count = Array.isArray(payload.studentIds) ? payload.studentIds.length : 0;
+      return count > 1 ? ['teacher-batch-points'] : count === 1 ? ['teacher-extra-points', 'teacher-single-points'] : [];
+    }
+    if (verb === 'POST' && route === '/wishlist') return ['teacher-favorite'];
+    if (verb === 'POST' && /^\/wishlist\/[^/]+\/goal$/.test(route)) return ['teacher-goal'];
+    if (verb === 'POST' && route === '/tasks') return payload.baseDesignId ? ['teacher-redemption', 'teacher-seal-design'] : ['teacher-redemption'];
+    if (verb === 'POST' && /^\/tasks\/[^/]+\/issues$/.test(route)) return ['teacher-cancel-issue'];
+    if (verb === 'POST' && /^\/tasks\/[^/]+\/cancel$/.test(route)) return ['teacher-cancel-issue'];
+    if (verb === 'POST' && route === '/tasks/pickups/confirm') return ['teacher-handoff'];
+    return [];
+  }
+  if (verb === 'PUT' && route === '/admin/settings') return ['admin-settings'];
+  if (verb === 'POST' && route === '/admin/accounts') {
+    return payload.role === 'TEACHER' ? ['admin-teacher-account'] : payload.role === 'STUDENT' ? ['admin-student-create'] : [];
+  }
+  if (verb === 'POST' && route === '/admin/accounts/import') return Array.isArray(result?.created) && result.created.length ? ['admin-student-import'] : [];
+  if (verb === 'POST' && route === '/admin/classes') return ['admin-classes'];
+  if (verb === 'POST' && route === '/admin/schedule-rules') return payload.classId ? ['admin-class-schedule'] : payload.studentId ? ['admin-student-schedule'] : [];
+  if (verb === 'POST' && route === '/admin/courses/packages') return ['admin-packages'];
+  if (verb === 'POST' && /^\/admin\/courses\/packages\/[^/]+\/entries$/.test(route) && ['ADJUSTMENT', 'REVERSAL', 'REFUND'].includes(String(payload.kind))) return ['admin-credit-correction'];
+  if (verb === 'POST' && route === '/points/grants') return ['admin-points-rules'];
+  if ((verb === 'POST' && /^\/admin\/models(?:\/[^/]+(?:\/file|\/list|\/unlist|\/validate|\/cover)?)?$/.test(route)) || (verb === 'PATCH' && /^\/admin\/models\/[^/]+$/.test(route))) return ['admin-catalog'];
+  if (verb === 'PUT' && route === '/admin/pricing') return ['admin-pricing'];
+  if ((verb === 'POST' || verb === 'PATCH') && /^\/admin\/printers(?:\/[^/]+(?:\/[^/]+)?)?$/.test(route)) return ['admin-printers'];
+  if (verb === 'POST' && /^\/admin\/tasks\/[^/]+\/resolve$/.test(route)) return ['admin-print-issue'];
+  if (verb === 'POST' && route === '/tasks/pickups/confirm') return ['admin-delivery'];
+  if (verb === 'POST' && route === '/admin/followups') return ['admin-student-followup'];
+  if (verb === 'GET' && (route === '/admin/analytics/export' || route === '/admin/reports/export')) return ['admin-data-export'];
+  return [];
+}

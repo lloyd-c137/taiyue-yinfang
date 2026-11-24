@@ -21,6 +21,7 @@ const evidence: Record<string, { role: 'TEACHER' | 'ADMIN'; sql: string }> = {
   'admin-settings': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM audit_logs WHERE actor_id=? AND action='settings.update' LIMIT 1" },
   'admin-teacher-account': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM audit_logs WHERE actor_id=? AND action='account.create' AND json_extract(detail_json,'$.role')='TEACHER' LIMIT 1" },
   'admin-student-create': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM audit_logs WHERE actor_id=? AND action='account.create' AND json_extract(detail_json,'$.role')='STUDENT' LIMIT 1" },
+  'admin-student-import': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM audit_logs WHERE actor_id=? AND action='account.create' AND json_extract(detail_json,'$.role')='STUDENT' LIMIT 1" },
   'admin-classes': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM audit_logs WHERE actor_id=? AND action='class.create' LIMIT 1" },
   'admin-class-schedule': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM schedule_rules WHERE created_by=? AND class_id IS NOT NULL LIMIT 1" },
   'admin-student-schedule': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM schedule_rules WHERE created_by=? AND student_id IS NOT NULL LIMIT 1" },

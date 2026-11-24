@@ -1,5 +1,9 @@
 import { QueryClient } from '@tanstack/react-query';
 import i18n from '../i18n';
+import { onboardingStepsForOperation, OnboardingRole } from '@taiyue/shared';
+
+let apiActorRole: OnboardingRole | null = null;
+export const setApiActorRole = (role: OnboardingRole | null) => { apiActorRole = role; };
 
 export class ApiErr extends Error {
   constructor(public status: number, public code: string, message: string, public details?: any) { super(message); }
@@ -26,6 +30,12 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     const e = new ApiErr(res.status, code, message, data?.details);
     if (e.code === 'UNAUTHENTICATED' || e.code === 'MUST_CHANGE_PASSWORD') window.dispatchEvent(new CustomEvent('taiyue:auth', { detail: e.code }));
     throw e;
+  }
+  const steps = onboardingStepsForOperation(apiActorRole, method, path, opts.body, data);
+  if (steps.length) {
+    void Promise.all(steps.map((stepId) => api(`/onboarding/steps/${encodeURIComponent(stepId)}`, { body: { action: 'verify' }, idem: false })))
+      .then(() => qc.invalidateQueries({ queryKey: ['onboarding'] }))
+      .catch(() => { /* The business write is already complete; manual verification remains available. */ });
   }
   return data as T;
 }

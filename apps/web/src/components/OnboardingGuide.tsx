@@ -22,6 +22,7 @@ export function OnboardingGuide({ me }: { me: Me }) {
   const currentSteps = steps.filter((step) => step.chapter === chapter);
   const next = steps.find((step) => !done.has(step.id));
   const launcher = { ...launcherStyle, bottom: me.role === 'TEACHER' ? 'calc(82px + env(safe-area-inset-bottom))' : '18px' };
+  useEffect(() => { if (open && progress.data && next) setChapter(next.chapter); }, [open, progress.data, next]);
   useEffect(() => {
     if (!open) return;
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : launcherButton.current;
@@ -46,7 +47,7 @@ export function OnboardingGuide({ me }: { me: Me }) {
     {open && <>
       <button aria-label="关闭新手引导" onClick={() => setOpen(false)} style={scrimStyle} />
       <aside id="onboarding-guide" ref={panel} role="dialog" aria-modal="true" tabIndex={-1} aria-label="新手引导" style={panelStyle}>
-        <div style={{ display: 'flex', alignItems: 'start', justifyContent: 'space-between', gap: 12 }}><div><b style={{ fontSize: 20 }}>{me.role === 'TEACHER' ? '老师工作指南' : '管理员工作指南'}</b><p style={{ margin: '6px 0', color: '#61707d' }}>进度会自动保存。完成对应业务操作后，再验证这一节。</p></div><button aria-label="关闭" onClick={() => setOpen(false)} style={iconButton}>×</button></div>
+        <div style={{ display: 'flex', alignItems: 'start', justifyContent: 'space-between', gap: 12 }}><div><b style={{ fontSize: 20 }}>{me.role === 'TEACHER' ? '老师工作指南' : '管理员工作指南'}</b><p style={{ margin: '6px 0', color: '#61707d' }}>操作成功后会自动核对；如果记录未更新，也可以手动验证。</p></div><button aria-label="关闭" onClick={() => setOpen(false)} style={iconButton}>×</button></div>
         <div aria-label="操作验证进度" style={{ height: 8, background: '#e6edf2', borderRadius: 8, margin: '12px 0 6px' }}><div style={{ width: `${completedCount / steps.filter((step) => step.kind === 'action').length * 100}%`, height: '100%', background: '#36a66b', borderRadius: 8 }} /></div><p className="note" style={{ margin: '0 0 12px' }}>操作已验证 {completedCount}/{steps.filter((step) => step.kind === 'action').length} · 内容已阅读 {reviewedCount}/{steps.filter((step) => step.kind === 'read').length}</p><div role="tablist" aria-label="教程章节" style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 10 }}>{chapters.map((name) => <button key={name} type="button" role="tab" aria-selected={chapter === name} onClick={() => setChapter(name)} style={{ ...quietButton, whiteSpace: 'nowrap', background: chapter === name ? '#eaf4fb' : '#fff' }}>{name}</button>)}</div>
         <div style={{ display: 'grid', gap: 10, overflowY: 'auto', maxHeight: 'min(62vh, 560px)' }}>
           {currentSteps.map((step, index) => { const status = done.get(step.id); return <section key={step.id} style={{ border: '1px solid #e3e9ed', borderRadius: 14, padding: 13, background: status === 'COMPLETED' || status === 'REVIEWED' ? '#f0f9f2' : '#fff' }}>
