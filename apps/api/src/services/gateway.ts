@@ -107,7 +107,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
         auditStmt(db, `gateway:${gatewayId}`, `printer.file.${operation.kind.toLowerCase()}.completed`, 'printer', operation.printer_id, { operationId: operation.id, status: ok ? 'DONE' : 'FAILED', fileName: operation.file_name ?? null, size: operation.expected_size ?? null, errorCode }),
       ]);
       if (operation.object_key) await env.FILES.delete(operation.object_key);
-      await writeDiagnosticLog(db, { level: ok ? 'INFO' : 'ERROR', service: 'gateway', event: `printer.file.${operation.kind.toLowerCase()}.completed`, actorId: `gateway:${gatewayId}`, errorCode, context: { operationId: operation.id, printerId: operation.printer_id, status: ok ? 'DONE' : 'FAILED' } });
+      await writeDiagnosticLog(db, { level: ok ? 'INFO' : 'ERROR', service: 'gateway', storeId, event: `printer.file.${operation.kind.toLowerCase()}.completed`, actorId: `gateway:${gatewayId}`, errorCode, context: { operationId: operation.id, printerId: operation.printer_id, status: ok ? 'DONE' : 'FAILED' } });
       return { invalidate: { roles: ['ADMIN'], keys: [`printer:${operation.printer_id}`] } };
     }
     case 'printer.native_result': {
@@ -158,12 +158,12 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
           typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : null, test.id),
         auditStmt(db, `gateway:${gatewayId}`, 'printer.connection_test.completed', 'printer', test.printer_id, { testId: test.id, status: probePass ? 'PASS' : 'FAIL', ...safe }),
       ]);
-      await writeDiagnosticLog(db, { level: probePass ? 'INFO' : 'ERROR', service: 'gateway', event: 'printer.connection_test.completed', actorId: `gateway:${gatewayId}`, errorCode: probePass ? null : (typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : 'P2S_PROBE_FAILED'), message: `Printer connection diagnostic ${probePass ? 'passed' : 'failed'}`, context: { testId: test.id, printerId: test.printer_id, ...safe } });
+      await writeDiagnosticLog(db, { level: probePass ? 'INFO' : 'ERROR', service: 'gateway', storeId, event: 'printer.connection_test.completed', actorId: `gateway:${gatewayId}`, errorCode: probePass ? null : (typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : 'P2S_PROBE_FAILED'), message: `Printer connection diagnostic ${probePass ? 'passed' : 'failed'}`, context: { testId: test.id, printerId: test.printer_id, ...safe } });
       return { invalidate: { roles: ['ADMIN'], keys: [`printer:${test.printer_id}`, 'printers'] } };
     }
     case 'command.ack': {
       await db.prepare("UPDATE gateway_commands SET status=?, acked_at=?, error=? WHERE id=?").bind(p.ok ? 'ACKED' : 'FAILED', now(), p.error ?? null, p.commandId).run();
-      if (!p.ok) await writeDiagnosticLog(db, { level: 'ERROR', service: 'gateway', event: 'command.ack_failed', actorId: `gateway:${gatewayId}`, errorCode: typeof p.error === 'string' && /^[A-Z0-9_]{2,80}$/.test(p.error) ? p.error : 'DEVICE_COMMAND_FAILED', context: { commandId: String(p.commandId ?? '').slice(0, 100) } });
+      if (!p.ok) await writeDiagnosticLog(db, { level: 'ERROR', service: 'gateway', storeId, event: 'command.ack_failed', actorId: `gateway:${gatewayId}`, errorCode: typeof p.error === 'string' && /^[A-Z0-9_]{2,80}$/.test(p.error) ? p.error : 'DEVICE_COMMAND_FAILED', context: { commandId: String(p.commandId ?? '').slice(0, 100) } });
       if (!p.ok) {
         const cmd = await one<any>(db, 'SELECT * FROM gateway_commands WHERE id=?', p.commandId);
         if (cmd?.type === 'printer.start' && cmd.task_id) {

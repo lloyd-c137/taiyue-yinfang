@@ -39,7 +39,7 @@ app.use('*', async (c, next) => {
     const level = c.res.status >= 500 ? 'ERROR' : c.res.status >= 400 ? 'WARN' : 'INFO';
     const actor = (c.get('techOwner') as { id?: string } | undefined)?.id ?? (c.get('actor') as { id?: string } | undefined)?.id ?? null;
     await writeDiagnosticLog(c.env.DB, {
-      level, service: 'api', event: c.res.status >= 400 ? 'request.failed' : 'request.completed',
+      level, service: 'api', storeId: c.env.STORE_ID, event: c.res.status >= 400 ? 'request.failed' : 'request.completed',
       requestId: c.get('requestId'), actorId: actor, method: c.req.method,
       path: c.req.path, status: c.res.status, durationMs: Math.round(performance.now() - startedAt),
       errorCode, context: { cfRay: c.req.header('cf-ray') ?? null },
@@ -90,7 +90,7 @@ app.route('/gateway', gateway);
 
 app.onError(async (e, c) => {
   if (!(e instanceof ApiError) && !(e instanceof ZodError)) await writeDiagnosticLog(c.env.DB, {
-    level: 'ERROR', service: 'api', event: 'exception.unhandled', requestId: c.get('requestId'),
+    level: 'ERROR', service: 'api', storeId: c.env.STORE_ID, event: 'exception.unhandled', requestId: c.get('requestId'),
     method: c.req.method, path: c.req.path, status: 500, errorCode: 'INTERNAL',
     message: e instanceof Error ? e.message : String(e),
     context: { name: e instanceof Error ? e.name : 'UnknownError', stack: e instanceof Error ? e.stack : undefined },

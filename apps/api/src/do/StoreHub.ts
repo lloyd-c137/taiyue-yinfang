@@ -176,7 +176,7 @@ export class StoreHub extends DurableObject<Env> {
       if (['task.prepared', 'task.prepare_failed', 'task.finished', 'task.failed', 'model.validated'].includes(msg.type)) await this.serial(() => this.pump());
     } catch (e) {
       await writeDiagnosticLog(this.env.DB, {
-        level: 'ERROR', service: 'gateway', event: 'gateway.event_failed', actorId: `gateway:${gid}`,
+        level: 'ERROR', service: 'gateway', storeId: this.storeId, event: 'gateway.event_failed', actorId: `gateway:${gid}`,
         errorCode: 'GATEWAY_EVENT_FAILED', message: e instanceof Error ? e.message : String(e),
         context: { messageType: String(msg?.type ?? 'unknown'), messageId: String(msg?.id ?? '').slice(0, 100), stack: e instanceof Error ? e.stack : undefined },
       });

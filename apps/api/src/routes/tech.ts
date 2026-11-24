@@ -5,6 +5,7 @@ import { b64, randomToken, sha256Hex, verifyPassword, encrypt, hmacHex, unb64 } 
 import { hubCall, kick } from '../lib/hub';
 import { inspectSliced3MF } from '../lib/p2s-3mf';
 import { resolveAmsMapping } from '../lib/p2s-3mf';
+import { buildDiagnosticLogFilter } from '../services/diagnostics';
 
 type H = { Bindings: Env; Variables: { techOwner: { id: string; login: string; displayName: string; sessionId: string } } };
 type TechSessionRow = { id: string; tech_owner_id: string; login: string; display_name: string; preferred_locale: string; last_seen_at: string; expires_at: string; status: string };
@@ -110,17 +111,7 @@ tech.get('/logs', async (c) => {
   const page = Math.max(1, Math.min(10_000, Number(c.req.query('page') ?? 1) || 1));
   const perPage = Math.max(10, Math.min(100, Number(c.req.query('perPage') ?? 50) || 50));
   if (!['ALL', 'DEBUG', 'INFO', 'WARN', 'ERROR'].includes(level)) return jsonError(400, 'BAD_LOG_FILTER', '日志级别筛选无效');
-  const conditions: string[] = [];
-  const args: unknown[] = [];
-  if (level !== 'ALL') { conditions.push("level IN ('ERROR','WARN')"); if (level === 'ERROR') conditions[0] = "level='ERROR'"; else if (level === 'INFO') conditions[0] = "level IN ('ERROR','WARN','INFO')"; else if (level === 'DEBUG') conditions[0] = '1=1'; }
-  conditions.push("service IN ('gateway','tech','node-connector')");
-  if (service && ['gateway', 'tech', 'node-connector'].includes(service)) { conditions.push('service=?'); args.push(service); }
-  if (query) {
-    const pattern = `%${query.replace(/[\\%_]/g, '\\$&')}%`;
-    conditions.push("(event LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\' OR request_id LIKE ? ESCAPE '\\' OR error_code LIKE ? ESCAPE '\\' OR message LIKE ? ESCAPE '\\' OR context_json LIKE ? ESCAPE '\\')");
-    args.push(pattern, pattern, pattern, pattern, pattern, pattern);
-  }
-  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const { where, args } = buildDiagnosticLogFilter(c.env.STORE_ID, { level, service, query });
   const [total, rows] = await Promise.all([
     one<{ total: number }>(c.env.DB, `SELECT COUNT(*) AS total FROM app_logs ${where}`, ...args),
     all<any>(c.env.DB, `SELECT id,level,service,event,request_id AS requestId,method,path,status,duration_ms AS durationMs,error_code AS errorCode,message,created_at AS createdAt FROM app_logs ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`, ...args, perPage, (page - 1) * perPage),
@@ -134,9 +125,9 @@ tech.post('/logs/client', async (c) => {
   try { body = await c.req.json(); } catch { return jsonError(400, 'BAD_JSON', '日志格式不正确'); }
   if (!body || !['error', 'rejection'].includes(body.kind) || typeof body.message !== 'string' || body.message.length > 1500 || typeof body.stack !== 'string' || body.stack.length > 5000 || typeof body.source !== 'string' || body.source.length > 240) return jsonError(400, 'BAD_CLIENT_LOG', '客户端日志格式不正确');
   const actor = c.get('techOwner');
-  const recent = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM app_logs WHERE actor_id=? AND event LIKE 'client.%' AND created_at >= ?", actor.id, new Date(Date.now() - 5 * 60_000).toISOString());
+  const recent = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM app_logs WHERE actor_id=? AND event LIKE 'client.%' AND created_at >= ?", `tech:${actor.id}`, new Date(Date.now() - 5 * 60_000).toISOString());
   if (Number(recent?.n ?? 0) >= 30) return c.json({ ok: false, code: 'RATE_LIMITED' }, 429);
-  await writeDiagnosticLog(c.env.DB, { level: 'ERROR', service: 'web', event: `client.unhandled_${body.kind}`, actorId: `tech:${actor.id}`, message: body.message, context: { stack: body.stack, source: body.source, line: Number.isInteger(body.line) ? body.line : null, column: Number.isInteger(body.column) ? body.column : null } });
+  await writeDiagnosticLog(c.env.DB, { level: 'ERROR', service: 'web', storeId: c.env.STORE_ID, event: `client.unhandled_${body.kind}`, actorId: `tech:${actor.id}`, message: body.message, context: { stack: body.stack, source: body.source, line: Number.isInteger(body.line) ? body.line : null, column: Number.isInteger(body.column) ? body.column : null } });
   return c.json({ ok: true });
 });
 
@@ -169,7 +160,7 @@ tech.get('/overview', async (c) => {
       FROM gateway_commands g LEFT JOIN printers p ON p.id=g.printer_id WHERE g.status='FAILED'
         AND (p.store_id=? OR g.gateway_id IN (SELECT id FROM gateways WHERE store_id=?)) ORDER BY time DESC LIMIT 3`, c.env.STORE_ID, c.env.STORE_ID),
     all<any>(db, `SELECT service AS source,event AS type,COALESCE(path,service) AS resource,COALESCE(error_code,message,event) AS message,created_at AS time
-      FROM app_logs WHERE service IN ('gateway','tech','node-connector') AND level IN ('WARN','ERROR') ORDER BY created_at DESC LIMIT 5`),
+      FROM app_logs WHERE store_id=? AND service IN ('gateway','tech','node-connector') AND level IN ('WARN','ERROR') ORDER BY created_at DESC LIMIT 5`, c.env.STORE_ID),
     one<any>(db, `SELECT (SELECT COUNT(*) FROM printers WHERE store_id=?) AS printers, (SELECT COUNT(*) FROM print_tasks WHERE store_id=?) AS tasks,
       (SELECT COUNT(*) FROM gateways WHERE store_id=? AND revoked_at IS NULL) AS gateways`, c.env.STORE_ID, c.env.STORE_ID, c.env.STORE_ID),
   ]);
@@ -178,7 +169,7 @@ tech.get('/overview', async (c) => {
     SUM(CAST(strftime('%s', finished_at) AS INTEGER) - CAST(strftime('%s', started_at) AS INTEGER)) AS seconds
     FROM print_tasks WHERE store_id=? AND finished_at >= ? AND started_at IS NOT NULL GROUP BY hour ORDER BY hour`, c.env.STORE_ID, since);
   const recentEvents = await all<any>(db, `SELECT service AS source,created_at AS time,event AS type,COALESCE(path,service) AS resource,COALESCE(error_code,message,event) AS message
-    FROM app_logs WHERE service IN ('gateway','tech','node-connector') ORDER BY created_at DESC LIMIT 5`);
+    FROM app_logs WHERE store_id=? AND service IN ('gateway','tech','node-connector') ORDER BY created_at DESC LIMIT 5`, c.env.STORE_ID);
   const traces = hourlyJobs.map((row) => ({ ...row, count: Number(row.events ?? 0), jobs: Number(row.jobs ?? 0) }));
   return c.json({
     generatedAt: timestamp,
@@ -794,10 +785,10 @@ tech.post('/devices/:id/native-control', async (c) => {
 
 tech.get('/data/schema', async (c) => {
   const items = await Promise.all(Object.entries(tableSpec).map(async ([table, spec]) => {
-    const scope = table === 'app_logs' ? "WHERE service IN ('gateway','tech','node-connector')" : table === 'printers' || table === 'gateways'
+    const scope = table === 'app_logs' ? "WHERE store_id=? AND service IN ('gateway','tech','node-connector')" : table === 'printers' || table === 'gateways'
       ? 'WHERE store_id=?' : table === 'gateway_commands' ? 'WHERE printer_id IN (SELECT id FROM printers WHERE store_id=?) OR gateway_id IN (SELECT id FROM gateways WHERE store_id=?)'
       : 'WHERE printer_id IN (SELECT id FROM printers WHERE store_id=?)';
-    const args = table === 'app_logs' ? [] : table === 'gateway_commands' ? [c.env.STORE_ID, c.env.STORE_ID] : [c.env.STORE_ID];
+    const args = table === 'gateway_commands' ? [c.env.STORE_ID, c.env.STORE_ID] : [c.env.STORE_ID];
     const count = await one<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n FROM ${table} ${scope}`, ...args);
     return { name: table, label: spec.label, count: count?.n ?? 0 };
   }));
@@ -814,7 +805,7 @@ tech.get('/data/:table', async (c) => {
   const direction = c.req.query('direction') === 'asc' ? 'ASC' : 'DESC';
   const status = (c.req.query('status') ?? '').slice(0, 40);
   const conditions: string[] = [], args: unknown[] = [];
-  if (name === 'app_logs') conditions.push("service IN ('gateway','tech','node-connector')");
+  if (name === 'app_logs') { conditions.push('store_id=?', "service IN ('gateway','tech','node-connector')"); args.push(c.env.STORE_ID); }
   else if (name === 'printers' || name === 'gateways') { conditions.push('store_id=?'); args.push(c.env.STORE_ID); }
   else if (name === 'gateway_commands') { conditions.push('(printer_id IN (SELECT id FROM printers WHERE store_id=?) OR gateway_id IN (SELECT id FROM gateways WHERE store_id=?))'); args.push(c.env.STORE_ID, c.env.STORE_ID); }
   else { conditions.push('printer_id IN (SELECT id FROM printers WHERE store_id=?)'); args.push(c.env.STORE_ID); }

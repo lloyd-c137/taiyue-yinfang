@@ -41,7 +41,7 @@ export function sameOriginRequest(request: Request, appEnv?: string) {
 export const id = () => ulid();
 
 type DiagnosticLog = {
-  level: 'DEBUG' | 'INFO' | 'WARN' | 'ERROR'; service: string; event: string;
+  level: 'DEBUG' | 'INFO' | 'WARN' | 'ERROR'; service: string; event: string; storeId?: string | null;
   requestId?: string | null; actorId?: string | null; method?: string | null;
   path?: string | null; status?: number | null; durationMs?: number | null;
   errorCode?: string | null; message?: string | null; context?: unknown;
@@ -67,9 +67,9 @@ export async function writeDiagnosticLog(db: D1Database, entry: DiagnosticLog) {
   const row = { id: id(), ...safe, contextJson: JSON.stringify(safe.context), createdAt: now() };
   try {
     await db.prepare(`INSERT INTO app_logs
-      (id, level, service, event, request_id, actor_id, method, path, status, duration_ms, error_code, message, context_json, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(row.id, row.level, row.service, row.event, row.requestId ?? null, row.actorId ?? null,
+      (id, store_id, level, service, event, request_id, actor_id, method, path, status, duration_ms, error_code, message, context_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(row.id, row.storeId ?? null, row.level, row.service, row.event, row.requestId ?? null, row.actorId ?? null,
         row.method ?? null, row.path ?? null, row.status ?? null, row.durationMs ?? null,
         row.errorCode ?? null, row.message || null, row.contextJson, row.createdAt).run();
   } catch {
