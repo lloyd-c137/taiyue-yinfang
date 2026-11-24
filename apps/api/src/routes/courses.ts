@@ -103,7 +103,24 @@ courses.post('/packages/:packageId/entries', async (c) => {
     if (!body.reversesId || body.creditsDelta === 0) throw bad('冲正必须指定原流水和相反课时');
     if (body.amountCents === undefined) throw bad('冲正需要原流水对应的金额');
   } else if (body.reversesId || body.amountCents != null) throw bad('只有退款记录可以填写退款金额或冲正记录可以引用原流水');
-  const result = await appendCourseCredit(c.env.DB, c.get('actor'), { packageId: c.req.param('packageId'), ...body, idempotencyKey: key });
+  const actor = c.get('actor'), db = c.env.DB;
+  const reversalSource = body.kind === 'REVERSAL' && body.reversesId
+    ? await one<any>(db, `SELECT id,student_id AS studentId,reference_type AS referenceType,reference_id AS referenceId
+        FROM course_credit_ledger WHERE id=? AND package_id=? AND store_id=?`, body.reversesId, c.req.param('packageId'), actor.storeId)
+    : null;
+  const currentOutcome = reversalSource && ['lesson_session','attendance_correction'].includes(reversalSource.referenceType)
+    ? await one<any>(db, `SELECT status,credit_ledger_id AS creditLedgerId FROM lesson_credit_outcomes
+        WHERE lesson_session_id=? AND store_id=? AND student_id=?`, reversalSource.referenceId, actor.storeId, reversalSource.studentId)
+    : null;
+  const result = await appendCourseCredit(db, actor, { packageId: c.req.param('packageId'), ...body, idempotencyKey: key,
+    ...(currentOutcome?.status === 'CONSUMED' && currentOutcome.creditLedgerId === reversalSource?.id ? {
+      onAppend: ({ createdAt }) => [
+        db.prepare(`UPDATE lesson_credit_outcomes SET status='REVERSED',package_id=NULL,credit_ledger_id=NULL,resolved_at=?
+          WHERE lesson_session_id=? AND store_id=? AND student_id=? AND status='CONSUMED' AND credit_ledger_id=?`)
+          .bind(createdAt, reversalSource!.referenceId, actor.storeId, reversalSource!.studentId, reversalSource!.id),
+        db.prepare('INSERT INTO guard_fail (x) SELECT 0 WHERE changes() = 0'),
+      ],
+    } : {}) });
   return c.json(result, result.duplicate ? 200 : 201);
 });
 

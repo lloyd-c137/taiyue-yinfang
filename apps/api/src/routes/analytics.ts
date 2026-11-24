@@ -66,7 +66,7 @@ analytics.get('/admin/analytics/lessons', async (c) => {
       SUM(r.attendance_status='PRESENT') AS present,SUM(r.attendance_status='MAKEUP') AS makeup,
       SUM(r.attendance_status='ABSENT') AS absent,SUM(r.attendance_status='EXCUSED') AS excused,
       SUM(o.status='CONSUMED') AS consumedCredits,SUM(o.status='NO_VALID_CREDITS') AS noValidCredits,
-      SUM(r.attendance_status IN ('PRESENT','MAKEUP') AND o.status IS NULL) AS pendingCreditOutcomes
+      SUM(r.attendance_status IN ('PRESENT','MAKEUP') AND (o.status IS NULL OR o.status IN ('REVERSED','NOT_ATTENDED'))) AS pendingCreditOutcomes
     FROM lesson_sessions s LEFT JOIN lesson_roster r ON r.lesson_session_id=s.id AND r.store_id=s.store_id
     LEFT JOIN lesson_credit_outcomes o ON o.lesson_session_id=s.id AND o.store_id=s.store_id AND o.student_id=r.student_id
     WHERE s.store_id=? AND s.starts_at>=? AND s.starts_at<? AND s.status='COMPLETED' AND s.source<>'LEGACY_PROXY' ${classFilter}`, ...args);

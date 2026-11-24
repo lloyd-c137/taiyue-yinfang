@@ -6,6 +6,7 @@ type PackageRow = { id: string; store_id: string; student_id: string; status: st
 export async function appendCourseCredit(db: D1Database, actor: Actor, input: {
   packageId: string; kind: CourseCreditKind; creditsDelta: number; reason: string;
   idempotencyKey: string; amountCents?: number | null; referenceType?: string; referenceId?: string; reversesId?: string; occurredAt?: string;
+  onAppend?: (entry: { id: string; createdAt: string }) => D1PreparedStatement[];
 }) {
   const p = await one<PackageRow>(db, 'SELECT id,store_id,student_id,status,version,valid_from,expires_at FROM course_packages WHERE id=? AND store_id=?', input.packageId, actor.storeId);
   if (!p) throw new ApiError(404, 'PACKAGE_NOT_FOUND', '找不到这个课包');
@@ -43,6 +44,7 @@ export async function appendCourseCredit(db: D1Database, actor: Actor, input: {
   if ((balance?.credits ?? 0) + input.creditsDelta < 0) throw unprocessable('课时余额不足，不能减少课时', 'INSUFFICIENT_COURSE_CREDITS');
   const fullyRefunded = input.kind === 'REFUND' && (balance?.credits ?? 0) + input.creditsDelta === 0;
   const entryId = id(), timestamp = now();
+  const followupStatements = input.onAppend?.({ id: entryId, createdAt: timestamp }) ?? [];
   try {
     await db.batch([
       stmt(db, `UPDATE course_packages SET version=version+1,updated_at=?,status=CASE
@@ -62,6 +64,7 @@ export async function appendCourseCredit(db: D1Database, actor: Actor, input: {
       domainEventStmt(db, { actor, type: `course.credit.${input.kind.toLowerCase()}`, entityType: 'course_package', entityId: p.id,
         studentId: p.student_id, occurredAt: input.occurredAt ?? timestamp, correlationId: input.referenceId ?? input.idempotencyKey,
         payload: { creditsDelta: input.creditsDelta, referenceType: input.referenceType ?? null } }),
+      ...followupStatements,
     ]);
     return { id: entryId, duplicate: false };
   } catch (e) {

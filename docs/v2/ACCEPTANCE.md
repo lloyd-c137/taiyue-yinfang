@@ -9,14 +9,16 @@ Statuses: **IMPLEMENTED** = code exists; **PASS** = the named verification passe
 | Current remote main | PASS | fetched `origin/main` at `0f0f2a8`; PR #10 is merged |
 | PR #5 | IMPLEMENTED / INTEGRATION IN PROGRESS | open, mergeable state CONFLICTING; head `a5732fe`; integrated into local V2 branch; security and store-scope review ongoing |
 | PR #2 | NOT_INTEGRATED | open; separate duplicated Worker product, no integration selected |
-| Local TypeScript typecheck | PASS | latest `pnpm typecheck` after Chinese TECH overview/data explorer edits |
-| Shared/API unit tests | PASS | latest `pnpm test`: 7 shared + 29 API tests, including store-timezone/DST conversion, student object-scope, lesson/teacher-efficiency metrics, file-object authorization, audit and diagnostic-log store scope, ledger reversal, task, gateway command, profile/report, and classmate catalog scopes |
-| Web build | PASS | latest `pnpm build` after classroom, package, and TECH console updates |
-| i18n catalog consistency | PASS | latest `pnpm i18n:check` |
+| Local TypeScript typecheck | PASS | `pnpm typecheck` after completed-attendance correction and atomic ledger-follow-up test |
+| Shared/API unit tests | PASS | latest `pnpm test`: 7 shared + 30 API tests; includes a test that correction writes join the package version/ledger batch |
+| Web build | PASS | `pnpm build` after completed-attendance correction UI |
+| i18n catalog consistency | PASS | `pnpm i18n:check` (8 namespaces) |
 | Python gateway tests | PASS | isolated `uv` environment: 38 passed after declaring scipy, networkx, and lxml |
-| Fresh all-migrations D1 test | PASS | isolated local D1: `0001`, `0012`, `0013`, and `0014`–`0025` applied in order |
+| Fresh all-migrations D1 test | PASS | isolated local D1: `0001`, `0012`, `0013`, and `0014`–`0034` applied in order |
 | V1.2-to-V2 migration test | PASS | isolated local V1.2 D1 upgraded through `0025`; no production/shared database touched |
 | Local API business smoke | PASS | synthetic admin/teacher/student flow generated lesson/roster, marked attendance, consumed one credit on close, and repeated close without duplicate consumption |
+| Completed attendance correction with credit reconciliation | PASS (isolated D1 + browser) | admin corrected a synthetic completed lesson from PRESENT to ABSENT (one REVERSAL, restored balance), then ABSENT to PRESENT (one ADJUSTMENT debit, balance returned to 2); roster, active outcome pointer, audit rows, and attendance history all agreed. Screenshot: `output/playwright/v2-attendance-correction.png`. No-credit correction, concurrent corrections, and cross-store route denial remain NOT_TESTED |
+| Migration `0034` populated-outcome backfill | PASS (SQLite migration fixture) | an existing active consume was linked as current; an already reversed consume became `REVERSED`; a prior `NO_VALID_CREDITS` outcome remained unchanged |
 | Admin scheduling browser flow | PASS | schedule rules and store timezone rendered in Chinese; `output/playwright/v2-schedule-admin.png` |
 | Teacher attendance browser flow | PASS | 390×844: selected scheduled session, marked present, saved attendance, closed class; UI confirmed closed state and ledger success; `output/playwright/v2-classroom-mobile.png` |
 | Course package browser flow | PASS | package creation, pause/resume and adjustment checked; `output/playwright/v2-course-packages.png` |
