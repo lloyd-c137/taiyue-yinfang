@@ -6,9 +6,9 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current code HEAD: `6705aaf Add audited completed attendance corrections` (this document records the checkpoint).
+- Current code HEAD: `041a98c Handle concurrent attendance correction conflicts` (this document records the checkpoint).
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest pushed functional milestone: `6705aaf Add audited completed attendance corrections` (pushed with progress commit `8bb7893`).
+- Latest functional milestone: `041a98c Handle concurrent attendance correction conflicts`; awaiting the documentation checkpoint push.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; no CI checks were reported after the latest push. PR body includes profile, follow-up, event, wishlist, incentive analysis, and store-scope work.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
@@ -59,7 +59,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 ## In progress
 
 - PR #5 security audit: representative store-scoped routes, TECH_OWNER business-data denials, key file-object checks, device-command dispatch scope, and several user/profile/report joins passed query-level checks. Broader route/field authorization, WebSocket, export, cache/CDN behavior, and any remaining file object types still need complete audit and automated tests.
-- Course/schedule behavior is a foundation, not complete: attendance correction UI/API and credit reconciliation now exist; concurrent corrections, broader automated database/API tests, legacy reconciliation, and robust package assignment rules still need evidence.
+- Course/schedule behavior is a foundation, not complete: attendance correction UI/API and credit reconciliation now exist, and an isolated concurrent-correction API run proved one atomic winner plus one recoverable conflict with no duplicate ledger/history/audit rows. Broader automated database/API tests, legacy reconciliation, and robust package assignment rules still need evidence.
 - Profiles aggregate current facts including wishlists but do not yet support supplemental/editable personal fields, parent contact data, pagination, or profile-specific automated API tests.
 - Full automated API integration coverage for multi-write transaction rollback and role/object authorization around all new domain events remains missing; events currently have no public read route.
 - Onboarding remains a small first chapter: no spotlight targets, safe practice adapter, automatic action progression, full teacher/admin lesson coverage, tutorial center, or accessibility/focus-restoration acceptance yet. Pause choice is browser-tab scoped; step progress is server-persisted.
