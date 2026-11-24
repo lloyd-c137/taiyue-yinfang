@@ -7,8 +7,8 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest pushed milestone: `d1209d9 Record domain event milestone status`.
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; GitHub reports `MERGEABLE` / `CLEAN`; no checks are reported on the branch. PR body updated to include profiles, follow-up, event work, and current verification.
+- Latest pushed milestone: `dbb630d Add teacher-mediated student wishlists`.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; GitHub reports `MERGEABLE` / `CLEAN`; no checks are reported on the branch. PR body includes profile, follow-up, event, wishlist work, and current verification.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
