@@ -6,9 +6,9 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current code HEAD: `d35b1a5 Fix admin analytics loading and navigation` (this document records the checkpoint).
+- Current code HEAD: `6705aaf Add audited completed attendance corrections` (this document records the checkpoint).
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest pushed functional milestone: `d35b1a5 Fix admin analytics loading and navigation` (pushed with progress commit `1fb296e`).
+- Latest pushed functional milestone: `6705aaf Add audited completed attendance corrections` (push pending).
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; no CI checks were reported after the latest push. PR body includes profile, follow-up, event, wishlist, incentive analysis, and store-scope work.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
@@ -20,6 +20,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Continued the multi-tenant audit across people, profiles, tasks, follow-ups, and analytics. Wallet actor names, teacher point-history aggregation, lesson actor joins, class names, task/user/printer details, and follow-up participants now resolve only within their record's store. Shop model redemption counts and eligibility now use the selected store and time range instead of all-store totals. Three query-contract checks cover wallet history, teacher profile points, and shop redemption aggregates; full gates pass at 7 shared + 28 API tests. Cross-store browser acceptance remains untested.
 - Scoped the catalog's student-specific classmate and personal redemption counts to the authorized store and class, while leaving global popular counts as non-identifying marketplace aggregate. Added the fourth store-scope query contract test; latest typecheck and test run passes with 7 shared + 29 API tests.
 - Browser acceptance found the administrator data center was reachable only through a secondary dashboard link, and its overview stayed in a loading state because each render changed the report query key by a few milliseconds. Added a permanent “数据中心” primary navigation item, aligned its page heading, and memoized the selected date-range start. In a fresh local D1 with a synthetic administrator, browser login reached `/a`, the nav opened `/a/data`, the overview rendered empty-state values, and API polling stopped; browser console had no errors. The synthetic database was isolated under `/tmp/taiyue-v2-browser-state`; production and physical devices were untouched. Typecheck, 7 shared + 29 API tests, build, i18n and diff checks pass.
+- Added migration `0034` to link each attended lesson outcome to its current credit entry and represent reversed/not-attended outcomes without losing history. Administrators can review completed lessons from the schedule page and correct one student's attendance with a required reason. Attendance changes, audit/domain events, roster state, outcome pointer, package CAS, and credit ledger write share one D1 batch. Moving from attended to not-attended reverses the active debit; moving to attended selects an eligible package by the completed lesson timestamp and records one correction debit. Manual reversals of a lesson-linked credit now mark the outcome as reversed, so metrics flag attended lessons awaiting a credit decision. Fresh D1 migration through `0034` and populated-history migration fixture passed; browser acceptance on isolated synthetic records verified PRESENT→ABSENT→PRESENT: one reversal, one adjustment debit, final package balance 2, matching roster/outcome, two attendance history rows, and two audit rows. Full gates pass: typecheck, 7 shared + 30 API tests, build, i18n and diff checks. Screenshot: `output/playwright/v2-attendance-correction.png`. No production/shared database was changed.
 
 - Audited remote branches and PRs. PR #5 remains open/conflicting and its code is integrated for review; PR #1 and #2 remain separate; PR #6–#10 are merged.
 - Created isolated V2 branch and recorded durable product, architecture, migration, data, acceptance, and progress documents.
@@ -57,7 +58,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 ## In progress
 
 - PR #5 security audit: representative store-scoped routes, TECH_OWNER business-data denials, key file-object checks, device-command dispatch scope, and several user/profile/report joins passed query-level checks. Broader route/field authorization, WebSocket, export, cache/CDN behavior, and any remaining file object types still need complete audit and automated tests.
-- Course/schedule behavior is a foundation, not complete: add broader automated database/API tests, correction workflows, legacy reconciliation, and robust package assignment rules. Credit interruption, retry, and terminal no-balance paths now have local browser/API evidence.
+- Course/schedule behavior is a foundation, not complete: attendance correction UI/API and credit reconciliation now exist, but no-credit correction, concurrent correction, cross-store route denial, broader automated database/API tests, legacy reconciliation, and robust package assignment rules still need evidence.
 - Profiles aggregate current facts including wishlists but do not yet support supplemental/editable personal fields, parent contact data, pagination, or profile-specific automated API tests.
 - Full automated API integration coverage for multi-write transaction rollback and role/object authorization around all new domain events remains missing; events currently have no public read route.
 - Onboarding remains a small first chapter: no spotlight targets, safe practice adapter, automatic action progression, full teacher/admin lesson coverage, tutorial center, or accessibility/focus-restoration acceptance yet. Pause choice is browser-tab scoped; step progress is server-persisted.
@@ -80,6 +81,6 @@ Updated: 2026-11-24 (Asia/Singapore)
 ## Next actions
 
 1. Finish security route/object-scope review and automated permission tests.
-2. Add automated package-ledger and schedule/attendance database/API tests, including concurrency, retry, corrections, and no-credit cases.
+2. Add end-to-end package-ledger and schedule/attendance database/API tests, especially correction concurrency, no-credit correction, and cross-store denial.
 3. Extend profiles with appropriate editable fields and pagination; implement follow-up and core onboarding, then incentives and at least one operational insight/action/feedback loop.
 4. Expand browser matrix and acceptance evidence, keep PR #11 as draft, and update it with each coherent milestone without merging or deploying.
