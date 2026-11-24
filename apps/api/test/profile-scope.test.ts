@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { teacherPointHistory, walletPointHistory } from '../src/services/profile';
-import { shopModelOutcomes } from '../src/services/shop-analytics';
+import { classmateModelCounts, shopModelOutcomes } from '../src/services/shop-analytics';
 
 function mockDb(assert: (sql: string, args: unknown[]) => void) {
   return { prepare(sql: string) {
@@ -36,5 +36,14 @@ describe('profile point-history tenant scope', () => {
       expect(args).toEqual(['store-1', '2026-11-01', '2026-11-24', 'store-1', '2026-11-01', '2026-11-24', 'store-1', '2026-11-01', '2026-11-24']);
     });
     await expect(shopModelOutcomes(db, 'store-1', '2026-11-01', '2026-11-24')).resolves.toEqual([]);
+  });
+
+  it('limits classmate model counts to the student and class store', async () => {
+    const db = mockDb((sql, args) => {
+      expect(sql).toContain('t.store_id=?');
+      expect(sql).toContain('cl.store_id=?');
+      expect(args).toEqual(['store-1', '2026-11-01', 'student-1', 'store-1', 'student-1']);
+    });
+    await expect(classmateModelCounts(db, 'store-1', 'student-1', '2026-11-01')).resolves.toEqual([]);
   });
 });

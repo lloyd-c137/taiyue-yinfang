@@ -6,6 +6,7 @@ import { sha256Hex } from '../lib/crypto';
 import { currentRule, price } from '../services/tasks';
 import { enqueueStmt } from '../services/gateway';
 import { assertCanReadFile } from '../services/file-access';
+import { classmateModelCounts } from '../services/shop-analytics';
 import { kick, invalidate } from '../lib/hub';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
@@ -55,11 +56,8 @@ catalog.get('/models', requireRole('TEACHER', 'ADMIN'), async (c) => {
   let mates = new Map<string, number>(), mine = new Map<string, number>();
   if (sid) {
     await assertCanActOnStudent(c.env.DB, a, sid);
-    mates = new Map((await all<{ m: string; n: number }>(c.env.DB, `SELECT t.handle_model_id AS m, COUNT(DISTINCT t.student_id) AS n FROM print_tasks t
-      WHERE t.created_at >= ? AND t.status NOT IN ('CANCELLED','REJECTED') AND t.student_id <> ?
-        AND t.student_id IN (SELECT user_id FROM class_members WHERE member_role='STUDENT' AND class_id IN (SELECT class_id FROM class_members WHERE user_id=? AND member_role='STUDENT'))
-      GROUP BY 1`, since90, sid, sid)).map((r) => [r.m, r.n]));
-    mine = new Map((await all<{ m: string; n: number }>(c.env.DB, `SELECT handle_model_id AS m, COUNT(*) AS n FROM print_tasks WHERE student_id=? AND status NOT IN ('CANCELLED','REJECTED') GROUP BY 1`, sid)).map((r) => [r.m, r.n]));
+    mates = new Map((await classmateModelCounts(c.env.DB, a.storeId, sid, since90)).map((r) => [r.m, r.n]));
+    mine = new Map((await all<{ m: string; n: number }>(c.env.DB, `SELECT handle_model_id AS m, COUNT(*) AS n FROM print_tasks WHERE student_id=? AND store_id=? AND status NOT IN ('CANCELLED','REJECTED') GROUP BY 1`, sid, a.storeId)).map((r) => [r.m, r.n]));
   }
   const items = rows.filter((m) => gradeMatches(m.gradeBand, grade)).map((m) => ({ ...m, autoList: !!m.autoList, price: handlePointsFor(rule, m.estGrams ?? 10, 'PLA', m.points), customPrice: m.points != null,
     popular30: pop.get(m.id) ?? 0, classmates: mates.get(m.id) ?? 0, mine: mine.get(m.id) ?? 0 }));
