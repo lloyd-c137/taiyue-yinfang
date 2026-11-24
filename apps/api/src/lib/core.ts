@@ -26,6 +26,7 @@ export const notFound = (msg = '找不到') => new ApiError(404, 'NOT_FOUND', ms
 export const conflict = (msg: string, code = 'CONFLICT', details?: unknown) => new ApiError(409, code, msg, details);
 export const unprocessable = (msg: string, code = 'UNPROCESSABLE', details?: unknown) => new ApiError(422, code, msg, details);
 export const isGuardFailure = (error: unknown) => /x\s*=\s*1/i.test(String((error as any)?.message ?? error));
+export const idempotencyRecordKey = (method: string, path: string, key: string) => `${method.toUpperCase()}:${path}:${key}`;
 
 export const now = () => new Date().toISOString();
 

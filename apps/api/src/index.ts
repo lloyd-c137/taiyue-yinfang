@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { ZodError } from 'zod';
-import { Env, Actor, ApiError, id, now, one, sameOriginRequest, writeDiagnosticLog } from './lib/core';
+import { Env, Actor, ApiError, id, now, sameOriginRequest, writeDiagnosticLog } from './lib/core';
 import { auth } from './routes/auth';
 import { people } from './routes/people';
 import { catalog } from './routes/catalog';
@@ -17,7 +17,7 @@ import { onboarding } from './routes/onboarding';
 import { gateway, realtime } from './routes/gateway';
 import { everyMinute, nightly } from './services/housekeeping';
 import { loadSession, COOKIE } from './lib/auth';
-import { getCookie } from 'hono/cookie';
+import { idempotencyMiddleware } from './lib/idempotency';
 export { StoreHub } from './do/StoreHub';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string; techOwner: { id: string } } };
@@ -57,19 +57,7 @@ app.use('/api/*', async (c, next) => {
 });
 
 // 幂等：同一用户 + Idempotency-Key 的写请求只执行一次
-app.use('/api/v1/*', async (c, next) => {
-  const key = c.req.header('idempotency-key');
-  if (!key || ['GET', 'HEAD'].includes(c.req.method) || key.length > 80) return next();
-  const s = await loadSession(c.env, getCookie(c, COOKIE));
-  if (!s) return next();
-  const hit = await one<{ status: number; body: string }>(c.env.DB, 'SELECT status, body FROM idempotency WHERE user_id=? AND key=?', s.user_id, key);
-  if (hit) return new Response(hit.body, { status: hit.status, headers: { 'content-type': 'application/json', 'x-idempotent-replay': '1' } });
-  await next();
-  if (c.res.status < 500 && c.res.headers.get('content-type')?.includes('application/json')) {
-    const body = await c.res.clone().text();
-    await c.env.DB.prepare('INSERT OR IGNORE INTO idempotency (user_id, key, status, body, created_at) VALUES (?,?,?,?,?)').bind(s.user_id, key, c.res.status, body.slice(0, 100_000), now()).run();
-  }
-});
+app.use('/api/v1/*', idempotencyMiddleware());
 
 app.get('/api/v1/health', (c) => c.json({ ok: true, env: c.env.APP_ENV }));
 app.route('/api/v1/auth', auth);
