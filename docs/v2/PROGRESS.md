@@ -6,9 +6,9 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current branch HEAD: `b2391f7 Record gateway file authorization audit`.
+- Current branch HEAD: `cadee80 Enforce same-origin browser realtime connections`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest functional milestone: `71c488f Restrict gateway file reads to active work` (code pushed; documented at `b2391f7`).
+- Latest functional milestone: `cadee80 Enforce same-origin browser realtime connections`.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft at current branch head; no CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, route-scoped idempotency, class-membership scope, and teacher-list scope evidence.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
@@ -26,6 +26,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Closed class-membership store-scope gaps in account lists/edits, `/me`, class counts/teacher names, and student/teacher profile history. Cross-store class names and members are filtered; account edits delete and close history only for classes in the account store; promotion to ADMIN closes prior local membership history. Six query-contract tests cover list, count/name aggregation, membership cleanup/history, and profile views. Full gates pass at 7 shared + 39 API tests, typecheck, web build, i18n, and diff check.
 - Teacher student and task lists now apply class membership scope in SQL before ordering/limits, preventing hidden classes from consuming the result window. Task list limits are bound parameters and clamp negative/oversized values to 1–200, with a safe default for malformed input. Three query-builder tests cover teacher scope, admin store scope, and limit bounds. Full gates pass at 7 shared + 42 API tests, typecheck, web build, i18n, and diff check.
 - Continued the file authorization audit: gateway bearer tokens could previously read any object under `models/` or `fonts/`. Reads now require an exact registered font key, an active same-store model-validation command, or a model key referenced by an active same-store print task; existing task/upload checks remain. Authenticated catalog file responses now use `no-store` to avoid retaining protected files in browser caches. File authorization tests cover permitted and denied assets. Verification: `pnpm typecheck`, `pnpm test` (7 shared + 42 API), `pnpm build`, and `git diff --check` pass. Real CDN behavior remains NOT_TESTED.
+- Browser realtime now rejects missing or cross-origin `Origin` headers before session lookup or Durable Object connection. Loopback alias origins remain allowed only in `APP_ENV=dev`; production requires exact scheme/host/port origin match. Two origin-policy tests, `pnpm typecheck`, `pnpm test` (7 shared + 44 API), `pnpm build`, `pnpm i18n:check`, and `git diff --check` pass. End-to-end WebSocket/browser acceptance remains NOT_TESTED.
 
 - Audited remote branches and PRs. PR #5 remains open/conflicting and its code is integrated for review; PR #1 and #2 remain separate; PR #6–#10 are merged.
 - Created isolated V2 branch and recorded durable product, architecture, migration, data, acceptance, and progress documents.
@@ -62,7 +63,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 ## In progress
 
-- PR #5 security audit: representative store-scoped routes, TECH_OWNER business-data denials, key file-object checks, device-command dispatch scope, and several user/profile/report joins passed query-level checks. Broader route/field authorization, WebSocket, export, cache/CDN behavior, and any remaining file object types still need complete audit and automated tests.
+- PR #5 security audit: representative store-scoped routes, TECH_OWNER business-data denials, key file-object checks, device-command dispatch scope, and several user/profile/report joins passed query-level checks. Browser realtime now checks Origin; end-to-end WebSocket behavior, export authorization/size limits, cache/CDN behavior, and any remaining file object types still need complete audit and automated tests.
 - Course/schedule behavior is a foundation, not complete: attendance correction UI/API and credit reconciliation now exist, and an isolated concurrent-correction API run proved one atomic winner plus one recoverable conflict with no duplicate ledger/history/audit rows. Broader automated database/API tests, legacy reconciliation, and robust package assignment rules still need evidence.
 - Profiles aggregate current facts including wishlists but do not yet support supplemental/editable personal fields, parent contact data, pagination, or profile-specific automated API tests.
 - Full automated API integration coverage for multi-write transaction rollback and role/object authorization around all new domain events remains missing; events currently have no public read route.
