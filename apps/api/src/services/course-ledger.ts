@@ -5,7 +5,7 @@ type PackageRow = { id: string; store_id: string; student_id: string; status: st
 
 export async function appendCourseCredit(db: D1Database, actor: Actor, input: {
   packageId: string; kind: CourseCreditKind; creditsDelta: number; reason: string;
-  idempotencyKey: string; amountCents?: number | null; referenceType?: string; referenceId?: string; reversesId?: string;
+  idempotencyKey: string; amountCents?: number | null; referenceType?: string; referenceId?: string; reversesId?: string; occurredAt?: string;
 }) {
   const p = await one<PackageRow>(db, 'SELECT id,store_id,student_id,status,version,valid_from,expires_at FROM course_packages WHERE id=? AND store_id=?', input.packageId, actor.storeId);
   if (!p) throw new ApiError(404, 'PACKAGE_NOT_FOUND', '找不到这个课包');
@@ -15,7 +15,14 @@ export async function appendCourseCredit(db: D1Database, actor: Actor, input: {
     return { id: prior.id, duplicate: true };
   }
   if (input.kind === 'CONSUME') {
-    const timestamp = Date.now();
+    let timestamp = Date.now();
+    if (input.occurredAt) {
+      const lesson = input.referenceType === 'lesson_session' && input.referenceId
+        ? await one<any>(db, "SELECT updated_at FROM lesson_sessions WHERE id=? AND store_id=? AND status='COMPLETED'", input.referenceId, actor.storeId)
+        : null;
+      if (!lesson || lesson.updated_at !== input.occurredAt || !Number.isFinite(Date.parse(input.occurredAt))) throw conflict('消课时间与已完成课堂不匹配', 'LESSON_TIME_MISMATCH');
+      timestamp = Date.parse(input.occurredAt);
+    }
     if (p.status !== 'ACTIVE') throw conflict('只有有效课包可以消耗课时');
     if (Date.parse(p.valid_from) > timestamp || (p.expires_at && Date.parse(p.expires_at) < timestamp)) throw conflict('课包当前不在有效期内', 'PACKAGE_OUT_OF_DATE');
   }
@@ -53,7 +60,7 @@ export async function appendCourseCredit(db: D1Database, actor: Actor, input: {
         id(), actor.id, `course_credit.${input.kind.toLowerCase()}`, 'course_package', p.id,
         JSON.stringify({ ledgerId: entryId, creditsDelta: input.creditsDelta, amountCents: input.amountCents ?? null, reason: input.reason, referenceType: input.referenceType ?? null, referenceId: input.referenceId ?? null }), timestamp),
       domainEventStmt(db, { actor, type: `course.credit.${input.kind.toLowerCase()}`, entityType: 'course_package', entityId: p.id,
-        studentId: p.student_id, occurredAt: timestamp, correlationId: input.referenceId ?? input.idempotencyKey,
+        studentId: p.student_id, occurredAt: input.occurredAt ?? timestamp, correlationId: input.referenceId ?? input.idempotencyKey,
         payload: { creditsDelta: input.creditsDelta, referenceType: input.referenceType ?? null } }),
     ]);
     return { id: entryId, duplicate: false };

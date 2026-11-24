@@ -169,7 +169,7 @@ schedule.post('/teacher/sessions/:id/close', requireAuth(), requireRole('TEACHER
   if (!roster.length) throw conflict('课堂名单为空，无法结束');
   if (roster.some((row) => row.attendance_status === 'UNCONFIRMED')) throw conflict('请先确认每位学生的到课状态');
   await assertTeacherSession(db, actor, session, roster.map((row) => row.student_id));
-  if (session.status === 'COMPLETED') return c.json(await completedSessionResult(db, actor.storeId, session.updated_at, sessionId, roster));
+  if (session.status === 'COMPLETED') return c.json(await completedSessionResult(db, actor, session.updated_at, sessionId, roster, c.get('requestId')));
   const timestamp = now();
   try {
     await db.batch([
@@ -182,35 +182,65 @@ schedule.post('/teacher/sessions/:id/close', requireAuth(), requireRole('TEACHER
   } catch (error) {
     if (!/x = 1/.test(String((error as any)?.message ?? error))) throw error;
     const latest = await one<any>(db, 'SELECT status,updated_at FROM lesson_sessions WHERE id=? AND store_id=?', sessionId, actor.storeId);
-    if (latest?.status === 'COMPLETED') return c.json(await completedSessionResult(db, actor.storeId, latest.updated_at, sessionId, roster));
+    if (latest?.status === 'COMPLETED') return c.json(await completedSessionResult(db, actor, latest.updated_at, sessionId, roster, c.get('requestId')));
     throw conflict('课堂状态已变化，请刷新后重试', 'STALE_LESSON');
   }
+  const creditResults = await settleSessionCredits(db, actor, timestamp, sessionId, roster, c.get('requestId'), false);
+  return c.json({ ok: true, completedAt: timestamp, creditResults });
+});
+
+async function completedSessionResult(db: D1Database, actor: Actor, completedAt: string, sessionId: string, roster: any[], requestId: string) {
+  return { ok: true, alreadyCompleted: true, completedAt,
+    creditResults: await settleSessionCredits(db, actor, completedAt, sessionId, roster, requestId, true) };
+}
+
+async function settleSessionCredits(db: D1Database, actor: Actor, completedAt: string, sessionId: string, roster: any[], requestId: string, retry: boolean) {
   const creditResults: Array<{ studentId: string; status: string; packageId?: string }> = [];
   for (const student of roster.filter((r) => ['PRESENT', 'MAKEUP'].includes(r.attendance_status))) {
+    const studentId = student.student_id;
+    let outcome = await one<any>(db, 'SELECT status,package_id AS packageId FROM lesson_credit_outcomes WHERE store_id=? AND lesson_session_id=? AND student_id=?', actor.storeId, sessionId, studentId);
+    if (outcome) {
+      creditResults.push({ studentId, status: outcome.status === 'CONSUMED' ? 'ALREADY_RECORDED' : 'NO_VALID_CREDITS', packageId: outcome.packageId ?? undefined });
+      continue;
+    }
+    const prior = await one<any>(db, `SELECT package_id AS packageId FROM course_credit_ledger WHERE store_id=? AND student_id=? AND kind='CONSUME'
+      AND reference_type='lesson_session' AND reference_id=?`, actor.storeId, studentId, sessionId);
+    if (prior) {
+      await recordCreditOutcome(db, actor.storeId, sessionId, studentId, prior.packageId, 'CONSUMED', completedAt);
+      creditResults.push({ studentId, status: 'ALREADY_RECORDED', packageId: prior.packageId });
+      continue;
+    }
     const packages = await all<any>(db, `SELECT p.id,p.version,p.valid_from,p.expires_at,p.status,COALESCE(SUM(l.credits_delta),0) AS balance
       FROM course_packages p LEFT JOIN course_credit_ledger l ON l.package_id=p.id
       WHERE p.store_id=? AND p.student_id=? AND p.status='ACTIVE' AND p.valid_from<=? AND (p.expires_at IS NULL OR p.expires_at>=?)
-      GROUP BY p.id HAVING balance>0 ORDER BY p.expires_at IS NULL,p.expires_at,p.purchased_at,p.id`, actor.storeId, student.student_id, timestamp, timestamp);
-    let consumed = false;
+      GROUP BY p.id HAVING balance>0 ORDER BY p.expires_at IS NULL,p.expires_at,p.purchased_at,p.id`, actor.storeId, studentId, completedAt, completedAt);
+    let consumed: { packageId: string; duplicate: boolean } | null = null;
     for (const pkg of packages) {
       try {
-        const result = await appendCourseCredit(db, actor, { packageId: pkg.id, kind: 'CONSUME', creditsDelta: -1, reason: '课堂实际到课', referenceType: 'lesson_session', referenceId: sessionId, idempotencyKey: `lesson:${sessionId}:${student.student_id}` });
-        creditResults.push({ studentId: student.student_id, status: result.duplicate ? 'ALREADY_RECORDED' : 'CONSUMED', packageId: pkg.id }); consumed = true; break;
+        const result = await appendCourseCredit(db, actor, { packageId: pkg.id, kind: 'CONSUME', creditsDelta: -1, reason: '课堂实际到课', referenceType: 'lesson_session', referenceId: sessionId, idempotencyKey: `lesson:${sessionId}:${studentId}`, occurredAt: completedAt });
+        consumed = { packageId: pkg.id, duplicate: result.duplicate };
+        break;
       } catch (error) {
         if (!(error instanceof Error) || !/课时余额不足|状态已变化|当前课包不在有效期内|只有有效课包可以消耗/.test(error.message)) throw error;
       }
     }
-    if (!consumed) creditResults.push({ studentId: student.student_id, status: 'NO_VALID_CREDITS' });
+    if (consumed) {
+      outcome = await recordCreditOutcome(db, actor.storeId, sessionId, studentId, consumed.packageId, 'CONSUMED', completedAt);
+      creditResults.push({ studentId, status: retry || consumed.duplicate || outcome?.status !== 'CONSUMED' ? 'ALREADY_RECORDED' : 'CONSUMED', packageId: consumed.packageId });
+    } else {
+      outcome = await recordCreditOutcome(db, actor.storeId, sessionId, studentId, null, 'NO_VALID_CREDITS', completedAt);
+      creditResults.push({ studentId, status: outcome?.status === 'CONSUMED' ? 'ALREADY_RECORDED' : 'NO_VALID_CREDITS', packageId: outcome?.packageId ?? undefined });
+    }
   }
-  return c.json({ ok: true, completedAt: timestamp, creditResults });
-});
+  return creditResults;
+}
 
-async function completedSessionResult(db: D1Database, storeId: string, completedAt: string, sessionId: string, roster: any[]) {
-  const consumed = await all<any>(db, `SELECT student_id AS studentId,package_id AS packageId FROM course_credit_ledger
-    WHERE store_id=? AND kind='CONSUME' AND reference_type='lesson_session' AND reference_id=?`, storeId, sessionId);
-  const byStudent = new Map(consumed.map((row) => [row.studentId, row.packageId]));
-  return { ok: true, alreadyCompleted: true, completedAt, creditResults: roster.filter((row) => ['PRESENT','MAKEUP'].includes(row.attendance_status))
-    .map((row) => ({ studentId: row.student_id, status: byStudent.has(row.student_id) ? 'ALREADY_RECORDED' : 'NO_VALID_CREDITS', packageId: byStudent.get(row.student_id) })) };
+async function recordCreditOutcome(db: D1Database, storeId: string, sessionId: string, studentId: string, packageId: string | null, status: 'CONSUMED' | 'NO_VALID_CREDITS', resolvedAt: string) {
+  if (status === 'CONSUMED') await db.prepare(`UPDATE lesson_credit_outcomes SET package_id=?,status='CONSUMED',resolved_at=?
+    WHERE store_id=? AND lesson_session_id=? AND student_id=? AND status='NO_VALID_CREDITS'`).bind(packageId, resolvedAt, storeId, sessionId, studentId).run();
+  await db.prepare(`INSERT OR IGNORE INTO lesson_credit_outcomes(lesson_session_id,store_id,student_id,package_id,status,resolved_at)
+    VALUES(?,?,?,?,?,?)`).bind(sessionId, storeId, studentId, packageId, status, resolvedAt).run();
+  return one<any>(db, 'SELECT status,package_id AS packageId FROM lesson_credit_outcomes WHERE store_id=? AND lesson_session_id=? AND student_id=?', storeId, sessionId, studentId);
 }
 
 export function localDayUtc(at: Date, timezone: string) {
