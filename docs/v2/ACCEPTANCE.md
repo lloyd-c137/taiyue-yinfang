@@ -25,6 +25,8 @@ Statuses: **IMPLEMENTED** = code exists; **PASS** = the named verification passe
 | Admin student profile | PASS | synthetic local browser opened student record from Data Center; showed package balances, completed attendance, points, orders, upcoming lesson, and timeline; admin profile API returned 200 |
 | Admin teacher profile | PASS | synthetic local browser opened teacher record from Accounts; showed current/history class relationships and recorded classroom/points/order activity; admin profile API returned 200 |
 | Teacher denial of admin profiles | PASS | synthetic teacher session received 403 from student profile endpoint |
+| Admin follow-up insight and closure loop | PASS | seeded only synthetic local completed-absence facts; insight API returned the explainable trigger; admin created action, moved it to WAITING, resolved with result, then created a new follow-up for a new evidence fingerprint; duplicate active insight was suppressed with 409 and teacher was denied (403); metric reports insufficient sample; browser create and resolution flows passed; `output/playwright/v2-followups.png` |
+| Fresh migration chain through 0026 | PASS | isolated local D1 applied `0001`, `0012`–`0013`, and `0014`–`0026` successfully |
 | Full responsive matrix and broader role/permission acceptance | NOT_TESTED | 768×1024, 1024×768, 1280×800, 1440×900 and remaining object/field scopes remain |
 | Production deployment / physical printer | NOT_TESTED | intentionally outside current authorization |
 

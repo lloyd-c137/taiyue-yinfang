@@ -11,6 +11,7 @@ import { AdminShell, Today, Data, Print, Pickup, Points, Catalog, Printers, Acco
 import { TechApp } from './pages/tech/TechApp';
 import { CoursePackages } from './pages/admin/CoursePackages';
 import { ScheduleAdmin } from './pages/admin/ScheduleAdmin';
+import { Followups } from './pages/admin/Followups';
 
 export function App() {
   const { me, loading } = useAuth();
@@ -45,6 +46,7 @@ export function App() {
         <Route path="/a/points" element={<AdminShell><Points /></AdminShell>} />
         <Route path="/a/courses" element={<AdminShell><CoursePackages /></AdminShell>} />
         <Route path="/a/schedule" element={<AdminShell><ScheduleAdmin /></AdminShell>} />
+        <Route path="/a/followups" element={<AdminShell><Followups /></AdminShell>} />
         <Route path="/a/points/grant" element={<AdminShell><TeacherPoints embedded /></AdminShell>} />
         <Route path="/a/catalog" element={<AdminShell><Catalog /></AdminShell>} />
         <Route path="/a/printers" element={<AdminShell><Printers /></AdminShell>} />

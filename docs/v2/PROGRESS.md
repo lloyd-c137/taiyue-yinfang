@@ -8,7 +8,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest code milestone: `9ff6cfc Build V2 course and attendance foundation`.
-- Branch head before the in-progress profile commit: `7a55db2 Record V2 draft pull request status`.
+- Branch head before the current follow-up milestone: `0b4f8ab Add admin student and teacher profiles`.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and reported mergeable against `main`; GitHub reports no checks for this branch yet.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
@@ -28,6 +28,9 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Added administrator-only dynamic student and teacher profile aggregation from authoritative tables. Student profiles show class history, enrollments/packages/credit ledger, attendance, points, orders, upcoming lessons, and an event timeline. Teacher profiles show current/history class relations and recorded classroom, point, and order actions without inferring teaching quality.
 - Student and teacher profile API/browser flows passed with synthetic local users; teacher received 403 from the admin profile API. Evidence: `output/playwright/v2-student-profile.png` and `v2-teacher-profile.png`.
 - Attendance summary uses completed lesson state, so early closure counts even before the scheduled end time; future lessons remain separate.
+- Added an admin follow-up workflow from real completed-session consecutive absences and packages expiring within 30 days. Records keep trigger references, action, owner, result, next follow-up, and state; same evidence is deduplicated after resolution. The first outcome metric reports 30-day resumed attendance only after a full observation window and warns that it does not prove causality.
+- Local API/browser smoke completed insight → action → waiting → resolved; teachers received 403. The metric correctly reports insufficient sample with the synthetic recent resolution. Screenshot: `output/playwright/v2-followups.png`.
+- Migration `0026` applies successfully in both the synthetic profile database and a clean local D1 with the full migration chain.
 - Quality gates: `pnpm typecheck`, `pnpm test` (7 shared + 5 API), `pnpm build`, `pnpm i18n:check`; Gateway pytest 38/38.
 
 ## In progress
@@ -35,12 +38,13 @@ Updated: 2026-11-24 (Asia/Singapore)
 - PR #5 security audit: store-scoped representative routes and TECH_OWNER business-data denials passed. Object/field access, WebSocket, export, cache, and file access still need complete audit and automated tests.
 - Course/schedule behavior is a foundation, not complete: add automated database/API tests, corrections, exception paths, legacy reconciliation, and robust package assignment rules.
 - Profiles aggregate current facts but do not yet support supplemental/editable personal fields, parent contact data, pagination, or profile-specific automated API tests.
+- This follow-up implementation has passed local smoke but is not yet committed/pushed to PR #11; quality gates are complete for the current snapshot.
 - Finish Chinese copy and accessibility checks for device detail/command and remaining TECH pages.
 - Observe CI if checks appear after later pushes; no checks were reported immediately after creating PR #11.
 
 ## Not started
 
-- Follow-up workflows, onboarding engine and isolated practice environment.
+- Onboarding engine and isolated practice environment.
 - Wishlists/incentives, unified business metrics, experiments, operational insights, and measurable user/data/product flywheel loops.
 - Full teacher/admin workflows, production/fulfillment improvements, migration import/export and rollback drills, and end-to-end scenarios A–N.
 - Full viewport matrix (390×844, 768×1024, 1024×768, 1280×800, 1440×900) and human usability study.
