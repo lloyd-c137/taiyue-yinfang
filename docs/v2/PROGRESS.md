@@ -13,7 +13,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 ## Completed
 
-- Added store ownership to operational diagnostics in migration `0032`; API, gateway, StoreHub, and TECH log writes now attach the configured store, while the TECH log list, overview incidents, and technical data explorer require that store scope. Legacy diagnostics without a trustworthy store remain hidden. The log-filter contract test covers tenant binding and rejects arbitrary service filters. A fresh isolated local D1 applied the full migration chain through `0032`; typecheck, 7 shared + 19 API tests, build, i18n check, and diff check passed. No production database was touched.
+- Added store ownership to operational diagnostics in migration `0032`; API, gateway, StoreHub, and TECH log writes now attach the configured store, while the TECH log list, overview incidents, and technical data explorer require that store scope. Legacy diagnostics without a trustworthy store remain hidden. Tests cover tenant filter binding, safe service filters, and store persistence on log writes. A fresh isolated local D1 applied the full migration chain through `0032`; typecheck, 7 shared + 20 API tests, build, i18n check, and diff check passed. No production database was touched.
 
 - Audited remote branches and PRs. PR #5 remains open/conflicting and its code is integrated for review; PR #1 and #2 remain separate; PR #6–#10 are merged.
 - Created isolated V2 branch and recorded durable product, architecture, migration, data, acceptance, and progress documents.
