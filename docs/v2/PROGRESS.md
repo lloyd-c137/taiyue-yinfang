@@ -6,10 +6,10 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current code HEAD: `041a98c Handle concurrent attendance correction conflicts` (this document records the checkpoint).
+- Current code HEAD: `8ccb2fc Scope idempotency records to request routes` (this document records the checkpoint).
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest pushed functional milestone: `041a98c Handle concurrent attendance correction conflicts` (documented in `91e70d1 Record attendance correction concurrency verification`).
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft at latest pushed HEAD `91e70d1`; no CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, and attendance-correction concurrency evidence.
+- Latest functional milestone: `8ccb2fc Scope idempotency records to request routes`; local gates passed, documentation/PR update and push are in progress.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; latest pushed HEAD was `e47f650` before this milestone. No CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, and attendance-correction concurrency evidence.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
@@ -22,6 +22,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Browser acceptance found the administrator data center was reachable only through a secondary dashboard link, and its overview stayed in a loading state because each render changed the report query key by a few milliseconds. Added a permanent “数据中心” primary navigation item, aligned its page heading, and memoized the selected date-range start. In a fresh local D1 with a synthetic administrator, browser login reached `/a`, the nav opened `/a/data`, the overview rendered empty-state values, and API polling stopped; browser console had no errors. The synthetic database was isolated under `/tmp/taiyue-v2-browser-state`; production and physical devices were untouched. Typecheck, 7 shared + 29 API tests, build, i18n and diff checks pass.
 - Added migration `0034` to link each attended lesson outcome to its current credit entry and represent reversed/not-attended outcomes without losing history. Administrators can review completed lessons from the schedule page and correct one student's attendance with a required reason. Attendance changes, audit/domain events, roster state, outcome pointer, package CAS, and credit ledger write share one D1 batch. Moving from attended to not-attended reverses the active debit; moving to attended selects an eligible package by the completed lesson timestamp and records one correction debit. Manual reversals of a lesson-linked credit now mark the outcome as reversed, so metrics flag attended lessons awaiting a credit decision. Fresh D1 migration through `0034` and populated-history migration fixture passed; browser acceptance on isolated synthetic records verified PRESENT→ABSENT→PRESENT: one reversal, one adjustment debit, final package balance 2, matching roster/outcome, two attendance history rows, and two audit rows. Full gates pass: typecheck, 7 shared + 30 API tests, build, i18n and diff checks. Screenshot: `output/playwright/v2-attendance-correction.png`. No production/shared database was changed.
 - Follow-up API boundary checks with isolated D1 confirmed that correcting an absent student to present without an eligible package keeps attendance PRESENT, records `NO_VALID_CREDITS`, and creates no ledger row. A different-store lesson ID returned `LESSON_NOT_FOUND` and the foreign roster remained unchanged.
+- Fixed global idempotency response collisions: records now include the authenticated user's HTTP method and exact route in their scope, so reuse of a client key on a different endpoint cannot replay an unrelated response. Middleware tests verify same-route retries replay once, different-route reuse executes the other route, and route side effects are not repeated. Full gates pass at 7 shared + 33 API tests, typecheck, web build, i18n, and diff check.
 
 - Audited remote branches and PRs. PR #5 remains open/conflicting and its code is integrated for review; PR #1 and #2 remain separate; PR #6–#10 are merged.
 - Created isolated V2 branch and recorded durable product, architecture, migration, data, acceptance, and progress documents.
@@ -81,7 +82,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 ## Next actions
 
-1. Finish security route/object-scope review and automated permission tests.
-2. Add end-to-end package-ledger and schedule/attendance database/API tests, especially correction concurrency, no-credit correction, and cross-store denial.
+1. Finish security route/object/field-scope review and automated permission tests, including export, realtime, and CDN/cache behavior.
+2. Replace query-contract-only evidence with database-backed package-ledger and schedule/attendance API integration tests; retain the now-verified correction concurrency, no-credit, and cross-store cases as regression coverage.
 3. Extend profiles with appropriate editable fields and pagination; implement follow-up and core onboarding, then incentives and at least one operational insight/action/feedback loop.
 4. Expand browser matrix and acceptance evidence, keep PR #11 as draft, and update it with each coherent milestone without merging or deploying.
