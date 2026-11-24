@@ -5,6 +5,7 @@ import { Env, Actor, ApiError, one, all, stmt, now, id, bad, auditStmt, unproces
 import { hashPassword, verifyPassword, PBKDF2_ITER, timingSafeEqual } from '../lib/crypto';
 import { createSession, endSession, requireAuth, revokeUserSessions, loadSession, COOKIE } from '../lib/auth';
 import { pinyinInitials } from '../lib/pinyin';
+import { currentStoreClasses } from '../services/profile';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 export const auth = new Hono<H>();
@@ -77,7 +78,7 @@ auth.get('/me', async (c) => {
   const s = await loadSession(c.env, getCookie(c, COOKIE));
   if (!s) return c.json({ user: null });
   const db = c.env.DB;
-  const classes = await all(db, 'SELECT c.id, c.name, m.member_role AS role FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.user_id=?', s.user_id);
+  const classes = await currentStoreClasses(db, s.store_id, s.user_id);
   const w = await one<{ balance: number; held: number }>(db, 'SELECT balance, held FROM wallets WHERE user_id=?', s.user_id);
   const unread = await one<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND read_at IS NULL', s.user_id);
   const u = await one<any>(db, 'SELECT login, preferred_locale FROM users WHERE id=?', s.user_id);

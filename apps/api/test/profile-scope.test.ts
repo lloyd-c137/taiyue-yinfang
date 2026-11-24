@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { teacherPointHistory, walletPointHistory } from '../src/services/profile';
+import { currentStoreClasses, membershipHistory, teacherPointHistory, walletPointHistory } from '../src/services/profile';
 import { classmateModelCounts, shopModelOutcomes } from '../src/services/shop-analytics';
 
 function mockDb(assert: (sql: string, args: unknown[]) => void) {
@@ -12,6 +12,24 @@ function mockDb(assert: (sql: string, args: unknown[]) => void) {
 }
 
 describe('profile point-history tenant scope', () => {
+  it('only exposes a users current class memberships from their store', async () => {
+    const db = mockDb((sql, args) => {
+      expect(sql).toContain('c.store_id=?');
+      expect(sql).toContain('m.user_id=?');
+      expect(args).toEqual(['store-1', 'user-1', 'TEACHER']);
+    });
+    await expect(currentStoreClasses(db, 'store-1', 'user-1', 'TEACHER')).resolves.toEqual([]);
+  });
+
+  it('resolves historical class names only within the history row store', async () => {
+    const db = mockDb((sql, args) => {
+      expect(sql).toContain('c.store_id=h.store_id');
+      expect(sql).toContain('h.store_id=?');
+      expect(args).toEqual(['user-1', 'store-1', 'TEACHER']);
+    });
+    await expect(membershipHistory(db, 'store-1', 'user-1', 'TEACHER')).resolves.toEqual([]);
+  });
+
   it('only resolves student wallet actor names from the same store', async () => {
     const db = mockDb((sql, args) => {
       expect(sql).toContain('u.id=l.actor_id AND u.store_id=?');

@@ -7,6 +7,7 @@ import { pinyinInitials } from '../lib/pinyin';
 import { ledgerStmts, reversiblePointLedger, runBatch } from '../services/ledger';
 import { invalidate } from '../lib/hub';
 import { walletPointHistory } from '../services/profile';
+import { listAdminAccounts, listStoreClasses, replaceAccountMemberships } from '../services/accounts';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 export const people = new Hono<H>();
@@ -31,11 +32,7 @@ people.get('/students', requireRole('TEACHER', 'ADMIN'), async (c) => {
 
 people.get('/classes', requireRole('TEACHER', 'ADMIN'), async (c) => {
   const a = c.get('actor');
-  const rows = a.role === 'ADMIN'
-    ? await all(c.env.DB, `SELECT c.id, c.name, (SELECT COUNT(*) FROM class_members m WHERE m.class_id=c.id AND m.member_role='STUDENT') AS students,
-        (SELECT GROUP_CONCAT(u.display_name,'、') FROM class_members m JOIN users u ON u.id=m.user_id WHERE m.class_id=c.id AND m.member_role='TEACHER') AS teachers FROM classes c WHERE c.store_id=? AND c.status='ACTIVE' ORDER BY c.name`, a.storeId)
-    : await all(c.env.DB, `SELECT c.id, c.name, (SELECT COUNT(*) FROM class_members m JOIN users s ON s.id=m.user_id AND s.store_id=c.store_id WHERE m.class_id=c.id AND m.member_role='STUDENT') AS students FROM classes c
-        JOIN class_members t ON t.class_id=c.id AND t.user_id=? AND t.member_role='TEACHER' WHERE c.store_id=? AND c.status='ACTIVE' ORDER BY c.name`, a.id, a.storeId);
+  const rows = await listStoreClasses(c.env.DB, a.storeId, a.id, a.role === 'ADMIN');
   return c.json({ items: rows });
 });
 
@@ -124,15 +121,7 @@ people.post('/points/reversals', requireRole('ADMIN'), async (c) => {
 people.get('/admin/accounts', requireRole('ADMIN'), async (c) => {
   const q = (c.req.query('q') ?? '').trim();
   const role = c.req.query('role');
-  const args: unknown[] = [c.get('actor').storeId];
-  let sql = `SELECT u.id, u.login, u.display_name AS name, u.role, u.status, u.last_login_at AS lastLoginAt, u.must_change_password AS mustChange,
-     (SELECT GROUP_CONCAT(cl.name,'、') FROM class_members m JOIN classes cl ON cl.id=m.class_id WHERE m.user_id=u.id) AS classes,
-     (SELECT GROUP_CONCAT(m.class_id) FROM class_members m WHERE m.user_id=u.id) AS classIds
-     FROM users u WHERE u.store_id=?`;
-  if (role === 'DISABLED') sql += " AND u.status='DISABLED'"; else if (role) { sql += ' AND u.role=?'; args.push(role); }
-  if (q) { sql += ' AND (u.display_name LIKE ? OR u.login LIKE ? OR u.pinyin_initials LIKE ?)'; args.push(`%${q}%`, `%${q}%`, `${q.toLowerCase()}%`); }
-  sql += ' ORDER BY u.role, u.display_name LIMIT 500';
-  return c.json({ items: (await all<any>(c.env.DB, sql, ...args)).map((r) => ({ ...r, classIds: r.classIds ? String(r.classIds).split(',') : [] })) });
+  return c.json({ items: await listAdminAccounts(c.env.DB, c.get('actor').storeId, q, role) });
 });
 
 /** 学生不登录：给一个随机、不告诉任何人的密码（只为满足表结构），返回 pwd=null */
@@ -209,20 +198,8 @@ people.patch('/admin/accounts/:id', requireRole('ADMIN'), async (c) => {
   const stmts: D1PreparedStatement[] = [stmt(db, 'UPDATE users SET display_name=COALESCE(?,display_name), pinyin_initials=COALESCE(?,pinyin_initials), role=COALESCE(?,role), status=COALESCE(?,status), updated_at=? WHERE id=?',
     b.displayName ?? null, b.displayName ? pinyinInitials(b.displayName) : null, b.role ?? null, b.status ?? null, now(), u.id)];
   if (b.classIds) {
-    const role = (b.role ?? u.role) === 'TEACHER' ? 'TEACHER' : 'STUDENT';
-    const timestamp = now();
-    const oldMemberships = await all<any>(db, 'SELECT class_id,member_role FROM class_members WHERE user_id=?', u.id);
-    stmts.push(stmt(db, 'DELETE FROM class_members WHERE user_id=?', u.id));
-    for (const old of oldMemberships) if (!b.classIds.includes(old.class_id) || old.member_role !== role) {
-      stmts.push(stmt(db, `UPDATE class_membership_history SET valid_until=? WHERE class_id=? AND user_id=? AND member_role=? AND valid_until IS NULL`, timestamp, old.class_id, u.id, old.member_role));
-    }
-    if ((b.role ?? u.role) !== 'ADMIN') for (const cid of b.classIds) {
-      stmts.push(stmt(db, 'INSERT INTO class_members (class_id, user_id, member_role) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=?)', cid, u.id, role, cid, a.storeId));
-      stmts.push(stmt(db, `INSERT INTO class_membership_history(id,store_id,class_id,user_id,member_role,valid_from,source,created_by,created_at)
-        SELECT ?,?,?,?,?,?,'V2',?,? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=?)
-        AND NOT EXISTS (SELECT 1 FROM class_membership_history WHERE class_id=? AND user_id=? AND member_role=? AND valid_until IS NULL)`,
-        id(), a.storeId, cid, u.id, role, timestamp, a.id, timestamp, cid, a.storeId, cid, u.id, role));
-    }
+    stmts.push(...await replaceAccountMemberships(db, { storeId: a.storeId, actorId: a.id, userId: u.id,
+      role: b.role ?? u.role, classIds: b.classIds }));
   }
   if (b.role || b.status === 'DISABLED') stmts.push(revokeUserSessions(db, u.id));
   stmts.push(auditStmt(db, a.id, 'account.update', 'user', u.id, b));

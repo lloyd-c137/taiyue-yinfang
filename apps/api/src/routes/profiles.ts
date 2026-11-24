@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { Actor, Env, all, one } from '../lib/core';
 import { requireAuth, requireRole } from '../lib/auth';
 import { itemLabel, TaskRow } from '../services/tasks';
-import { teacherPointHistory } from '../services/profile';
+import { currentStoreClasses, membershipHistory, teacherPointHistory } from '../services/profile';
 
 type H = { Bindings: Env; Variables: { actor: Actor } };
 export const profiles = new Hono<H>();
@@ -15,9 +15,8 @@ profiles.get('/students/:id', async (c) => {
   if (!student) return c.json({ code: 'NOT_FOUND', message: '找不到这个学生' }, 404);
   const nowAt = new Date().toISOString(), past7 = new Date(Date.now() - 7 * 86400_000).toISOString(), past30 = new Date(Date.now() - 30 * 86400_000).toISOString(), past90 = new Date(Date.now() - 90 * 86400_000).toISOString();
   const [classes, memberships, enrollments, packages, creditLedger, attendance, points, orders, wallet, wishlist] = await Promise.all([
-    all<any>(db, `SELECT c.id,c.name,c.status FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.user_id=? AND m.member_role='STUDENT' AND c.store_id=? ORDER BY c.name`, studentId, actor.storeId),
-    all<any>(db, `SELECT h.class_id AS classId,c.name AS className,h.member_role AS role,h.valid_from AS fromAt,h.valid_until AS untilAt,h.source
-      FROM class_membership_history h JOIN classes c ON c.id=h.class_id WHERE h.user_id=? AND h.store_id=? ORDER BY h.valid_from DESC LIMIT 200`, studentId, actor.storeId),
+    currentStoreClasses(db, actor.storeId, studentId, 'STUDENT'),
+    membershipHistory(db, actor.storeId, studentId),
     all<any>(db, `SELECT id,course_type AS courseType,enrolled_at AS enrolledAt,status,note FROM enrollments WHERE store_id=? AND student_id=? ORDER BY enrolled_at DESC LIMIT 100`, actor.storeId, studentId),
     all<any>(db, `SELECT p.id,p.name,p.purchased_credits AS purchasedCredits,p.gifted_credits AS giftedCredits,p.paid_amount_cents AS paidAmountCents,
       p.purchased_at AS purchasedAt,p.valid_from AS validFrom,p.expires_at AS expiresAt,p.status,
@@ -74,9 +73,8 @@ profiles.get('/teachers/:id', async (c) => {
     FROM users WHERE id=? AND store_id=? AND role='TEACHER'`, teacherId, actor.storeId);
   if (!teacher) return c.json({ code: 'NOT_FOUND', message: '找不到这位老师' }, 404);
   const [classes, history, attendanceActions, points, helpedOrders] = await Promise.all([
-    all<any>(db, `SELECT c.id,c.name,c.status FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.user_id=? AND m.member_role='TEACHER' AND c.store_id=? ORDER BY c.name`, teacherId, actor.storeId),
-    all<any>(db, `SELECT h.class_id AS classId,c.name AS className,h.valid_from AS fromAt,h.valid_until AS untilAt,h.source
-      FROM class_membership_history h JOIN classes c ON c.id=h.class_id WHERE h.user_id=? AND h.store_id=? AND h.member_role='TEACHER' ORDER BY h.valid_from DESC LIMIT 200`, teacherId, actor.storeId),
+    currentStoreClasses(db, actor.storeId, teacherId, 'TEACHER'),
+    membershipHistory(db, actor.storeId, teacherId, 'TEACHER'),
     all<any>(db, `SELECT a.id,a.lesson_session_id AS sessionId,a.student_id AS studentId,a.from_status AS fromStatus,a.to_status AS toStatus,a.reason,a.created_at AS at,
       s.starts_at AS lessonAt,s.class_id AS classId,c.name AS className FROM attendance_changes a JOIN lesson_sessions s ON s.id=a.lesson_session_id
       LEFT JOIN classes c ON c.id=s.class_id AND c.store_id=s.store_id WHERE a.store_id=? AND a.actor_id=? ORDER BY a.created_at DESC LIMIT 500`, actor.storeId, teacherId),
