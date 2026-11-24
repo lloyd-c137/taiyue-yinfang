@@ -6,9 +6,9 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current HEAD: `b8f80a2 Verify diagnostic store attribution`.
+- Current HEAD: `51cc1a5 Enforce store scope on task and ledger actions`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest pushed functional milestone: `c94f6ad Scope technical diagnostics by store`.
+- Latest pushed functional milestone: `51cc1a5 Enforce store scope on task and ledger actions`.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; latest recorded state was `MERGEABLE` / `CLEAN`; no checks were reported. PR body includes profile, follow-up, event, wishlist, and incentive-analysis work.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
