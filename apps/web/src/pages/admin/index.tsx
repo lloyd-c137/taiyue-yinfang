@@ -9,7 +9,8 @@ import { itemName } from '../shared/TaskDetail';
 import { Model } from '../shared/catalog';
 
 const NAV = [
-  { to: '/a', icon: 'home', label: '今天', end: true, badge: 'today' }, { to: '/a/print', icon: 'printer', label: '打印', badge: 'problems' },
+  { to: '/a', icon: 'home', label: '今天', end: true, badge: 'today' }, { to: '/a/data', icon: 'chart', label: '数据中心' },
+  { to: '/a/print', icon: 'printer', label: '打印', badge: 'problems' },
   { to: '/a/pickup', icon: 'gift', label: '发成品' }, { to: '/a/points', icon: 'coins', label: '积分' },
   { to: '/a/courses', icon: 'book', label: '报名与课包' },
   { to: '/a/schedule', icon: 'calendar', label: '班级与排课' },
@@ -90,7 +91,7 @@ export function Data() {
   const tab = sp.get('tab') ?? 'overview';
   return (
     <>
-      <Head title="数据" />
+      <Head title="数据中心" />
       <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['overview', '概况'], ['classes', '上课'], ['redeem', '兑换'], ['shop', '商城']]} />
       {tab === 'classes' ? <ClassesData /> : tab === 'redeem' ? <RedeemData /> : tab === 'shop' ? <ShopData /> : <Overview />}
     </>
@@ -113,7 +114,8 @@ function Overview() {
   const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
   const printers = useQuery({ queryKey: ['printers'], queryFn: () => api<any>('/admin/printers') });
   const students = useQuery({ queryKey: ['students', cls], queryFn: () => api<{ items: any[] }>(`/students${cls ? `?classId=${cls}` : ''}`) });
-  const params = new URLSearchParams({ from: rangeFrom(range), ...(cls ? { classId: cls } : {}), ...(stu ? { studentId: stu } : {}), ...(pr ? { printerId: pr } : {}) });
+  const from = useMemo(() => rangeFrom(range), [range]);
+  const params = new URLSearchParams({ from, ...(cls ? { classId: cls } : {}), ...(stu ? { studentId: stu } : {}), ...(pr ? { printerId: pr } : {}) });
   const q = useQuery({ queryKey: ['report', params.toString()], queryFn: () => api<any>(`/admin/reports/summary?${params}`) });
   const max = Math.max(1, ...(q.data?.daily ?? []).map((d: any) => d.n));
   return (
