@@ -4,7 +4,7 @@ import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, unproces
 import { requireAuth, requireRole, teacherStudentIds, assertCanActOnStudent, revokeUserSessions } from '../lib/auth';
 import { hashPassword, tempPassword } from '../lib/crypto';
 import { pinyinInitials } from '../lib/pinyin';
-import { ledgerStmts, runBatch } from '../services/ledger';
+import { ledgerStmts, reversiblePointLedger, runBatch } from '../services/ledger';
 import { invalidate } from '../lib/hub';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
@@ -110,7 +110,7 @@ people.get('/points/ledger', requireRole('ADMIN'), async (c) => {
 people.post('/points/reversals', requireRole('ADMIN'), async (c) => {
   const a = c.get('actor');
   const { ledgerId } = await c.req.json<{ ledgerId: string }>();
-  const l = await one<any>(c.env.DB, 'SELECT * FROM point_ledger WHERE id=?', ledgerId);
+  const l = await reversiblePointLedger(c.env.DB, ledgerId, a.storeId);
   if (!l || !['GRANT', 'DEDUCT'].includes(l.kind)) throw bad('只有登分记录可以撤回');
   await runBatch(c.env.DB, [
     ...ledgerStmts(c.env.DB, l.user_id, 'REVERSAL', -l.amount, { actorId: a.id, reason: `撤回：${l.reason_text ?? ''}`, key: `reversal:${l.id}`, reversesId: l.id }),

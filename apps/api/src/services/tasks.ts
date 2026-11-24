@@ -17,8 +17,8 @@ export async function currentRule(db: D1Database): Promise<{ version: number; ru
   return r ? { version: r.version, rule: JSON.parse(r.rules_json) } : { version: 0, rule: DEFAULT_RULE };
 }
 
-export async function loadTask(db: D1Database, taskId: string) {
-  const t = await one<TaskRow>(db, 'SELECT * FROM print_tasks WHERE id=?', taskId);
+export async function loadTask(db: D1Database, taskId: string, storeId: string) {
+  const t = await one<TaskRow>(db, 'SELECT * FROM print_tasks WHERE id=? AND store_id=?', taskId, storeId);
   if (!t) throw notFound('找不到这个打印');
   return t;
 }

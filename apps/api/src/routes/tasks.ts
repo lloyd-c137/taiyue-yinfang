@@ -51,7 +51,7 @@ tasks.get('/tasks', async (c) => {
 
 tasks.get('/tasks/:id', async (c) => {
   const a = c.get('actor');
-  const t = await loadTask(c.env.DB, c.req.param('id'));
+  const t = await loadTask(c.env.DB, c.req.param('id'), a.storeId);
   await canSeeTask(c.env.DB, a, t);
   const stu = await one<any>(c.env.DB, 'SELECT display_name, login FROM users WHERE id=?', t.student_id);
   const events = await all(c.env.DB, `SELECT e.to_status AS toStatus, e.from_status AS fromStatus, e.note, e.actor_type AS actorType, u.display_name AS actorName, e.created_at AS createdAt
@@ -71,7 +71,7 @@ tasks.get('/tasks/:id', async (c) => {
 tasks.post('/tasks/:id/cancel', async (c) => {
   const a = c.get('actor');
   const b = CancelReq.parse(await c.req.json().catch(() => ({})));
-  const t = await loadTask(c.env.DB, c.req.param('id'));
+  const t = await loadTask(c.env.DB, c.req.param('id'), a.storeId);
   await canSeeTask(c.env.DB, a, t);
   const r = await cancelTask(c.env, a, t, b.reason);
   invalidate(c.env, a.storeId, { roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'wallet', 'dispatch', 'students'] }, wu(c));
@@ -82,7 +82,7 @@ tasks.post('/tasks/:id/cancel', async (c) => {
 tasks.post('/tasks/:id/issues', async (c) => {
   const a = c.get('actor');
   const b = IssueReq.parse(await c.req.json());
-  const t = await loadTask(c.env.DB, c.req.param('id'));
+  const t = await loadTask(c.env.DB, c.req.param('id'), a.storeId);
   await canSeeTask(c.env.DB, a, t);
   const iid = id();
   const label = ISSUE_TYPES.find((x) => x.id === b.type)?.label ?? '';
@@ -102,7 +102,7 @@ tasks.post('/pickups/confirm', async (c) => {
   const { taskIds } = PickupConfirmReq.parse(await c.req.json());
   const done: string[] = [];
   for (const tid of taskIds) {
-    const t = await loadTask(c.env.DB, tid);
+    const t = await loadTask(c.env.DB, tid, a.storeId);
     await canSeeTask(c.env.DB, a, t);
     await transition(c.env.DB, t, 'pickup', { type: 'USER', id: a.id }, { set: { picked_up_at: now(), picked_up_by: a.id }, note: `${a.displayName} 交给了学生`,
       extra: [auditStmt(c.env.DB, a.id, 'pickup.confirm', 'print_task', t.id)] });

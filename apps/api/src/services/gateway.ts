@@ -20,6 +20,10 @@ export const enqueueStmt = (db: D1Database, type: string, payload: unknown, keys
   stmt(db, 'INSERT OR IGNORE INTO gateway_commands (id, type, payload_json, task_id, printer_id, model_id, dedupe_key, created_at) VALUES (?,?,?,?,?,?,?,?)',
     id(), type, JSON.stringify(payload), keys.taskId ?? null, keys.printerId ?? null, keys.modelId ?? null, keys.dedupe ?? null, now());
 
+export const acknowledgeGatewayCommandStmt = (db: D1Database, gatewayId: string, commandId: string, ok: boolean, error: string | null) =>
+  stmt(db, 'UPDATE gateway_commands SET status=?, acked_at=?, error=? WHERE id=? AND gateway_id=?',
+    ok ? 'ACKED' : 'FAILED', now(), error, commandId, gatewayId);
+
 /** 网关一连上：打印机列表（含解密后的访问码，只发给网关） */
 export async function helloPayload(env: Env, storeId: string, gatewayId?: string) {
   const ps = await all<any>(env.DB, `SELECT id, name, serial, lan_ip, access_code_enc, driver FROM printers
@@ -162,12 +166,12 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       return { invalidate: { roles: ['ADMIN'], keys: [`printer:${test.printer_id}`, 'printers'] } };
     }
     case 'command.ack': {
-      await db.prepare("UPDATE gateway_commands SET status=?, acked_at=?, error=? WHERE id=?").bind(p.ok ? 'ACKED' : 'FAILED', now(), p.error ?? null, p.commandId).run();
+      await acknowledgeGatewayCommandStmt(db, gatewayId, p.commandId, !!p.ok, p.error ?? null).run();
       if (!p.ok) await writeDiagnosticLog(db, { level: 'ERROR', service: 'gateway', storeId, event: 'command.ack_failed', actorId: `gateway:${gatewayId}`, errorCode: typeof p.error === 'string' && /^[A-Z0-9_]{2,80}$/.test(p.error) ? p.error : 'DEVICE_COMMAND_FAILED', context: { commandId: String(p.commandId ?? '').slice(0, 100) } });
       if (!p.ok) {
-        const cmd = await one<any>(db, 'SELECT * FROM gateway_commands WHERE id=?', p.commandId);
+        const cmd = await one<any>(db, 'SELECT * FROM gateway_commands WHERE id=? AND gateway_id=?', p.commandId, gatewayId);
         if (cmd?.type === 'printer.start' && cmd.task_id) {
-          const t = await loadTask(db, cmd.task_id);
+          const t = await loadTask(db, cmd.task_id, storeId);
           if (t.status === 'STARTING') {
             await transition(db, t, 'start_failed', { type: 'GATEWAY', id: gatewayId }, {
               set: { failure_code: 'START_REJECTED', failure_detail: String(p.error ?? '').slice(0, 300) }, note: `打印机没有开始：${p.error ?? ''}`,
@@ -180,7 +184,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       return { invalidate: { roles: ['ADMIN'], keys: ['dispatch', 'tasks', 'printers'] } };
     }
     case 'task.prepared': {
-      const t = await loadTask(db, p.taskId);
+      const t = await loadTask(db, p.taskId, storeId);
       if (t.status !== 'PREPARING') return { invalidate: null };
       await transition(db, t, 'prepared', { type: 'GATEWAY', id: gatewayId }, {
         set: { artifact_key: p.artifactKey, artifact_sha256: p.artifactSha256 ?? null, proof_key: p.proofKey ?? null, base_stl_key: p.baseStlKey ?? null, est_seconds: p.seconds ?? null, est_grams: p.grams ?? null },
@@ -190,7 +194,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       return { invalidate: { users: [t.student_id], roles: ['ADMIN'], keys: ['tasks', 'dispatch'] } };
     }
     case 'task.prepare_failed': {
-      const t = await loadTask(db, p.taskId);
+      const t = await loadTask(db, p.taskId, storeId);
       if (t.status !== 'PREPARING') return { invalidate: null };
       await transition(db, t, 'prepare_failed', { type: 'GATEWAY', id: gatewayId }, {
         set: { failure_code: p.code ?? 'PREPARE_FAILED', failure_detail: String(p.detail ?? '').slice(0, 500) }, note: humanFailure(p.code ?? 'PREPARE_FAILED'),
@@ -200,7 +204,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       return { invalidate: { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'dispatch'] } };
     }
     case 'task.started': {
-      const t = await loadTask(db, p.taskId);
+      const t = await loadTask(db, p.taskId, storeId);
       if (t.status !== 'STARTING') return { invalidate: null };
       await transition(db, t, 'started', { type: 'GATEWAY', id: gatewayId }, {
         set: { started_at: now(), captured: t.points_total > 0 ? 1 : 0 }, note: '打印机开始打印了',
@@ -210,7 +214,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       return { invalidate: { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'wallet', 'dispatch', 'printers'] } };
     }
     case 'task.progress': {
-      const t = await one<TaskRow>(db, 'SELECT * FROM print_tasks WHERE id=?', p.taskId);
+      const t = await one<TaskRow>(db, 'SELECT * FROM print_tasks WHERE id=? AND store_id=?', p.taskId, storeId);
       if (!t || !['PRINTING', 'PAUSED'].includes(t.status)) return { invalidate: null };
       let st = t.status;
       if (p.paused === true && t.status === 'PRINTING') st = await transition(db, t, 'pause', { type: 'GATEWAY', id: gatewayId }, { note: '暂停了' });
@@ -219,9 +223,9 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       return { invalidate: { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: [`task:${t.id}`, ...(st !== t.status ? ['tasks'] : [])] } };
     }
     case 'task.finished': {
-      const t = await loadTask(db, p.taskId);
+      const t = await loadTask(db, p.taskId, storeId);
       if (!['PRINTING', 'PAUSED'].includes(t.status)) return { invalidate: null };
-      const t2 = t.status === 'PAUSED' ? await loadTask(db, t.id).then(async (x) => { await transition(db, x, 'resume', { type: 'GATEWAY', id: gatewayId }); return loadTask(db, t.id); }) : t;
+      const t2 = t.status === 'PAUSED' ? await loadTask(db, t.id, storeId).then(async (x) => { await transition(db, x, 'resume', { type: 'GATEWAY', id: gatewayId }); return loadTask(db, t.id, storeId); }) : t;
       for (let i = 0; i < 5; i++) {
         try {
           await transition(db, t2, 'finish', { type: 'GATEWAY', id: gatewayId }, {
@@ -235,7 +239,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       return { invalidate: { users: [t.student_id, t.created_by], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'dispatch', 'printers', 'pickup'] } };
     }
     case 'task.failed': {
-      const t = await loadTask(db, p.taskId);
+      const t = await loadTask(db, p.taskId, storeId);
       if (!['PRINTING', 'PAUSED'].includes(t.status)) return { invalidate: null };
       await transition(db, t, 'fail', { type: 'GATEWAY', id: gatewayId }, {
         set: { failure_code: p.code ?? 'PRINT_FAILED', failure_detail: String(p.detail ?? '').slice(0, 500) }, note: humanFailure(p.code ?? 'PRINT_FAILED'),

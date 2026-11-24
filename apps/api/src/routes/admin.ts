@@ -78,7 +78,7 @@ admin.get('/dispatch', async (c) => {
 admin.post('/dispatch/check', async (c) => {
   const a = c.get('actor');
   const { taskId, printerId } = await c.req.json<{ taskId: string; printerId: string }>();
-  const t = await loadTask(c.env.DB, taskId);
+  const t = await loadTask(c.env.DB, taskId, a.storeId);
   const p = await one<PrinterRow>(c.env.DB, 'SELECT * FROM printers WHERE id=? AND store_id=?', printerId, a.storeId);
   if (!p) throw notFound();
   return c.json(await startChecks(c.env, t, p, await gatewayOnline(c.env.DB, a.storeId)));
@@ -94,15 +94,17 @@ admin.post('/dispatch/start', async (c) => {
 });
 
 admin.post('/tasks/:id/priority', async (c) => {
+  const a = c.get('actor'), taskId = c.req.param('id');
   const { priority } = await c.req.json<{ priority: number }>();
-  await c.env.DB.batch([stmt(c.env.DB, 'UPDATE print_tasks SET queue_priority=?, updated_at=? WHERE id=?', Math.round(priority), now(), c.req.param('id')),
-    auditStmt(c.env.DB, c.get('actor').id, 'task.priority', 'print_task', c.req.param('id'), { priority })]);
+  await loadTask(c.env.DB, taskId, a.storeId);
+  await c.env.DB.batch([stmt(c.env.DB, 'UPDATE print_tasks SET queue_priority=?, updated_at=? WHERE id=? AND store_id=?', Math.round(priority), now(), taskId, a.storeId),
+    auditStmt(c.env.DB, a.id, 'task.priority', 'print_task', taskId, { priority })]);
   return c.json({ ok: true });
 });
 
 admin.post('/tasks/:id/reprepare', async (c) => {
   const a = c.get('actor');
-  const t = await loadTask(c.env.DB, c.req.param('id'));
+  const t = await loadTask(c.env.DB, c.req.param('id'), a.storeId);
   if (t.status !== 'READY') throw conflict('只有待开始的打印可以重新准备');
   const { preparePayload } = await import('../services/gateway');
   await transition(c.env.DB, t, 'prepare', { type: 'USER', id: a.id }, { note: '重新准备打印文件', extra: [enqueueStmt(c.env.DB, 'task.prepare', await preparePayload(c.env, t), { taskId: t.id, dedupe: `prepare:${t.id}:${t.revision + 1}` })] });
@@ -114,7 +116,7 @@ admin.post('/tasks/:id/reprepare', async (c) => {
 admin.post('/tasks/:id/resolve', async (c) => {
   const a = c.get('actor'); const db = c.env.DB;
   const b = ResolveReq.parse(await c.req.json());
-  const t = await loadTask(db, c.req.param('id'));
+  const t = await loadTask(db, c.req.param('id'), a.storeId);
   const openIssues = await all<{ id: string }>(db, "SELECT id FROM issues WHERE task_id=? AND status='OPEN'", t.id);
   const closeIssues = openIssues.map((i) => stmt(db, "UPDATE issues SET status='RESOLVED', resolution_note=?, resolved_by=?, resolved_at=? WHERE id=?", `${b.action}${b.note ? `：${b.note}` : ''}`, a.id, now(), i.id));
   const label = itemLabel(t);
@@ -151,7 +153,7 @@ admin.post('/tasks/:id/resolve', async (c) => {
 admin.post('/tasks/:id/cancel-request', async (c) => {
   const a = c.get('actor'); const db = c.env.DB;
   const { decision } = await c.req.json<{ decision: 'stop' | 'continue' }>();
-  const t = await loadTask(db, c.req.param('id'));
+  const t = await loadTask(db, c.req.param('id'), a.storeId);
   if (!t.cancel_requested_at) throw conflict('没有取消申请');
   if (decision === 'continue') {
     await db.batch([stmt(db, 'UPDATE print_tasks SET cancel_requested_at=NULL, updated_at=? WHERE id=?', now(), t.id),

@@ -127,7 +127,7 @@ export class StoreHub extends DurableObject<Env> {
   /** 启动打印（串行执行；全部检查在锁内重新计算，不信任前端） */
   private async start(taskId: string, printerId: string, actorId: string) {
     const db = this.env.DB;
-    const t = await loadTask(db, taskId);
+    const t = await loadTask(db, taskId, this.storeId);
     if (t.status !== 'READY') throw conflict('这个打印现在不能开始（状态已经变了）', 'STALE');
     if (t.cancel_requested_at) throw conflict('学生申请了取消，请先处理');
     const p = await one<PrinterRow>(db, 'SELECT * FROM printers WHERE id=? AND store_id=?', printerId, t.store_id);
