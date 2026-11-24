@@ -8,8 +8,8 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
 - Current code HEAD: `424192c Filter teacher task and student lists before pagination` (this document records the checkpoint).
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest functional milestone: `424192c Filter teacher task and student lists before pagination`; local gates passed, documentation/PR update is in progress.
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; latest pushed HEAD before this milestone was `8ab9899`. No CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, route-scoped idempotency, and class-membership scope evidence.
+- Latest pushed functional milestone: `424192c Filter teacher task and student lists before pagination` (documented in `e722532 Record teacher list authorization verification`).
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft at current branch head; no CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, route-scoped idempotency, class-membership scope, and teacher-list scope evidence.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
