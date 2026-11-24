@@ -6,10 +6,10 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Branch: `feat/taiyue-v2-platform`; latest functional code commit: `cadee80 Enforce same-origin browser realtime connections` (metadata-only progress/acceptance commits may follow).
+- Latest functional code commit: `f9ce3d2 Bind idempotency responses to request content`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest functional milestone: `cadee80 Enforce same-origin browser realtime connections`.
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft at current branch head; no CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, route-scoped idempotency, class-membership scope, and teacher-list scope evidence.
+- Latest functional milestone: `f9ce3d2 Bind idempotency responses to request content`.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft at current branch head; no CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, payload-bound idempotency, class-membership scope, and teacher-list scope evidence.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
@@ -27,6 +27,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Teacher student and task lists now apply class membership scope in SQL before ordering/limits, preventing hidden classes from consuming the result window. Task list limits are bound parameters and clamp negative/oversized values to 1–200, with a safe default for malformed input. Three query-builder tests cover teacher scope, admin store scope, and limit bounds. Full gates pass at 7 shared + 42 API tests, typecheck, web build, i18n, and diff check.
 - Continued the file authorization audit: gateway bearer tokens could previously read any object under `models/` or `fonts/`. Reads now require an exact registered font key, an active same-store model-validation command, or a model key referenced by an active same-store print task; existing task/upload checks remain. Authenticated catalog file responses now use `no-store` to avoid retaining protected files in browser caches. File authorization tests cover permitted and denied assets. Verification: `pnpm typecheck`, `pnpm test` (7 shared + 42 API), `pnpm build`, and `git diff --check` pass. Real CDN behavior remains NOT_TESTED.
 - Browser realtime now rejects missing or cross-origin `Origin` headers before session lookup or Durable Object connection. Loopback alias origins remain allowed only in `APP_ENV=dev`; production requires exact scheme/host/port origin match. Two origin-policy tests, `pnpm typecheck`, `pnpm test` (7 shared + 44 API), `pnpm build`, `pnpm i18n:check`, and `git diff --check` pass. End-to-end WebSocket/browser acceptance remains NOT_TESTED.
+- Replaced response-only idempotency with payload-bound reservations. Migration `0035` records the request fingerprint and state; identical retries replay, changed payloads return 409, and concurrent duplicates cannot execute while the first request owns the key. Reservations still in progress after 10 minutes become `UNKNOWN` and are never automatically re-executed; the response asks the operator to check the record before retrying with a new key. Old rows without fingerprints fail closed with a refresh/review response. Large multipart uploads bypass body buffering and generic idempotency; the web client no longer sends generic keys for forms. A real-Worker integration script applies migrations through `0035`, creates admin/teacher/student/class/enrollment/package, verifies changed-key conflict, records attendance, races two closes, and checks exactly one debit plus independent purchase/gift ledger entries. All gates pass: 7 shared + 48 API, typecheck, build, i18n, diff check; the integration script passes on fresh isolated D1. No production/shared database or physical device used.
 
 - Audited remote branches and PRs. PR #5 remains open/conflicting and its code is integrated for review; PR #1 and #2 remain separate; PR #6–#10 are merged.
 - Created isolated V2 branch and recorded durable product, architecture, migration, data, acceptance, and progress documents.
@@ -64,7 +65,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 ## In progress
 
 - PR #5 security audit: representative store-scoped routes, TECH_OWNER business-data denials, key file-object checks, device-command dispatch scope, and several user/profile/report joins passed query-level checks. Browser realtime now checks Origin; end-to-end WebSocket behavior, export authorization/size limits, cache/CDN behavior, and any remaining file object types still need complete audit and automated tests.
-- Course/schedule behavior is a foundation, not complete: attendance correction UI/API and credit reconciliation now exist, and an isolated concurrent-correction API run proved one atomic winner plus one recoverable conflict with no duplicate ledger/history/audit rows. Broader automated database/API tests, legacy reconciliation, and robust package assignment rules still need evidence.
+- Course/schedule behavior is a foundation, not complete: package/attendance/credit now have a reproducible real-Worker D1 integration flow; completed-attendance correction has an isolated concurrent API check. Broader API scenarios, legacy reconciliation, conflict handling, and robust package assignment rules still need evidence.
 - Profiles aggregate current facts including wishlists but do not yet support supplemental/editable personal fields, parent contact data, pagination, or profile-specific automated API tests.
 - Full automated API integration coverage for multi-write transaction rollback and role/object authorization around all new domain events remains missing; events currently have no public read route.
 - Onboarding remains a small first chapter: no spotlight targets, safe practice adapter, automatic action progression, full teacher/admin lesson coverage, tutorial center, or accessibility/focus-restoration acceptance yet. Pause choice is browser-tab scoped; step progress is server-persisted.
@@ -87,6 +88,6 @@ Updated: 2026-11-24 (Asia/Singapore)
 ## Next actions
 
 1. Finish security route/object/field-scope review and automated permission tests, including export, realtime, and CDN/cache behavior.
-2. Replace query-contract-only evidence with database-backed package-ledger and schedule/attendance API integration tests; retain the now-verified correction concurrency, no-credit, and cross-store cases as regression coverage.
+2. Extend `scripts/test-v2-course-flow.sh` into the wider A–N API integration suite; retain the now-verified correction concurrency, no-credit, and cross-store cases as regression coverage.
 3. Extend profiles with appropriate editable fields and pagination; implement follow-up and core onboarding, then incentives and at least one operational insight/action/feedback loop.
 4. Expand browser matrix and acceptance evidence, keep PR #11 as draft, and update it with each coherent milestone without merging or deploying.
