@@ -107,7 +107,7 @@ admin.post('/tasks/:id/reprepare', async (c) => {
   const t = await loadTask(c.env.DB, c.req.param('id'), a.storeId);
   if (t.status !== 'READY') throw conflict('只有待开始的打印可以重新准备');
   const { preparePayload } = await import('../services/gateway');
-  await transition(c.env.DB, t, 'prepare', { type: 'USER', id: a.id }, { note: '重新准备打印文件', extra: [enqueueStmt(c.env.DB, 'task.prepare', await preparePayload(c.env, t), { taskId: t.id, dedupe: `prepare:${t.id}:${t.revision + 1}` })] });
+  await transition(c.env.DB, t, 'prepare', { type: 'USER', id: a.id }, { note: '重新准备打印文件', extra: [enqueueStmt(c.env.DB, 'task.prepare', await preparePayload(c.env, t), { storeId: a.storeId, taskId: t.id, dedupe: `prepare:${t.id}:${t.revision + 1}` })] });
   kick(c.env, a.storeId, wu(c));
   return c.json({ ok: true });
 });
@@ -160,7 +160,7 @@ admin.post('/tasks/:id/cancel-request', async (c) => {
       auditStmt(db, a.id, 'task.cancel_request.continue', 'print_task', t.id)]);
   } else {
     if (!t.printer_id) throw conflict('找不到打印机');
-    await db.batch([enqueueStmt(db, 'printer.stop', { printerId: t.printer_id, taskId: t.id, code: 'STOPPED_BY_ADMIN' }, { taskId: t.id, printerId: t.printer_id, dedupe: `stop:${t.id}:${Date.now()}` }),
+    await db.batch([enqueueStmt(db, 'printer.stop', { printerId: t.printer_id, taskId: t.id, code: 'STOPPED_BY_ADMIN' }, { storeId: a.storeId, taskId: t.id, printerId: t.printer_id, dedupe: `stop:${t.id}:${Date.now()}` }),
       auditStmt(db, a.id, 'task.cancel_request.stop', 'print_task', t.id)]);
     kick(c.env, a.storeId, wu(c));
   }
@@ -195,7 +195,7 @@ admin.post('/printers', async (c) => {
   try {
     await c.env.DB.batch([stmt(c.env.DB, 'INSERT INTO printers (id, store_id, name, serial, lan_ip, access_code_enc, driver, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
       pid, a.storeId, b.name, b.serial, b.lanIp, b.accessCode ? await encrypt(c.env.DATA_KEY, b.accessCode) : null, b.driver, now(), now()),
-      enqueueStmt(c.env.DB, 'config.reload', {}, { dedupe: `reload:${pid}` }), auditStmt(c.env.DB, a.id, 'printer.create', 'printer', pid, { ...b, accessCode: b.accessCode ? '***' : null })]);
+      enqueueStmt(c.env.DB, 'config.reload', {}, { storeId: a.storeId, printerId: pid, dedupe: `reload:${pid}` }), auditStmt(c.env.DB, a.id, 'printer.create', 'printer', pid, { ...b, accessCode: b.accessCode ? '***' : null })]);
   } catch (e) { if (/UNIQUE/.test(String(e))) throw unprocessable('这个序列号已经加过了'); throw e; }
   kick(c.env, a.storeId, wu(c));
   return c.json({ id: pid });
@@ -208,7 +208,7 @@ admin.patch('/printers/:id', async (c) => {
   if (!p) throw notFound();
   await c.env.DB.batch([stmt(c.env.DB, 'UPDATE printers SET name=COALESCE(?,name), serial=COALESCE(?,serial), lan_ip=COALESCE(?,lan_ip), driver=COALESCE(?,driver), access_code_enc=COALESCE(?,access_code_enc), updated_at=? WHERE id=? AND store_id=?',
     b.name ?? null, b.serial ?? null, b.lanIp ?? null, b.driver ?? null, b.accessCode ? await encrypt(c.env.DATA_KEY, b.accessCode) : null, now(), p.id, a.storeId),
-    enqueueStmt(c.env.DB, 'config.reload', {}, { dedupe: `reload:${p.id}:${Date.now()}` }), auditStmt(c.env.DB, a.id, 'printer.update', 'printer', p.id, { ...b, accessCode: b.accessCode ? '***' : undefined })]);
+    enqueueStmt(c.env.DB, 'config.reload', {}, { storeId: a.storeId, printerId: p.id, dedupe: `reload:${p.id}:${Date.now()}` }), auditStmt(c.env.DB, a.id, 'printer.update', 'printer', p.id, { ...b, accessCode: b.accessCode ? '***' : undefined })]);
   kick(c.env, a.storeId, wu(c));
   return c.json({ ok: true });
 });
@@ -230,7 +230,7 @@ admin.post('/printers/:id/:action{maintenance|available|bed-clear|pause|resume|s
     stmts.push(stmt(db, "UPDATE printers SET needs_bed_clear=0, status=CASE WHEN maintenance=1 THEN 'MAINTENANCE' WHEN status IN ('NEEDS_BED_CLEAR','ERROR') THEN 'IDLE' ELSE status END, bed_clear_confirmed_at=?, bed_clear_confirmed_by=?, updated_at=? WHERE id=? AND store_id=?", now(), a.id, now(), p.id, a.storeId));
   } else {
     if (!p.current_task_id) throw conflict('现在没有在打印');
-    stmts.push(enqueueStmt(db, `printer.${action}`, { printerId: p.id, taskId: p.current_task_id, code: action === 'stop' ? 'STOPPED_BY_ADMIN' : undefined }, { printerId: p.id, taskId: p.current_task_id, dedupe: `${action}:${p.id}:${Date.now()}` }));
+    stmts.push(enqueueStmt(db, `printer.${action}`, { printerId: p.id, taskId: p.current_task_id, code: action === 'stop' ? 'STOPPED_BY_ADMIN' : undefined }, { storeId: a.storeId, printerId: p.id, taskId: p.current_task_id, dedupe: `${action}:${p.id}:${Date.now()}` }));
   }
   stmts.push(auditStmt(db, a.id, `printer.${action}`, 'printer', p.id));
   await db.batch(stmts);

@@ -4,7 +4,7 @@
 //  3) 打印机启动串行化（PrinterLock 职责：同一门店的启动请求排队执行）
 import { DurableObject } from 'cloudflare:workers';
 import { Env, one, all, stmt, now, id, auditStmt, ApiError, conflict, writeDiagnosticLog } from '../lib/core';
-import { handleGatewayEvent, helloPayload, signCommand, claimPrepare, enqueueStmt } from '../services/gateway';
+import { handleGatewayEvent, helloPayload, signCommand, claimPrepare, enqueueStmt, pendingGatewayCommands } from '../services/gateway';
 import { loadTask, transition } from '../services/tasks';
 import { startChecks, PrinterRow, gatewayOnline } from '../services/dispatch';
 
@@ -74,14 +74,14 @@ export class StoreHub extends DurableObject<Env> {
     const gw = this.gatewaySocket();
     if (!gw) return;
     await claimPrepare(this.env, this.storeId);
-    const cmds = await all<any>(this.env.DB, "SELECT * FROM gateway_commands WHERE status IN ('PENDING') OR (status='SENT' AND sent_at < ?) ORDER BY created_at LIMIT 20", new Date(Date.now() - 60_000).toISOString());
+    const cmds = await pendingGatewayCommands(this.env.DB, this.storeId, new Date(Date.now() - 60_000).toISOString());
     for (const c of cmds) {
       if (c.type === 'printer.probe') {
         const test = await one<any>(this.env.DB, 'SELECT expires_at,status,printer_id FROM printer_connection_tests WHERE id=?', c.id);
         if (!test || test.status !== 'QUEUED' || Date.parse(test.expires_at) <= Date.now()) {
           await this.env.DB.batch([
             stmt(this.env.DB, "UPDATE printer_connection_tests SET status='TIMEOUT',error_code='P2S_TELEMETRY_TIMEOUT',completed_at=? WHERE id=? AND status='QUEUED'", now(), c.id),
-            stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND status IN ('PENDING','SENT')", c.id),
+            stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND store_id=? AND status IN ('PENDING','SENT')", c.id, this.storeId),
             ...(test?.printer_id ? [stmt(this.env.DB, "UPDATE printers SET connection_status='FAILED',last_connection_error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND connection_status='NOT_TESTED'", test.printer_id)] : []),
           ]);
           continue;
@@ -91,7 +91,7 @@ export class StoreHub extends DurableObject<Env> {
         const operation = await one<any>(this.env.DB, 'SELECT object_key FROM printer_file_operations WHERE id=? AND status=\'RUNNING\'', c.id);
         await this.env.DB.batch([
           stmt(this.env.DB, "UPDATE printer_file_operations SET status='UNKNOWN',error_code='P2S_FILE_RESULT_UNKNOWN',updated_at=?,completed_at=? WHERE id=? AND status='RUNNING'", now(), now(), c.id),
-          stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='P2S_FILE_RESULT_UNKNOWN' WHERE id=? AND status='SENT'", c.id),
+          stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='P2S_FILE_RESULT_UNKNOWN' WHERE id=? AND store_id=? AND status='SENT'", c.id, this.storeId),
           ...(operation?.object_key ? [stmt(this.env.DB, 'DELETE FROM files WHERE key=?', operation.object_key)] : []),
         ]);
         if (operation?.object_key) await this.env.FILES.delete(operation.object_key);
@@ -100,14 +100,14 @@ export class StoreHub extends DurableObject<Env> {
       if (c.type === 'printer.files.list' && c.status === 'SENT') {
         await this.env.DB.batch([
           stmt(this.env.DB, "UPDATE printer_file_operations SET status='FAILED',error_code='P2S_FILE_RESULT_TIMEOUT',updated_at=?,completed_at=? WHERE id=? AND status='RUNNING'", now(), now(), c.id),
-          stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='P2S_FILE_RESULT_TIMEOUT' WHERE id=? AND status='SENT'", c.id),
+          stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='P2S_FILE_RESULT_TIMEOUT' WHERE id=? AND store_id=? AND status='SENT'", c.id, this.storeId),
         ]);
         continue;
       }
       if (c.type.startsWith('printer.native.') && c.status === 'SENT') {
         await this.env.DB.batch([
           stmt(this.env.DB, "UPDATE printer_native_operations SET status='UNKNOWN',error_code='DEVICE_RESULT_UNKNOWN',updated_at=?,completed_at=? WHERE id=? AND status='SENT'", now(), now(), c.id),
-          stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='DEVICE_RESULT_UNKNOWN' WHERE id=? AND status='SENT'", c.id),
+          stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='DEVICE_RESULT_UNKNOWN' WHERE id=? AND store_id=? AND status='SENT'", c.id, this.storeId),
         ]);
         continue;
       }
@@ -120,7 +120,7 @@ export class StoreHub extends DurableObject<Env> {
       if (c.type === 'printer.probe') await this.env.DB.prepare("UPDATE printer_connection_tests SET status='RUNNING' WHERE id=? AND status='QUEUED'").bind(c.id).run();
       if (c.type === 'printer.files.list' || c.type === 'printer.file.upload') await this.env.DB.prepare("UPDATE printer_file_operations SET status='RUNNING',updated_at=? WHERE id=? AND status='QUEUED'").bind(now(), c.id).run();
       if (c.type.startsWith('printer.native.')) await this.env.DB.prepare("UPDATE printer_native_operations SET status='SENT',updated_at=? WHERE id=? AND status='QUEUED'").bind(now(), c.id).run();
-      await this.env.DB.prepare("UPDATE gateway_commands SET status='SENT', sent_at=?, attempts=attempts+1, gateway_id=? WHERE id=?").bind(now(), gw.gid, c.id).run();
+      await this.env.DB.prepare("UPDATE gateway_commands SET status='SENT', sent_at=?, attempts=attempts+1, gateway_id=? WHERE id=? AND store_id=?").bind(now(), gw.gid, c.id, this.storeId).run();
     }
   }
 
@@ -145,7 +145,7 @@ export class StoreHub extends DurableObject<Env> {
       extra: [
         stmt(db, "UPDATE printers SET status='RESERVED', current_task_id=?, bed_clear_confirmed_at=?, bed_clear_confirmed_by=?, updated_at=? WHERE id=? AND status='IDLE' AND current_task_id IS NULL AND needs_bed_clear=0 AND maintenance=0", t.id, now(), actorId, now(), p.id),
         stmt(db, 'INSERT INTO guard_fail (x) SELECT 0 WHERE changes() = 0'),
-        enqueueStmt(db, 'printer.start', payload, { taskId: t.id, printerId: p.id, dedupe: `start:${t.id}:${t.revision + 1}` }),
+        enqueueStmt(db, 'printer.start', payload, { storeId: this.storeId, taskId: t.id, printerId: p.id, dedupe: `start:${t.id}:${t.revision + 1}` }),
         auditStmt(db, actorId, 'dispatch.start', 'print_task', t.id, { printerId: p.id, bedClearConfirmed: true }),
       ],
     });

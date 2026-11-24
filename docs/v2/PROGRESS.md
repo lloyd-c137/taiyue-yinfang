@@ -6,9 +6,9 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current HEAD: `759305b Keep printer actions store scoped`.
+- Current HEAD: pending gateway-command scope milestone commit.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest pushed functional milestone: `759305b Keep printer actions store scoped`.
+- Latest pushed functional milestone: `759305b Keep printer actions store scoped`; the next milestone is being validated locally.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; latest recorded state was `MERGEABLE` / `CLEAN`; no checks were reported. PR body includes profile, follow-up, event, wishlist, and incentive-analysis work.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
@@ -16,6 +16,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 - Added store ownership to operational diagnostics in migration `0032`; API, gateway, StoreHub, and TECH log writes now attach the configured store, while the TECH log list, overview incidents, and technical data explorer require that store scope. Legacy diagnostics without a trustworthy store remain hidden. Tests cover tenant filter binding, safe service filters, and store persistence on log writes. A fresh isolated local D1 applied the full migration chain through `0032`; typecheck, 7 shared + 20 API tests, build, i18n check, and diff check passed. No production database was touched.
 - Closed four object-scope gaps in the security audit: point reversals load only entries whose student belongs to the admin store; print-task reads and priority updates require the current store across staff routes, gateway events, and StoreHub; gateway command acknowledgements bind both command and authenticated gateway IDs; gateway revocation is restricted to the administrator's store. Admin and TECH printer reads/mutations now retain the selected store predicate through writes. Added query-contract tests for ledger, task, gateway ACK, and gateway revocation scopes. Current typecheck, 7 shared + 24 API tests, and web build pass.
+- Closed a cross-store device-command dispatch gap: migration `0033` adds command ownership and backfills only commands with a single unambiguous store owner; legacy orphan or conflicting commands remain unscoped. All command enqueue paths tag their store, StoreHub claims only that store's commands, and gateway ACK/result state updates include the store. The new query-contract tests cover store-scoped pending selection and ACK. Fresh isolated D1 applied through `0033`; a SQLite backfill check covered printer, config-reload, model, conflicting, and orphan rows; typecheck, 7 shared + 25 API tests, build, i18n and diff checks pass. No production D1 or hardware was used.
 
 - Audited remote branches and PRs. PR #5 remains open/conflicting and its code is integrated for review; PR #1 and #2 remain separate; PR #6–#10 are merged.
 - Created isolated V2 branch and recorded durable product, architecture, migration, data, acceptance, and progress documents.
@@ -52,7 +53,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 ## In progress
 
-- PR #5 security audit: store-scoped representative routes, TECH_OWNER business-data denials, and key file-object checks passed. Broader route/field authorization, WebSocket, export, cache/CDN behavior, and any remaining file object types still need complete audit and automated tests.
+- PR #5 security audit: representative store-scoped routes, TECH_OWNER business-data denials, key file-object checks, and device-command dispatch scope passed. Broader route/field authorization, WebSocket, export, cache/CDN behavior, and any remaining file object types still need complete audit and automated tests.
 - Course/schedule behavior is a foundation, not complete: add broader automated database/API tests, correction workflows, legacy reconciliation, and robust package assignment rules. Credit interruption, retry, and terminal no-balance paths now have local browser/API evidence.
 - Profiles aggregate current facts including wishlists but do not yet support supplemental/editable personal fields, parent contact data, pagination, or profile-specific automated API tests.
 - Full automated API integration coverage for multi-write transaction rollback and role/object authorization around all new domain events remains missing; events currently have no public read route.

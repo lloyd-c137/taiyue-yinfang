@@ -16,13 +16,16 @@ export async function signCommand(env: Env, gatewayId: string, c: Command) {
   return c;
 }
 
-export const enqueueStmt = (db: D1Database, type: string, payload: unknown, keys: { taskId?: string; printerId?: string; modelId?: string; dedupe?: string }) =>
-  stmt(db, 'INSERT OR IGNORE INTO gateway_commands (id, type, payload_json, task_id, printer_id, model_id, dedupe_key, created_at) VALUES (?,?,?,?,?,?,?,?)',
-    id(), type, JSON.stringify(payload), keys.taskId ?? null, keys.printerId ?? null, keys.modelId ?? null, keys.dedupe ?? null, now());
+export const enqueueStmt = (db: D1Database, type: string, payload: unknown, keys: { storeId: string; taskId?: string; printerId?: string; modelId?: string; dedupe?: string }) =>
+  stmt(db, 'INSERT OR IGNORE INTO gateway_commands (id, store_id, type, payload_json, task_id, printer_id, model_id, dedupe_key, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    id(), keys.storeId, type, JSON.stringify(payload), keys.taskId ?? null, keys.printerId ?? null, keys.modelId ?? null, keys.dedupe ?? null, now());
 
-export const acknowledgeGatewayCommandStmt = (db: D1Database, gatewayId: string, commandId: string, ok: boolean, error: string | null) =>
-  stmt(db, 'UPDATE gateway_commands SET status=?, acked_at=?, error=? WHERE id=? AND gateway_id=?',
-    ok ? 'ACKED' : 'FAILED', now(), error, commandId, gatewayId);
+export const pendingGatewayCommands = (db: D1Database, storeId: string, staleBefore: string) =>
+  all<any>(db, "SELECT * FROM gateway_commands WHERE store_id=? AND (status='PENDING' OR (status='SENT' AND sent_at < ?)) ORDER BY created_at LIMIT 20", storeId, staleBefore);
+
+export const acknowledgeGatewayCommandStmt = (db: D1Database, gatewayId: string, commandId: string, storeId: string, ok: boolean, error: string | null) =>
+  stmt(db, 'UPDATE gateway_commands SET status=?, acked_at=?, error=? WHERE id=? AND gateway_id=? AND store_id=?',
+    ok ? 'ACKED' : 'FAILED', now(), error, commandId, gatewayId, storeId);
 
 export const revokeGatewayStmt = (db: D1Database, gatewayId: string, storeId: string) =>
   stmt(db, 'UPDATE gateways SET revoked_at=? WHERE id=? AND store_id=?', now(), gatewayId, storeId);
@@ -65,7 +68,7 @@ export async function claimPrepare(env: Env, storeId: string) {
   for (const t of rows) {
     const payload = await preparePayload(env, t);
     try {
-      await transition(env.DB, t, 'prepare', { type: 'SYSTEM' }, { note: '开始生成模型并切片', extra: [enqueueStmt(env.DB, 'task.prepare', payload, { taskId: t.id, dedupe: `prepare:${t.id}:${t.revision + 1}` })] });
+      await transition(env.DB, t, 'prepare', { type: 'SYSTEM' }, { note: '开始生成模型并切片', extra: [enqueueStmt(env.DB, 'task.prepare', payload, { storeId: t.store_id, taskId: t.id, dedupe: `prepare:${t.id}:${t.revision + 1}` })] });
       n++;
     } catch { /* 被并发改动，跳过 */ }
   }
@@ -109,7 +112,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       const operationStatus = ok ? 'DONE' : errorCode === 'P2S_FILE_RESULT_UNKNOWN' ? 'UNKNOWN' : 'FAILED';
       await db.batch([
         stmt(db, `UPDATE printer_file_operations SET status=?,result_json=?,error_code=?,progress_bytes=CASE WHEN ?='DONE' THEN progress_total ELSE progress_bytes END,updated_at=?,completed_at=? WHERE id=? AND status='RUNNING'`, operationStatus, result ? JSON.stringify(result) : null, errorCode, operationStatus, timestamp, timestamp, operation.id),
-        stmt(db, `UPDATE gateway_commands SET status=?,error=?,acked_at=? WHERE id=? AND type IN ('printer.files.list','printer.file.upload')`, operationStatus === 'UNKNOWN' ? 'EXPIRED' : operationStatus === 'DONE' ? 'DONE' : 'FAILED', errorCode, timestamp, operation.id),
+        stmt(db, `UPDATE gateway_commands SET status=?,error=?,acked_at=? WHERE id=? AND store_id=? AND type IN ('printer.files.list','printer.file.upload')`, operationStatus === 'UNKNOWN' ? 'EXPIRED' : operationStatus === 'DONE' ? 'DONE' : 'FAILED', errorCode, timestamp, operation.id, storeId),
         ...(operation.object_key ? [stmt(db, 'DELETE FROM files WHERE key=?', operation.object_key)] : []),
         auditStmt(db, `gateway:${gatewayId}`, `printer.file.${operation.kind.toLowerCase()}.completed`, 'printer', operation.printer_id, { operationId: operation.id, status: ok ? 'DONE' : 'FAILED', fileName: operation.file_name ?? null, size: operation.expected_size ?? null, errorCode }),
       ]);
@@ -130,7 +133,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       const timestamp = now();
       await db.batch([
         stmt(db, 'UPDATE printer_native_operations SET status=?,result_json=?,error_code=?,acked_at=COALESCE(acked_at,?),telemetry_confirmed_at=CASE WHEN ? IN (\'PRINTING\',\'PAUSED\',\'COMPLETED\') THEN COALESCE(telemetry_confirmed_at,?) WHEN ? THEN ? ELSE telemetry_confirmed_at END,updated_at=?,completed_at=CASE WHEN ? IN (\'FAILED\',\'COMPLETED\') THEN COALESCE(completed_at,?) ELSE completed_at END WHERE id=?', status, JSON.stringify(p.result ?? {}), telemetryState ? null : errorCode, timestamp, status, timestamp, ok, timestamp, timestamp, status, timestamp, operation.id),
-        stmt(db, 'UPDATE gateway_commands SET status=?,error=?,acked_at=? WHERE id=? AND type LIKE \'printer.native.%\'', telemetryState ? 'DONE' : unknown ? 'EXPIRED' : ok ? 'DONE' : 'FAILED', telemetryState ? null : errorCode, timestamp, operation.id),
+        stmt(db, 'UPDATE gateway_commands SET status=?,error=?,acked_at=? WHERE id=? AND store_id=? AND type LIKE \'printer.native.%\'', telemetryState ? 'DONE' : unknown ? 'EXPIRED' : ok ? 'DONE' : 'FAILED', telemetryState ? null : errorCode, timestamp, operation.id, storeId),
         auditStmt(db, `gateway:${gatewayId}`, `printer.${operation.kind.toLowerCase()}.${status.toLowerCase()}`, 'printer', operation.printer_id, { operationId: operation.id, status, errorCode }),
       ]);
       return { invalidate: { roles: ['ADMIN'], keys: [`printer:${operation.printer_id}`] } };
@@ -161,18 +164,18 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
           requiredPass ? 'CONNECTED' : 'FAILED', requiredPass ? 'PASS' : 'FAIL', now(), typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : null,
           typeof p.fingerprint === 'string' && /^[A-F0-9:]{64,95}$/i.test(p.fingerprint) ? p.fingerprint : null,
           typeof p.firmware === 'string' ? p.firmware.slice(0, 80) : null, test.printer_id, gatewayId),
-        stmt(db, `UPDATE gateway_commands SET status=?, acked_at=?, error=? WHERE id=? AND type='printer.probe'`, probePass ? 'DONE' : 'FAILED', now(),
-          typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : null, test.id),
+        stmt(db, `UPDATE gateway_commands SET status=?, acked_at=?, error=? WHERE id=? AND store_id=? AND type='printer.probe'`, probePass ? 'DONE' : 'FAILED', now(),
+          typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : null, test.id, storeId),
         auditStmt(db, `gateway:${gatewayId}`, 'printer.connection_test.completed', 'printer', test.printer_id, { testId: test.id, status: probePass ? 'PASS' : 'FAIL', ...safe }),
       ]);
       await writeDiagnosticLog(db, { level: probePass ? 'INFO' : 'ERROR', service: 'gateway', storeId, event: 'printer.connection_test.completed', actorId: `gateway:${gatewayId}`, errorCode: probePass ? null : (typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : 'P2S_PROBE_FAILED'), message: `Printer connection diagnostic ${probePass ? 'passed' : 'failed'}`, context: { testId: test.id, printerId: test.printer_id, ...safe } });
       return { invalidate: { roles: ['ADMIN'], keys: [`printer:${test.printer_id}`, 'printers'] } };
     }
     case 'command.ack': {
-      await acknowledgeGatewayCommandStmt(db, gatewayId, p.commandId, !!p.ok, p.error ?? null).run();
+      await acknowledgeGatewayCommandStmt(db, gatewayId, p.commandId, storeId, !!p.ok, p.error ?? null).run();
       if (!p.ok) await writeDiagnosticLog(db, { level: 'ERROR', service: 'gateway', storeId, event: 'command.ack_failed', actorId: `gateway:${gatewayId}`, errorCode: typeof p.error === 'string' && /^[A-Z0-9_]{2,80}$/.test(p.error) ? p.error : 'DEVICE_COMMAND_FAILED', context: { commandId: String(p.commandId ?? '').slice(0, 100) } });
       if (!p.ok) {
-        const cmd = await one<any>(db, 'SELECT * FROM gateway_commands WHERE id=? AND gateway_id=?', p.commandId, gatewayId);
+        const cmd = await one<any>(db, 'SELECT * FROM gateway_commands WHERE id=? AND gateway_id=? AND store_id=?', p.commandId, gatewayId, storeId);
         if (cmd?.type === 'printer.start' && cmd.task_id) {
           const t = await loadTask(db, cmd.task_id, storeId);
           if (t.status === 'STARTING') {
@@ -192,7 +195,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       await transition(db, t, 'prepared', { type: 'GATEWAY', id: gatewayId }, {
         set: { artifact_key: p.artifactKey, artifact_sha256: p.artifactSha256 ?? null, proof_key: p.proofKey ?? null, base_stl_key: p.baseStlKey ?? null, est_seconds: p.seconds ?? null, est_grams: p.grams ?? null },
         note: '模型和打印文件都准备好了',
-        extra: [stmt(db, "UPDATE gateway_commands SET status='DONE' WHERE task_id=? AND type='task.prepare'", t.id)],
+        extra: [stmt(db, "UPDATE gateway_commands SET status='DONE' WHERE task_id=? AND store_id=? AND type='task.prepare'", t.id, storeId)],
       });
       return { invalidate: { users: [t.student_id], roles: ['ADMIN'], keys: ['tasks', 'dispatch'] } };
     }
@@ -201,7 +204,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       if (t.status !== 'PREPARING') return { invalidate: null };
       await transition(db, t, 'prepare_failed', { type: 'GATEWAY', id: gatewayId }, {
         set: { failure_code: p.code ?? 'PREPARE_FAILED', failure_detail: String(p.detail ?? '').slice(0, 500) }, note: humanFailure(p.code ?? 'PREPARE_FAILED'),
-        extra: [stmt(db, "UPDATE gateway_commands SET status='FAILED', error=? WHERE task_id=? AND type='task.prepare'", String(p.detail ?? '').slice(0, 300), t.id),
+        extra: [stmt(db, "UPDATE gateway_commands SET status='FAILED', error=? WHERE task_id=? AND store_id=? AND type='task.prepare'", String(p.detail ?? '').slice(0, 300), t.id, storeId),
           ...(await adminNotifyStmts(db, storeId, `${t.task_no} 准备失败：${humanFailure(p.code)}`, '/a/print?tab=problem'))],
       });
       return { invalidate: { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'dispatch'] } };
@@ -212,7 +215,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       await transition(db, t, 'started', { type: 'GATEWAY', id: gatewayId }, {
         set: { started_at: now(), captured: t.points_total > 0 ? 1 : 0 }, note: '打印机开始打印了',
         extra: [...captureStmts(db, t), stmt(db, "UPDATE printers SET status='PRINTING', updated_at=? WHERE id=?", now(), t.printer_id),
-          stmt(db, "UPDATE gateway_commands SET status='DONE' WHERE task_id=? AND type='printer.start'", t.id)],
+          stmt(db, "UPDATE gateway_commands SET status='DONE' WHERE task_id=? AND store_id=? AND type='printer.start'", t.id, storeId)],
       });
       return { invalidate: { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'wallet', 'dispatch', 'printers'] } };
     }
@@ -258,10 +261,10 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
         const next = m.auto_list && m.cover_key ? 'LISTED' : 'READY';
         await db.batch([stmt(db, "UPDATE models SET status=?, auto_list=0, handle_stl_key=?, size_x_mm=?, size_y_mm=?, size_z_mm=?, est_grams=?, est_seconds=?, adapter_version=?, invalid_reason=NULL, updated_at=? WHERE id=? AND status='VALIDATING'",
           next, p.handleStlKey, p.size?.[0] ?? null, p.size?.[1] ?? null, p.size?.[2] ?? null, p.grams ?? null, p.seconds ?? null, p.adapterVersion ?? 'qd18-v1', now(), m.id),
-          stmt(db, "UPDATE gateway_commands SET status='DONE' WHERE model_id=? AND type='model.validate'", m.id)]);
+          stmt(db, "UPDATE gateway_commands SET status='DONE' WHERE model_id=? AND store_id=? AND type='model.validate'", m.id, storeId)]);
       } else {
         await db.batch([stmt(db, "UPDATE models SET status='INVALID', invalid_reason=?, updated_at=? WHERE id=?", String(p.error ?? '').slice(0, 300), now(), m.id),
-          stmt(db, "UPDATE gateway_commands SET status='FAILED', error=? WHERE model_id=? AND type='model.validate'", String(p.error ?? '').slice(0, 300), m.id)]);
+          stmt(db, "UPDATE gateway_commands SET status='FAILED', error=? WHERE model_id=? AND store_id=? AND type='model.validate'", String(p.error ?? '').slice(0, 300), m.id, storeId)]);
       }
       return { invalidate: { roles: ['ADMIN', 'TEACHER'], keys: ['models'] } };
     }
@@ -319,11 +322,11 @@ async function onTelemetry(env: Env, storeId: string, p: { printerId: string; re
     }
   }
   if (p.chamberLight === 'on' || p.chamberLight === 'off') {
-    const lampCommands = await all<any>(db, "SELECT id,payload_json FROM gateway_commands WHERE printer_id=? AND type='printer.light' AND status='ACKED'", pr.id);
+    const lampCommands = await all<any>(db, "SELECT id,payload_json FROM gateway_commands WHERE printer_id=? AND store_id=? AND type='printer.light' AND status='ACKED'", pr.id, storeId);
     for (const command of lampCommands) {
       try {
         if (JSON.parse(command.payload_json).value === p.chamberLight) {
-          await db.prepare("UPDATE gateway_commands SET status='DONE' WHERE id=? AND status='ACKED'").bind(command.id).run();
+          await db.prepare("UPDATE gateway_commands SET status='DONE' WHERE id=? AND store_id=? AND status='ACKED'").bind(command.id, storeId).run();
         }
       } catch { /* ignore malformed historical command rows */ }
     }

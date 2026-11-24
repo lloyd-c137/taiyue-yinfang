@@ -152,13 +152,11 @@ tech.get('/overview', async (c) => {
       (SELECT 1 FROM gateways g WHERE g.store_id=p.store_id AND g.revoked_at IS NULL AND g.last_seen_at >= ?) THEN 1 ELSE 0 END) AS online
       FROM printers p WHERE p.store_id=? AND p.maintenance=0 AND p.status <> 'OFFLINE'`, new Date(Date.now() - MAX_AGE_MS).toISOString(), new Date(Date.now() - 30_000).toISOString(), c.env.STORE_ID),
     one<{ n: number; completed: number }>(db, "SELECT SUM(status IN ('STARTING','PRINTING','PAUSED')) AS n, SUM(status='COMPLETED') AS completed FROM print_tasks WHERE store_id=?", c.env.STORE_ID),
-    one<{ n: number; failed: number }>(db, `SELECT SUM(status IN ('PENDING','SENT','ACKED')) AS n, SUM(status='FAILED') AS failed FROM gateway_commands
-      WHERE printer_id IN (SELECT id FROM printers WHERE store_id=?) OR gateway_id IN (SELECT id FROM gateways WHERE store_id=?)`, c.env.STORE_ID, c.env.STORE_ID),
+    one<{ n: number; failed: number }>(db, "SELECT SUM(status IN ('PENDING','SENT','ACKED')) AS n, SUM(status='FAILED') AS failed FROM gateway_commands WHERE store_id=?", c.env.STORE_ID),
     all<any>(db, `SELECT strftime('%Y-%m-%dT%H:00:00Z', started_at) AS hour, COUNT(*) AS jobs
       FROM print_tasks WHERE store_id=? AND started_at >= ? GROUP BY hour ORDER BY hour`, c.env.STORE_ID, since),
     all<any>(db, `SELECT 'gateway' AS source, 'FAILED' AS type, COALESCE(p.name, g.type) AS resource, COALESCE(g.error, 'Gateway command failed') AS message, COALESCE(g.acked_at,g.created_at) AS time
-      FROM gateway_commands g LEFT JOIN printers p ON p.id=g.printer_id WHERE g.status='FAILED'
-        AND (p.store_id=? OR g.gateway_id IN (SELECT id FROM gateways WHERE store_id=?)) ORDER BY time DESC LIMIT 3`, c.env.STORE_ID, c.env.STORE_ID),
+      FROM gateway_commands g LEFT JOIN printers p ON p.id=g.printer_id WHERE g.store_id=? AND g.status='FAILED' ORDER BY time DESC LIMIT 3`, c.env.STORE_ID),
     all<any>(db, `SELECT service AS source,event AS type,COALESCE(path,service) AS resource,COALESCE(error_code,message,event) AS message,created_at AS time
       FROM app_logs WHERE store_id=? AND service IN ('gateway','tech','node-connector') AND level IN ('WARN','ERROR') ORDER BY created_at DESC LIMIT 5`, c.env.STORE_ID),
     one<any>(db, `SELECT (SELECT COUNT(*) FROM printers WHERE store_id=?) AS printers, (SELECT COUNT(*) FROM print_tasks WHERE store_id=?) AS tasks,
@@ -246,10 +244,10 @@ async function assignedGatewayOnline(db: D1Database, gatewayId: string | null | 
   const gateway = await one<{ last_seen_at: string | null }>(db, 'SELECT last_seen_at FROM gateways WHERE id=? AND revoked_at IS NULL', gatewayId);
   return !!gateway?.last_seen_at && Date.now() - Date.parse(gateway.last_seen_at) < 30_000;
 }
-const gatewayReloadStmt = (db: D1Database, printerId: string) => {
+const gatewayReloadStmt = (db: D1Database, printerId: string, storeId: string) => {
   const commandId = id();
-  return stmt(db, "INSERT OR IGNORE INTO gateway_commands(id,type,payload_json,dedupe_key,created_at) VALUES(?,'config.reload','{}',?,?)",
-    commandId, `printer-config:${printerId}:${commandId}`, now());
+  return stmt(db, "INSERT OR IGNORE INTO gateway_commands(id,store_id,printer_id,type,payload_json,dedupe_key,created_at) VALUES(?,?,?,'config.reload','{}',?,?)",
+    commandId, storeId, printerId, `printer-config:${printerId}:${commandId}`, now());
 };
 
 tech.get('/gateways', async (c) => {
@@ -332,7 +330,7 @@ tech.post('/devices', async (c) => {
       c.env.DB.prepare(`INSERT INTO printers(id,store_id,name,model,serial,lan_ip,access_code_enc,driver,status,gateway_id,connection_status,activation_level,created_at,updated_at)
         VALUES(?,?,?,?,?,?,?,'LAN','OFFLINE',?,'NOT_TESTED','UNVERIFIED',?,?)`).bind(printerId, c.env.STORE_ID, b.name.trim(), b.model, b.serial.trim(), b.lanIp, encrypted, gateway.id, timestamp, timestamp),
       auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'printer.config.created', 'printer', printerId, { model: b.model, serial: b.serial.trim(), gatewayId: gateway.id }),
-      gatewayReloadStmt(c.env.DB, printerId),
+      gatewayReloadStmt(c.env.DB, printerId, c.env.STORE_ID),
       c.env.DB.prepare('INSERT INTO idempotency(user_id,key,status,body,created_at) VALUES(?,?,?,?,?)').bind(`tech:${c.get('techOwner').id}`, key, 201, JSON.stringify({ id: printerId, connectionStatus: 'NOT_TESTED', activationLevel: 'UNVERIFIED' }), timestamp),
     ]);
   } catch (e) {
@@ -363,7 +361,7 @@ tech.patch('/devices/:id', async (c) => {
       last_connection_error=CASE WHEN ? THEN NULL ELSE last_connection_error END,updated_at=? WHERE id=? AND store_id=?`)
       .bind(name.trim(), ip, serial, gatewayId, identityChanged ? 1 : 0, identityChanged ? 1 : 0, identityChanged ? 1 : 0, identityChanged ? 1 : 0, now(), id_, c.env.STORE_ID),
     auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'printer.config.updated', 'printer', id_, { identityChanged }),
-    ...(identityChanged ? [gatewayReloadStmt(c.env.DB, id_)] : []),
+    ...(identityChanged ? [gatewayReloadStmt(c.env.DB, id_, c.env.STORE_ID)] : []),
   ]);
   if (identityChanged) c.executionCtx.waitUntil(kick(c.env, c.env.STORE_ID));
   return c.json({ id: id_, identityRevalidationRequired: identityChanged });
@@ -379,7 +377,7 @@ tech.put('/devices/:id/credentials', async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE printers SET access_code_enc=?,connection_status='NOT_TESTED',activation_level='UNVERIFIED',last_connection_test_at=NULL,last_connection_error=NULL,updated_at=? WHERE id=? AND store_id=?").bind(encrypted, now(), id_, c.env.STORE_ID),
     auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'printer.credentials.replaced', 'printer', id_),
-    gatewayReloadStmt(c.env.DB, id_),
+    gatewayReloadStmt(c.env.DB, id_, c.env.STORE_ID),
   ]);
   c.executionCtx.waitUntil(kick(c.env, c.env.STORE_ID));
   return c.json({ id: id_, credentialStored: true, requiresConnectionTest: true });
@@ -395,13 +393,13 @@ tech.post('/devices/:id/test-connection', async (c) => {
   const online = await assignedGatewayOnline(c.env.DB, row.gateway_id);
   if (!online) return jsonError(409, 'GATEWAY_OFFLINE', '分配的 Gateway 当前离线');
   const dedupe = `printer-probe:${c.get('techOwner').id}:${key}`;
-  const existing = await one<any>(c.env.DB, 'SELECT id,status FROM gateway_commands WHERE dedupe_key=?', dedupe);
+  const existing = await one<any>(c.env.DB, 'SELECT id,status FROM gateway_commands WHERE dedupe_key=? AND store_id=?', dedupe, c.env.STORE_ID);
   if (existing) return c.json({ id: existing.id, status: existing.status, duplicate: true });
   const testId = id(), timestamp = now(), expires = new Date(Date.now() + 60_000).toISOString();
   try {
     await c.env.DB.batch([
       c.env.DB.prepare(`INSERT INTO printer_connection_tests(id,printer_id,gateway_id,status,requested_by,started_at,expires_at) VALUES(?,?,?,'QUEUED',?,?,?)`).bind(testId, row.id, row.gateway_id, c.get('techOwner').id, timestamp, expires),
-      c.env.DB.prepare("INSERT INTO gateway_commands(id,type,payload_json,printer_id,dedupe_key,created_at) VALUES(?,'printer.probe',?,?,?,?)").bind(testId, JSON.stringify({ testId, printerId: row.id }), row.id, dedupe, timestamp),
+      c.env.DB.prepare("INSERT INTO gateway_commands(id,store_id,type,payload_json,printer_id,dedupe_key,created_at) VALUES(?,?,'printer.probe',?,?,?,?)").bind(testId, c.env.STORE_ID, JSON.stringify({ testId, printerId: row.id }), row.id, dedupe, timestamp),
       auditStmt(c.env.DB, `tech:${c.get('techOwner').id}`, 'printer.connection_test.requested', 'printer', row.id, { testId }),
     ]);
   } catch (e) {
@@ -419,7 +417,7 @@ tech.get('/connection-tests/:testId', async (c) => {
   if (['QUEUED', 'RUNNING'].includes(test.status) && Date.parse(test.expires_at) <= Date.now()) {
     await c.env.DB.batch([
       c.env.DB.prepare("UPDATE printer_connection_tests SET status='TIMEOUT',completed_at=?,error_code='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND status IN ('QUEUED','RUNNING')").bind(now(), test.id),
-      c.env.DB.prepare("UPDATE gateway_commands SET status='EXPIRED',error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND type='printer.probe' AND status='PENDING'").bind(test.id),
+      c.env.DB.prepare("UPDATE gateway_commands SET status='EXPIRED',error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND store_id=? AND type='printer.probe' AND status='PENDING'").bind(test.id, c.env.STORE_ID),
       c.env.DB.prepare("UPDATE printers SET connection_status='FAILED',last_connection_error='P2S_TELEMETRY_TIMEOUT' WHERE id=? AND store_id=? AND connection_status='NOT_TESTED'").bind(test.printer_id, c.env.STORE_ID),
     ]);
     test.status = 'TIMEOUT'; test.error_code = 'P2S_TELEMETRY_TIMEOUT';
@@ -480,20 +478,20 @@ tech.get('/devices/:id', async (c) => {
     errorCode: latestTest?.error_code ?? row.last_connection_error ?? null,
   };
   const commands = await all<any>(c.env.DB, `SELECT id,type,status,error,created_at,acked_at FROM gateway_commands
-    WHERE printer_id=? ORDER BY created_at DESC LIMIT 8`, row.id);
+    WHERE printer_id=? AND store_id=? ORDER BY created_at DESC LIMIT 8`, row.id, c.env.STORE_ID);
   const events = await all<any>(c.env.DB, `SELECT 'command' AS kind, type AS event, status, COALESCE(acked_at,created_at) AS time, COALESCE(error, payload_json) AS message
-    FROM gateway_commands WHERE printer_id=? ORDER BY created_at DESC LIMIT 20`, row.id);
+    FROM gateway_commands WHERE printer_id=? AND store_id=? ORDER BY created_at DESC LIMIT 20`, row.id, c.env.STORE_ID);
   const safeEvents = events.map((event) => ({ ...event, message: event.kind === 'command' ? `${event.event} · ${event.status}` : event.message }));
   return c.json({ device, diagnostics, latestTest, commands, events: safeEvents });
 });
 
 tech.get('/commands/:id', async (c) => {
   const command = await one<any>(c.env.DB, `SELECT cmd.id,cmd.type,cmd.status,cmd.error,cmd.created_at,cmd.acked_at,cmd.printer_id FROM gateway_commands cmd
-    JOIN printers p ON p.id=cmd.printer_id WHERE cmd.id=? AND cmd.type='printer.light' AND p.store_id=?`, c.req.param('id'), c.env.STORE_ID);
+    JOIN printers p ON p.id=cmd.printer_id WHERE cmd.id=? AND cmd.store_id=? AND cmd.type='printer.light' AND p.store_id=?`, c.req.param('id'), c.env.STORE_ID, c.env.STORE_ID);
   if (!command) throw new ApiError(404, 'NOT_FOUND', '找不到设备指令');
   const printer = await one<any>(c.env.DB, 'SELECT telemetry_json,last_telemetry_at FROM printers WHERE id=? AND store_id=?', command.printer_id, c.env.STORE_ID);
   const telemetry = printer?.telemetry_json ? JSON.parse(printer.telemetry_json) : {};
-  const requested = await one<any>(c.env.DB, 'SELECT payload_json FROM gateway_commands WHERE id=?', command.id);
+  const requested = await one<any>(c.env.DB, 'SELECT payload_json FROM gateway_commands WHERE id=? AND store_id=?', command.id, c.env.STORE_ID);
   const value = JSON.parse(requested?.payload_json ?? '{}').value;
   const gatewayResponded = !!command.acked_at;
   const deviceAcknowledged = ['ACKED', 'DONE'].includes(command.status);
@@ -520,16 +518,16 @@ tech.post('/devices/:id/light', async (c) => {
   if (row.current_task_id || !['IDLE', 'FINISH', 'FAILED'].includes(String(tel.gcodeState ?? '').toUpperCase())) throw new ApiError(409, 'PRINTER_BUSY', '打印机正在工作，灯光控制已拒绝');
   const actor = c.get('techOwner');
   const dedupe = `tech-light:${actor.id}:${idempotency}`;
-  const duplicate = await one<any>(c.env.DB, 'SELECT id,status FROM gateway_commands WHERE dedupe_key=?', dedupe);
+  const duplicate = await one<any>(c.env.DB, 'SELECT id,status FROM gateway_commands WHERE dedupe_key=? AND store_id=?', dedupe, c.env.STORE_ID);
   if (duplicate) return c.json({ id: duplicate.id, status: duplicate.status, duplicate: true }, 200);
-  const outstanding = await one<any>(c.env.DB, `SELECT id,status FROM gateway_commands WHERE printer_id=? AND type='printer.light'
-    AND status IN ('PENDING','SENT','ACKED') ORDER BY created_at DESC LIMIT 1`, row.id);
+  const outstanding = await one<any>(c.env.DB, `SELECT id,status FROM gateway_commands WHERE printer_id=? AND store_id=? AND type='printer.light'
+    AND status IN ('PENDING','SENT','ACKED') ORDER BY created_at DESC LIMIT 1`, row.id, c.env.STORE_ID);
   if (outstanding) throw new ApiError(409, 'COMMAND_UNRESOLVED', '上一条灯光指令仍在等待回执，请先检查状态');
   const commandId = id(), timestamp = now();
   try {
     await c.env.DB.batch([
-      c.env.DB.prepare('INSERT INTO gateway_commands (id,type,payload_json,printer_id,dedupe_key,created_at) VALUES (?,?,?,?,?,?)')
-        .bind(commandId, 'printer.light', JSON.stringify({ printerId: row.id, value: body.value }), row.id, dedupe, timestamp),
+      c.env.DB.prepare('INSERT INTO gateway_commands (id,store_id,type,payload_json,printer_id,dedupe_key,created_at) VALUES (?,?,?,?,?,?,?)')
+        .bind(commandId, c.env.STORE_ID, 'printer.light', JSON.stringify({ printerId: row.id, value: body.value }), row.id, dedupe, timestamp),
       auditStmt(c.env.DB, `tech:${actor.id}`, 'printer.light.requested', 'printer', row.id, { value: body.value, commandId }, c.req.header('cf-connecting-ip')),
     ]);
   } catch { return c.json({ code: 'COMMAND_CREATE_FAILED', message: '无法创建灯光指令' }, 409); }
@@ -561,8 +559,8 @@ async function queuePrinterFileOperation(c: any, printerId: string, kind: 'LIST'
   await c.env.DB.batch([
     c.env.DB.prepare(`INSERT INTO printer_file_operations (id,printer_id,gateway_id,actor_id,kind,status,file_name,object_key,expected_size,expected_sha256,progress_total,created_at,updated_at)
       VALUES (?,?,?,?,?,'QUEUED',?,?,?,?,?,?,?)`).bind(operationId, row.id, row.gateway_id, actor.id, kind, options.fileName ?? null, options.objectKey ?? null, options.size ?? null, options.sha256 ?? null, options.size ?? 0, timestamp, timestamp),
-    c.env.DB.prepare(`INSERT INTO gateway_commands (id,type,payload_json,printer_id,dedupe_key,created_at)
-      VALUES (?,?,?,?,?,?)`).bind(operationId, kind === 'LIST' ? 'printer.files.list' : 'printer.file.upload', JSON.stringify({ operationId, printerId: row.id, ...(options.fileName ? { fileName: options.fileName } : {}), ...(options.objectKey ? { objectKey: options.objectKey } : {}), ...(options.size ? { size: options.size } : {}), ...(options.sha256 ? { sha256: options.sha256 } : {}) }), row.id, `printer-file:${row.id}:${operationId}`, timestamp),
+    c.env.DB.prepare(`INSERT INTO gateway_commands (id,store_id,type,payload_json,printer_id,dedupe_key,created_at)
+      VALUES (?,?,?,?,?,?,?)`).bind(operationId, c.env.STORE_ID, kind === 'LIST' ? 'printer.files.list' : 'printer.file.upload', JSON.stringify({ operationId, printerId: row.id, ...(options.fileName ? { fileName: options.fileName } : {}), ...(options.objectKey ? { objectKey: options.objectKey } : {}), ...(options.size ? { size: options.size } : {}), ...(options.sha256 ? { sha256: options.sha256 } : {}) }), row.id, `printer-file:${row.id}:${operationId}`, timestamp),
     auditStmt(c.env.DB, `tech:${actor.id}`, kind === 'LIST' ? 'printer.files.list.requested' : 'printer.file.upload.requested', 'printer', row.id, { operationId, fileName: options.fileName ?? null, size: options.size ?? null }),
   ]);
   c.executionCtx.waitUntil(kick(c.env, row.store_id));
@@ -628,8 +626,8 @@ tech.post('/devices/:id/files/upload', async (c) => {
       c.env.DB.prepare('UPDATE printer_file_operations SET metadata_json=? WHERE id=?').bind(JSON.stringify(metadata), operationId),
       c.env.DB.prepare('INSERT INTO files (key,kind,content_type,size,sha256,created_by,created_at) VALUES (?,?,?,?,?,?,?)')
         .bind(objectKey, 'printer_upload', 'application/octet-stream', size, sha256, `tech:${actor.id}`, timestamp),
-      c.env.DB.prepare(`INSERT INTO gateway_commands (id,type,payload_json,printer_id,dedupe_key,created_at)
-        VALUES (?,?,?,?,?,?)`).bind(operationId, 'printer.file.upload', JSON.stringify({ operationId, printerId: row.id, fileName: remoteName, objectKey, size, sha256 }), row.id, `printer-file:${row.id}:${operationId}`, timestamp),
+      c.env.DB.prepare(`INSERT INTO gateway_commands (id,store_id,type,payload_json,printer_id,dedupe_key,created_at)
+        VALUES (?,?,?,?,?,?,?)`).bind(operationId, c.env.STORE_ID, 'printer.file.upload', JSON.stringify({ operationId, printerId: row.id, fileName: remoteName, objectKey, size, sha256 }), row.id, `printer-file:${row.id}:${operationId}`, timestamp),
       auditStmt(c.env.DB, `tech:${actor.id}`, 'printer.file.upload.requested', 'printer', row.id, { operationId, fileName: remoteName, size }),
     ]);
   } catch (error) {
@@ -740,7 +738,7 @@ tech.post('/devices/:id/trial-start', async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare(`INSERT INTO printer_native_operations (id,printer_id,gateway_id,actor_id,dedupe_key,kind,status,file_name,plate_id,ams_mapping_json,payload_json,created_at,updated_at)
       VALUES (?,?,?, ?,?,'TRIAL_START','QUEUED',?,?,?,?,?,?)`).bind(operationId, preflight.row.id, preflight.row.gateway_id, actor.id, dedupeKey, body.fileName, body.plateId, JSON.stringify(preflight.mapping), JSON.stringify(payload), timestamp, timestamp),
-    c.env.DB.prepare(`INSERT INTO gateway_commands (id,type,payload_json,printer_id,dedupe_key,created_at) VALUES (?,?,?,?,?,?)`).bind(operationId, 'printer.native.start', JSON.stringify(payload), preflight.row.id, dedupeKey, timestamp),
+    c.env.DB.prepare(`INSERT INTO gateway_commands (id,store_id,type,payload_json,printer_id,dedupe_key,created_at) VALUES (?,?,?,?,?,?,?)`).bind(operationId, c.env.STORE_ID, 'printer.native.start', JSON.stringify(payload), preflight.row.id, dedupeKey, timestamp),
     auditStmt(c.env.DB, `tech:${actor.id}`, 'printer.trial_start.requested', 'printer', preflight.row.id, { operationId, fileName: body.fileName, plateId: body.plateId, mapping: preflight.mapping, onsiteSupervised: true, bedCleared: true, reason: body.reason.trim() }),
   ]);
   c.executionCtx.waitUntil(kick(c.env, preflight.row.store_id));
@@ -776,7 +774,7 @@ tech.post('/devices/:id/native-control', async (c) => {
   const payload = { operationId, printerId: printer.id, ...(body.action === 'speed' ? { level: body.level } : {}) };
   await c.env.DB.batch([
     c.env.DB.prepare(`INSERT INTO printer_native_operations (id,printer_id,gateway_id,actor_id,dedupe_key,kind,status,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?, 'QUEUED',?,?,?)`).bind(operationId, printer.id, printer.gateway_id, actor.id, dedupeKey, kind, JSON.stringify(payload), timestamp, timestamp),
-    c.env.DB.prepare(`INSERT INTO gateway_commands (id,type,payload_json,printer_id,dedupe_key,created_at) VALUES (?,?,?,?,?,?)`).bind(operationId, type, JSON.stringify(payload), printer.id, dedupeKey, timestamp),
+    c.env.DB.prepare(`INSERT INTO gateway_commands (id,store_id,type,payload_json,printer_id,dedupe_key,created_at) VALUES (?,?,?,?,?,?,?)`).bind(operationId, c.env.STORE_ID, type, JSON.stringify(payload), printer.id, dedupeKey, timestamp),
     auditStmt(c.env.DB, `tech:${actor.id}`, `printer.${body.action}.requested`, 'printer', printer.id, { operationId, jobOperationId: activeTrial.id, ...(body.action === 'speed' ? { level: body.level } : {}) }),
   ]);
   c.executionCtx.waitUntil(kick(c.env, printer.store_id));
@@ -786,9 +784,9 @@ tech.post('/devices/:id/native-control', async (c) => {
 tech.get('/data/schema', async (c) => {
   const items = await Promise.all(Object.entries(tableSpec).map(async ([table, spec]) => {
     const scope = table === 'app_logs' ? "WHERE store_id=? AND service IN ('gateway','tech','node-connector')" : table === 'printers' || table === 'gateways'
-      ? 'WHERE store_id=?' : table === 'gateway_commands' ? 'WHERE printer_id IN (SELECT id FROM printers WHERE store_id=?) OR gateway_id IN (SELECT id FROM gateways WHERE store_id=?)'
+      ? 'WHERE store_id=?' : table === 'gateway_commands' ? 'WHERE store_id=?'
       : 'WHERE printer_id IN (SELECT id FROM printers WHERE store_id=?)';
-    const args = table === 'gateway_commands' ? [c.env.STORE_ID, c.env.STORE_ID] : [c.env.STORE_ID];
+    const args = [c.env.STORE_ID];
     const count = await one<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n FROM ${table} ${scope}`, ...args);
     return { name: table, label: spec.label, count: count?.n ?? 0 };
   }));
@@ -807,7 +805,7 @@ tech.get('/data/:table', async (c) => {
   const conditions: string[] = [], args: unknown[] = [];
   if (name === 'app_logs') { conditions.push('store_id=?', "service IN ('gateway','tech','node-connector')"); args.push(c.env.STORE_ID); }
   else if (name === 'printers' || name === 'gateways') { conditions.push('store_id=?'); args.push(c.env.STORE_ID); }
-  else if (name === 'gateway_commands') { conditions.push('(printer_id IN (SELECT id FROM printers WHERE store_id=?) OR gateway_id IN (SELECT id FROM gateways WHERE store_id=?))'); args.push(c.env.STORE_ID, c.env.STORE_ID); }
+  else if (name === 'gateway_commands') { conditions.push('store_id=?'); args.push(c.env.STORE_ID); }
   else { conditions.push('printer_id IN (SELECT id FROM printers WHERE store_id=?)'); args.push(c.env.STORE_ID); }
   if (q) { conditions.push(`(${spec.search.map((field) => `CAST(${field} AS TEXT) LIKE ?`).join(' OR ')})`); args.push(...spec.search.map(() => `%${q}%`)); }
   if (status && spec.columns.includes('status') && /^[A-Z_]+$/.test(status)) { conditions.push('status=?'); args.push(status); }
@@ -827,7 +825,7 @@ tech.get('/data/:table/:recordId/linked', async (c) => {
     links = operations.map((record) => ({ table: 'printer_native_operations', id: record.id, label: record.kind, summary: record.status, record }));
   } else if (table === 'gateways') {
     if (!await one(c.env.DB, 'SELECT id FROM gateways WHERE id=? AND store_id=?', recordId, c.env.STORE_ID)) throw new ApiError(404, 'NOT_FOUND', '找不到这个网关');
-    const commands = await all<any>(c.env.DB, `SELECT id,type,status,created_at FROM gateway_commands WHERE gateway_id=? ORDER BY created_at DESC LIMIT 20`, recordId);
+    const commands = await all<any>(c.env.DB, `SELECT id,type,status,created_at FROM gateway_commands WHERE gateway_id=? AND store_id=? ORDER BY created_at DESC LIMIT 20`, recordId, c.env.STORE_ID);
     links = commands.map((record) => ({ table: 'gateway_commands', id: record.id, label: record.type, summary: record.status, record }));
   }
   return c.json({ links, readOnly: true });

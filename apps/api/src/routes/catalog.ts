@@ -88,7 +88,7 @@ catalog.post('/admin/models', requireRole('ADMIN'), async (c) => {
   await c.env.DB.batch([
     stmt(c.env.DB, `INSERT INTO models (id, title, category, status, source_key, cover_key, license_note, grade_band, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       mid, title, category, 'VALIDATING', src.key, coverKey, licenseNote, gradeBand, a.id, t, t),
-    enqueueStmt(c.env.DB, 'model.validate', { modelId: mid, sourceKey: src.key, sourceSha256: src.sha, uploadPrefix: `models/${mid}/` }, { modelId: mid, dedupe: `validate:${mid}:1` }),
+    enqueueStmt(c.env.DB, 'model.validate', { modelId: mid, sourceKey: src.key, sourceSha256: src.sha, uploadPrefix: `models/${mid}/` }, { storeId: a.storeId, modelId: mid, dedupe: `validate:${mid}:1` }),
     auditStmt(c.env.DB, a.id, 'model.create', 'model', mid, { title }),
   ]);
   kick(c.env, a.storeId, c.executionCtx.waitUntil.bind(c.executionCtx));
@@ -124,7 +124,7 @@ catalog.post('/admin/models/:id/file', requireRole('ADMIN'), async (c) => {
   await c.env.DB.batch([
     stmt(c.env.DB, "UPDATE models SET status='VALIDATING', source_key=?, cover_key=?, auto_list=?, invalid_reason=NULL, version=?, updated_at=? WHERE id=? AND status<>'VALIDATING'",
       src.key, coverKey, autoList ? 1 : 0, v, now(), m.id),
-    enqueueStmt(c.env.DB, 'model.validate', { modelId: m.id, sourceKey: src.key, sourceSha256: src.sha, uploadPrefix: `models/${m.id}/` }, { modelId: m.id, dedupe: `validate:${m.id}:${v}` }),
+    enqueueStmt(c.env.DB, 'model.validate', { modelId: m.id, sourceKey: src.key, sourceSha256: src.sha, uploadPrefix: `models/${m.id}/` }, { storeId: a.storeId, modelId: m.id, dedupe: `validate:${m.id}:${v}` }),
     auditStmt(c.env.DB, a.id, 'model.file', 'model', m.id, { autoList }),
   ]);
   kick(c.env, a.storeId, c.executionCtx.waitUntil.bind(c.executionCtx));
@@ -140,7 +140,7 @@ catalog.post('/admin/models/:id/validate', requireRole('ADMIN'), async (c) => {
   const f = await one<any>(c.env.DB, 'SELECT sha256 FROM files WHERE key=?', m.source_key);
   await c.env.DB.batch([
     stmt(c.env.DB, "UPDATE models SET status='VALIDATING', invalid_reason=NULL, version=version+1, updated_at=? WHERE id=?", now(), m.id),
-    enqueueStmt(c.env.DB, 'model.validate', { modelId: m.id, sourceKey: m.source_key, sourceSha256: f?.sha256, uploadPrefix: `models/${m.id}/` }, { modelId: m.id, dedupe: `validate:${m.id}:${m.version + 1}` }),
+    enqueueStmt(c.env.DB, 'model.validate', { modelId: m.id, sourceKey: m.source_key, sourceSha256: f?.sha256, uploadPrefix: `models/${m.id}/` }, { storeId: a.storeId, modelId: m.id, dedupe: `validate:${m.id}:${m.version + 1}` }),
   ]);
   kick(c.env, a.storeId, c.executionCtx.waitUntil.bind(c.executionCtx));
   return c.json({ ok: true });
