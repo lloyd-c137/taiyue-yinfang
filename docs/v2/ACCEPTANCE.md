@@ -22,6 +22,9 @@ Statuses: **IMPLEMENTED** = code exists; **PASS** = the named verification passe
 | Course package browser flow | PASS | package creation, pause/resume and adjustment checked; `output/playwright/v2-course-packages.png` |
 | TECH_OWNER isolation smoke | PASS | synthetic local session: overview omits user counts; business tables/files/models/audit endpoints denied; schema limited to technical tables; logs omit actor/context |
 | TECH console Chinese copy spot-check | PASS | refreshed local browser at `/tech` shows Chinese navigation, device overview, metrics, and task trace; `/tech/data` shows Chinese filters and technical-only collections; screenshot `output/playwright/v2-tech-overview.png` |
+| Admin student profile | PASS | synthetic local browser opened student record from Data Center; showed package balances, completed attendance, points, orders, upcoming lesson, and timeline; admin profile API returned 200 |
+| Admin teacher profile | PASS | synthetic local browser opened teacher record from Accounts; showed current/history class relationships and recorded classroom/points/order activity; admin profile API returned 200 |
+| Teacher denial of admin profiles | PASS | synthetic teacher session received 403 from student profile endpoint |
 | Full responsive matrix and broader role/permission acceptance | NOT_TESTED | 768×1024, 1024×768, 1280×800, 1440×900 and remaining object/field scopes remain |
 | Production deployment / physical printer | NOT_TESTED | intentionally outside current authorization |
 

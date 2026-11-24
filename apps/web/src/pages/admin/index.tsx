@@ -183,27 +183,21 @@ function ClassesData() {
 }
 
 function StudentTimeline({ id, onClose }: { id: string; onClose: () => void }) {
-  const q = useQuery({ queryKey: ['an-student', id], queryFn: () => api<any>(`/admin/analytics/students/${id}`) });
-  return (
-    <Modal label="学生记录" onClose={onClose}>
-      {!q.data ? <Loading /> : <>
-        <h2 style={{ fontSize: 24, fontWeight: 900 }}>{q.data.student.name}<span className="note" style={{ fontSize: 15, marginLeft: 8 }}>{q.data.student.login} · {q.data.student.classes ?? ''}</span></h2>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16, maxHeight: '60vh', overflowY: 'auto' }}>
-          <section className="col" style={{ gap: 8 }}><b className="big">每次上课 · {q.data.classes.length} 次</b>
-            {q.data.classes.map((c: any) => <div key={c.day} className="card col" style={{ padding: '10px 12px', gap: 2 }}>
-              <div className="spread"><b>{fmtTime(c.firstAt)}</b><span className={`pill ${c.net >= 0 ? 'p-bam' : 'p-red'}`}>{c.net >= 0 ? '+' : '−'}{Math.abs(c.net)} 分</span></div>
-              <span className="note" style={{ fontSize: 13 }}>{c.teachers ?? ''}{c.prevDay ? ` · 离上次 ${fmtGap(c.gap)}` : ' · 第一次'}</span></div>)}
-            {!q.data.classes.length && <p className="note">还没有上课记录</p>}</section>
-          <section className="col" style={{ gap: 8 }}><b className="big">每次兑换 · {q.data.redemptions.length} 次</b>
-            {q.data.redemptions.map((r: any) => <div key={r.id} className="card col" style={{ padding: '10px 12px', gap: 2 }}>
-              <div className="spread"><b>{fmtTime(r.at)}</b><span className="coin"><Coin s={14} />{r.points}</span></div>
-              <span style={{ fontSize: 14 }}>{r.item}</span>
-              <span className="note" style={{ fontSize: 13 }}>{r.gapDays == null ? '第一次兑换' : `离上次兑换 ${fmtGap(r.gapDays)}`} · 攒了 {r.classesSincePrev} 节课{r.daysAfterClass === 0 ? ' · 上课当天换的' : ''}</span></div>)}
-            {!q.data.redemptions.length && <p className="note">还没有兑换过</p>}</section>
-        </div>
-      </>}
-    </Modal>
-  );
+  const q = useQuery({ queryKey: ['profile-student', id], queryFn: () => api<any>(`/admin/profiles/students/${id}`) });
+  const attendanceLabel: Record<string, string> = { UNCONFIRMED: '待确认', PRESENT: '到课', EXCUSED: '请假', ABSENT: '缺课', MAKEUP: '补课', CANCELLED: '取消' };
+  return <Modal label="学生动态档案" onClose={onClose}>
+    {q.isLoading ? <Loading /> : q.isError ? <div className="card" role="alert" style={{ padding: 16, color: '#B42A22' }}>学生档案暂时无法读取，请稍后重试。</div> : q.data ? <>
+      <h2 style={{ fontSize: 24, fontWeight: 900 }}>{q.data.student.name}<span className="note" style={{ fontSize: 15, marginLeft: 8 }}>{q.data.student.login} · {q.data.classes.map((c: any) => c.name).join('、') || '未加入班级'}</span></h2>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 8, margin: '12px 0' }}><span className="pill p-sky">近 7 天到课 {q.data.attendanceSummary.last7Days}</span><span className="pill p-sky">近 30 天到课 {q.data.attendanceSummary.last30Days}</span><span className="pill p-bam">课时余额 {q.data.packages.reduce((n: number, p: any) => n + p.balance, 0)}</span><span className="pill p-bam">可用积分 {q.data.points.available}</span>{q.data.attendanceSummary.nextSession && <span className="pill p-green">下次上课 {fmtTime(q.data.attendanceSummary.nextSession.startsAt)}</span>}</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 16, maxHeight: '62vh', overflowY: 'auto', paddingRight: 4 }}>
+        <section className="col" style={{ gap: 8 }}><b className="big">报名与课包</b>{q.data.packages.map((p: any) => <div key={p.id} className="card col" style={{ padding: '10px 12px', gap: 3 }}><div className="spread"><b>{p.name}</b><span className="pill p-sky">{p.status}</span></div><span className="note">剩余 {p.balance} 节 · 购买 {p.purchasedCredits} 节 · 赠送 {p.giftedCredits} 节</span><span className="note">{p.paidAmountCents == null ? '未记录付款金额' : `实付 ${(p.paidAmountCents / 100).toFixed(2)} 元`} · 有效期至 {p.expiresAt ? fmtTime(p.expiresAt) : '未设置'}</span></div>)}{!q.data.packages.length && <p className="note">未记录课包</p>}{q.data.enrollments.map((e: any) => <div key={e.id} className="note">报名 · {e.courseType} · {fmtTime(e.enrolledAt)}{e.note ? ` · ${e.note}` : ''}</div>)}</section>
+        <section className="col" style={{ gap: 8 }}><b className="big">到课记录 · {q.data.attendanceSummary.totalRecorded} 次已确认</b>{q.data.attendance.filter((a: any) => a.sessionStatus === 'COMPLETED').slice(0, 40).map((a: any) => <div key={a.sessionId} className="card row" style={{ padding: '9px 12px', justifyContent: 'space-between' }}><span>{fmtTime(a.startsAt)} · {a.className ?? '个人课程'}</span><span className={`pill ${a.status === 'PRESENT' || a.status === 'MAKEUP' ? 'p-green' : a.status === 'ABSENT' ? 'p-red' : 'p-bam'}`}>{attendanceLabel[a.status] ?? a.status}</span></div>)}{!q.data.attendance.length && <p className="note">没有独立到课记录</p>}</section>
+        <section className="col" style={{ gap: 8 }}><b className="big">积分流水</b>{q.data.points.ledger.slice(0, 40).map((p: any) => <div key={p.id} className="card row" style={{ padding: '9px 12px', justifyContent: 'space-between' }}><span>{fmtTime(p.at)} · {p.reason || p.kind}</span><b>{p.amount > 0 ? '+' : ''}{p.amount}</b></div>)}{!q.data.points.ledger.length && <p className="note">还没有积分流水</p>}</section>
+        <section className="col" style={{ gap: 8 }}><b className="big">兑换与交付 · {q.data.orders.length} 笔</b>{q.data.orders.slice(0, 40).map((r: any) => <div key={r.id} className="card col" style={{ padding: '10px 12px', gap: 2 }}><div className="spread"><b>{fmtTime(r.at)}</b><span className="coin"><Coin s={14} />{r.points}</span></div><span style={{ fontSize: 14 }}>{r.item}</span><span className="note" style={{ fontSize: 13 }}>{r.status}{r.pickedUpAt ? ` · 已于 ${fmtTime(r.pickedUpAt)} 交付` : ''}</span></div>)}{!q.data.orders.length && <p className="note">还没有兑换记录</p>}</section>
+        <section className="col" style={{ gap: 8, gridColumn: '1 / -1' }}><b className="big">个人时间线</b>{q.data.timeline.slice(0, 80).map((e: any) => <div key={`${e.type}-${e.referenceId}-${e.at}`} className="spread card" style={{ padding: '8px 12px', gap: 12 }}><span>{e.label}</span><span className="note" style={{ flex: 1 }}>{e.detail}</span><time className="note">{fmtTime(e.at)}</time></div>)}{!q.data.timeline.length && <p className="note">暂无可追溯的业务记录</p>}</section>
+      </div>
+    </> : null}
+  </Modal>;
 }
 
 // ---- 兑换：每一次兑换时间、间隔 ----
@@ -724,7 +718,7 @@ export function Accounts() {
 
 function People() {
   const qc = useQueryClient();
-  const [q, setQ] = useState(''), [role, setRole] = useState(''), [toast, setToast] = useState<string | null>(null), [edit, setEdit] = useState<any>(null), [add, setAdd] = useState(false), [imp, setImp] = useState(false), [secret, setSecret] = useState<{ title: string; rows: { name: string; login: string; pwd: string }[] } | null>(null);
+  const [q, setQ] = useState(''), [role, setRole] = useState(''), [toast, setToast] = useState<string | null>(null), [edit, setEdit] = useState<any>(null), [profile, setProfile] = useState<any>(null), [add, setAdd] = useState(false), [imp, setImp] = useState(false), [secret, setSecret] = useState<{ title: string; rows: { name: string; login: string; pwd: string }[] } | null>(null);
   const list = useQuery({ queryKey: ['accounts', q, role], queryFn: () => api<{ items: any[] }>(`/admin/accounts?${new URLSearchParams({ ...(q ? { q } : {}), ...(role ? { role } : {}) })}`) });
   const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
   const roleName: Record<string, [string, string]> = { STUDENT: ['p-sky', '学生'], TEACHER: ['p-wis', '老师'], ADMIN: ['p-red', '管理员'] };
@@ -736,12 +730,13 @@ function People() {
         <button className="btn btn-w btn-sm" onClick={() => setImp(true)}><Icon n="upload" />从表格导入学生</button><button className="btn btn-g btn-sm" onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一个人</button>
       </div>
       <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>名字</th><th>账号</th><th>身份</th><th>班级</th><th>最近登录</th><th /></tr></thead><tbody>
-        {list.data?.items.map((u) => <tr key={u.id}><td><span className="row" style={{ fontSize: 17 }}><Avatar name={u.name} s={36} />{u.name}</span></td><td>{u.login}</td><td>{u.status === 'DISABLED' ? <span className="pill p-gray">已停用</span> : <span className={`pill ${roleName[u.role][0]}`}>{roleName[u.role][1]}</span>}</td><td>{u.classes ?? '—'}</td><td className="muted">{u.role === 'STUDENT' ? '学生不用登录' : u.lastLoginAt ? timeAgo(u.lastLoginAt) : u.mustChange ? '还没登录过' : '—'}</td><td><button className="btn btn-w btn-sm" onClick={() => setEdit(u)}>管理</button></td></tr>)}
+        {list.data?.items.map((u) => <tr key={u.id}><td><span className="row" style={{ fontSize: 17 }}><Avatar name={u.name} s={36} />{u.name}</span></td><td>{u.login}</td><td>{u.status === 'DISABLED' ? <span className="pill p-gray">已停用</span> : <span className={`pill ${roleName[u.role][0]}`}>{roleName[u.role][1]}</span>}</td><td>{u.classes ?? '—'}</td><td className="muted">{u.role === 'STUDENT' ? '学生不用登录' : u.lastLoginAt ? timeAgo(u.lastLoginAt) : u.mustChange ? '还没登录过' : '—'}</td><td>{u.role === 'TEACHER' && <button className="btn btn-w btn-sm" style={{ marginRight: 6 }} onClick={() => setProfile(u)}>看档案</button>}<button className="btn btn-w btn-sm" onClick={() => setEdit(u)}>管理</button></td></tr>)}
       </tbody></table></div>
       <div className="row" style={{ padding: '12px 16px', borderRadius: 14, background: '#FFF0D5', color: '#9A5200', fontWeight: 800, fontSize: 14 }}><Icon n="alert" />修改身份或停用后，这个人所有登录会立即失效；系统至少保留一名管理员</div>
       {add && <AddPerson classes={classes.data?.items ?? []} onClose={() => setAdd(false)} onDone={(r) => { setAdd(false); if (r.pwd) setSecret({ title: '账号建好了', rows: [{ ...r, pwd: r.pwd }] }); else setToast(`${r.name}加好了（学生不用登录）`); qc.invalidateQueries({ queryKey: ['accounts'] }); }} />}
       {imp && <Import onClose={() => setImp(false)} onDone={(n) => { setImp(false); setToast(`导入了 ${n} 个学生（学生不用登录）`); qc.invalidateQueries({ queryKey: ['accounts'] }); }} />}
       {edit && <EditPerson u={edit} classes={classes.data?.items ?? []} onClose={() => setEdit(null)} onReset={(pwd) => { setSecret({ title: '密码重置好了', rows: [{ name: edit.name, login: edit.login, pwd }] }); setEdit(null); }} onDone={() => { setEdit(null); qc.invalidateQueries({ queryKey: ['accounts'] }); }} />}
+      {profile && <TeacherProfile teacher={profile} onClose={() => setProfile(null)} />}
       {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
       {secret && <Modal label="临时密码" onClose={() => setSecret(null)}>
         <h2 style={{ fontSize: 22, fontWeight: 900 }}>{secret.title}</h2><p className="note">临时密码只显示这一次。第一次登录会让他们自己改一个新密码。（学生不用登录，没有密码）</p>
@@ -750,6 +745,23 @@ function People() {
       </Modal>}
     </>
   );
+}
+
+function TeacherProfile({ teacher, onClose }: { teacher: any; onClose: () => void }) {
+  const q = useQuery({ queryKey: ['profile-teacher', teacher.id], queryFn: () => api<any>(`/admin/profiles/teachers/${teacher.id}`) });
+  return <Modal label="教师动态档案" onClose={onClose}>
+    {q.isLoading ? <Loading /> : q.isError ? <div className="card" role="alert" style={{ padding: 16, color: '#B42A22' }}>教师档案暂时无法读取，请稍后重试。</div> : q.data ? <>
+      <h2 style={{ fontSize: 24, fontWeight: 900 }}>{q.data.teacher.name}<span className="note" style={{ fontSize: 15, marginLeft: 8 }}>{q.data.teacher.login} · {q.data.teacher.status === 'ACTIVE' ? '在职账号' : '已停用'}</span></h2>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 8, margin: '12px 0' }}><span className="pill p-sky">当前负责班级 {q.data.classes.length}</span><span className="pill p-wis">有课堂操作记录 {q.data.teachingActions.length} 节</span><span className="pill p-bam">积分操作 {q.data.points.length} 笔</span></div>
+      <div className="col" style={{ gap: 16, maxHeight: '62vh', overflowY: 'auto' }}>
+        <section className="col" style={{ gap: 8 }}><b className="big">当前班级</b><div className="row" style={{ flexWrap: 'wrap' }}>{q.data.classes.map((c: any) => <span key={c.id} className="pill p-sky">{c.name}</span>)}{!q.data.classes.length && <span className="note">当前未分配班级</span>}</div></section>
+        <section className="col" style={{ gap: 8 }}><b className="big">历史班级关系</b>{q.data.history.map((h: any, i: number) => <div key={`${h.classId}-${h.fromAt}-${i}`} className="spread card" style={{ padding: '9px 12px' }}><span>{h.className}</span><span className="note">{fmtTime(h.fromAt)} — {h.untilAt ? fmtTime(h.untilAt) : '至今'} · {h.source === 'V2' ? '系统记录' : '历史补录'}</span></div>)}{!q.data.history.length && <span className="note">暂无可核实的历史关系记录</span>}</section>
+        <section className="col" style={{ gap: 8 }}><b className="big">课堂操作 · {q.data.teachingActions.length} 节</b>{q.data.teachingActions.slice(0, 80).map((a: any) => <div key={a.sessionId} className="spread card" style={{ padding: '9px 12px' }}><span>{a.className ?? '个人课程'} · {a.studentsChanged} 位学生</span><time className="note">{fmtTime(a.lessonAt)}</time></div>)}{!q.data.teachingActions.length && <span className="note">暂无课堂操作记录</span>}</section>
+        <section className="col" style={{ gap: 8 }}><b className="big">积分操作</b>{q.data.points.slice(0, 80).map((p: any) => <div key={p.id} className="spread card" style={{ padding: '9px 12px' }}><span>{p.reason || p.kind} · {p.amount > 0 ? '+' : ''}{p.amount}</span><time className="note">{fmtTime(p.at)}</time></div>)}{!q.data.points.length && <span className="note">暂无积分操作记录</span>}</section>
+        <section className="col" style={{ gap: 8 }}><b className="big">协助兑换与成品交付</b>{q.data.helpedOrders.slice(0, 80).map((o: any) => <div key={o.id} className="spread card" style={{ padding: '9px 12px' }}><span>{o.role} · {o.item} · {o.status}</span><time className="note">{fmtTime(o.at)}</time></div>)}{!q.data.helpedOrders.length && <span className="note">暂无相关记录</span>}</section>
+      </div>
+    </> : null}
+  </Modal>;
 }
 
 function ClassPicker({ classes, value, onChange }: { classes: any[]; value: string[]; onChange: (v: string[]) => void }) {
