@@ -1,6 +1,6 @@
 # V2.0 Data Flywheel Specification
 
-**Status: partial baseline exists; authoritative attendance and closed-loop intervention are not implemented.** Existing `events` are product behavior evidence and must not be substituted for business facts.
+**Status: partial baseline exists.** Course/attendance facts, follow-up, and teacher-mediated wishlists now have authoritative rows; minimal V2 domain events accompany core writes. Full metrics, experiments, and improvement measurement remain incomplete. Existing `events` are product behavior evidence and must not be substituted for business facts.
 
 ## Flywheel
 
@@ -11,11 +11,13 @@ Normal teacher/admin use → minimal, versioned business and product records →
 1. **Teacher efficiency:** lesson open/save events and measured flow time → identify repetitive work/errors → improve roster/batch action → compare same flow again.
 2. **Attendance recovery:** real missed/attended sessions → transparent rule and cited rows → assigned follow-up → later real attendance result.
 3. **Production quality:** task/device failure and delivery timestamps → actionable model/device cohort → controlled operational fix → compare failure/delivery outcomes.
-4. **Learning incentives:** voluntary teacher-recorded preferences and real redemption/points data → transparent catalog organization → subsequent classroom participation, not redemption count alone.
+4. **Learning incentives (first slice implemented):** a student voluntarily chooses works with a teacher → the platform stores favorites and one current goal → the catalog shows real points and gap → the teacher helps redeem → later compare real participation/attendance. Redemption alone is not a success metric. Wishlists persist actor, timestamps, model, and goal; removed choices remain historical rows.
 
 ## Event discipline
 
 Separate authoritative facts, product behavior, device telemetry, and recomputable projections. Define schema version, actor/role, entity, student/teacher references only when needed, occurred/recorded time, correlation/source, and an allowlisted payload. No secrets, screen contents, or unnecessary child/parent details.
+
+`domain_events` currently accompanies enrollment/package/credit, schedule/session, attendance, follow-up, and wishlist writes. It is deliberately not a complete event stream and has no generic public read endpoint.
 
 ## Metric contract
 

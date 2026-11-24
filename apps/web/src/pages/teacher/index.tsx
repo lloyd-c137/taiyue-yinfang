@@ -176,7 +176,13 @@ const PAGE = 40;
 
 /** 挑把手：先按年级、再按分类，也可以直接搜名字 */
 function HandlePicker({ value, onChange, available, studentId, flow }: { value: string | null; onChange: (m: Model) => void; available: number; studentId: string; flow: string }) {
+  const qc = useQueryClient();
   const models = useModels(false, studentId);
+  const wishlist = useQuery({ queryKey: ['wishlist', studentId], queryFn: () => api<{ studentId: string; available: number; items: { id: string; modelId: string; title: string; price: number; gap: number; isGoal: boolean }[] }>(`/wishlist?studentId=${encodeURIComponent(studentId)}`) });
+  const addWish = useMutation({ mutationFn: (modelId: string) => api('/wishlist', { body: { studentId, modelId } }), onSuccess: () => qc.invalidateQueries({ queryKey: ['wishlist', studentId] }) });
+  const removeWish = useMutation({ mutationFn: (id: string) => api(`/wishlist/${encodeURIComponent(id)}`, { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['wishlist', studentId] }) });
+  const setGoal = useMutation({ mutationFn: (id: string) => api(`/wishlist/${encodeURIComponent(id)}/goal`, { body: {} }), onSuccess: () => qc.invalidateQueries({ queryKey: ['wishlist', studentId] }) });
+  const clearGoal = useMutation({ mutationFn: (id: string) => api(`/wishlist/goal/${encodeURIComponent(id)}`, { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['wishlist', studentId] }) });
   const [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>(() => (localStorage.getItem(GRADE_KEY) as any) || 'ALL');
   const [cat, setCat] = useState('全部'), [q, setQ] = useState(''), [shown, setShown] = useState(PAGE), [sort, setSort] = useState<'hot' | 'rating'>('hot');
   const all = models.data?.items ?? [];
@@ -187,6 +193,8 @@ function HandlePicker({ value, onChange, available, studentId, flow }: { value: 
   // 热门：同班换过的人多 → 近 30 天换得多 → 原清单评分；评分高：原清单顺序
   const items = sort === 'hot' ? [...filtered].sort((x, y) => (y.classmates - x.classmates) || (y.popular30 - x.popular30) || ((x.sourceRank ?? 9999) - (y.sourceRank ?? 9999))) : filtered;
   const ev = { sessionId: flow, studentId };
+  const wishByModel = new Map((wishlist.data?.items ?? []).map((item) => [item.modelId, item]));
+  const goal = wishlist.data?.items.find((item) => item.isGoal);
   useEffect(() => { if (models.data) track('shop_open', { ...ev, props: { grade, listed: all.length, withSocial: all.filter((m) => socialTag(m).tag !== 'none').length } }); }, [!!models.data]);
   useEffect(() => { if (!kw) return; const t = setTimeout(() => track('shop_search', { ...ev, props: { q: kw.slice(0, 40), results: items.length } }), 800); return () => clearTimeout(t); }, [kw]);
   const setG = (g: 'LOW' | 'HIGH' | 'ALL') => { setGrade(g); setCat('全部'); setShown(PAGE); track('shop_filter', { ...ev, props: { kind: 'grade', value: g } }); try { localStorage.setItem(GRADE_KEY, g); } catch { /* 隐私模式 */ } };
@@ -204,20 +212,39 @@ function HandlePicker({ value, onChange, available, studentId, flow }: { value: 
         {cats.length > 1 && <span style={{ width: 1, background: '#E6E3DE', alignSelf: 'stretch' }} />}
         {cats.length > 1 && ['全部', ...cats].map((c) => <button key={c} className={`chip${cat === c ? ' on' : ''}`} aria-pressed={cat === c} onClick={() => { setCat(c); setShown(PAGE); track('shop_filter', { ...ev, props: { kind: 'category', value: c } }); }}>{c}</button>)}
       </div>
+      {(wishlist.isError || addWish.isError || removeWish.isError || setGoal.isError || clearGoal.isError) && <p className="err" role="alert">心愿暂时没有保存成功，请重试；不会影响兑换和积分。</p>}
+      {goal && <section className="card col" aria-label="当前心愿目标" style={{ padding: 14, gap: 7, borderColor: '#E8C86F', background: '#FFF9E8' }}>
+        <div className="spread"><b>当前心愿 · {shortTitle(goal.title)}</b><button className="link" disabled={clearGoal.isPending} onClick={() => clearGoal.mutate(studentId)}>取消目标</button></div>
+        <div className="spread note"><span>现在 {available} 分</span><span>目标 {goal.price} 分</span></div>
+        <div role="progressbar" aria-label={`${shortTitle(goal.title)}积分进度`} aria-valuemin={0} aria-valuemax={goal.price} aria-valuenow={Math.min(available, goal.price)} style={{ height: 10, borderRadius: 99, background: '#F0E5C6', overflow: 'hidden' }}>
+          <div style={{ width: `${goal.price ? Math.min(100, available / goal.price * 100) : 100}%`, height: '100%', background: '#E5A927' }} />
+        </div>
+        <span className="note">{goal.gap ? `还差 ${goal.gap} 分；积分以实际记录为准。` : '积分已够，可以继续确认兑换。'}</span>
+      </section>}
+      {wishlist.data?.items.length ? <section className="card col" style={{ padding: 14, gap: 8 }}><b>学生收藏的作品 · {wishlist.data.items.length}</b>{wishlist.data.items.map((item) => <div key={item.id} className="spread row" style={{ minHeight: 36 }}>
+        <button className="link" style={{ textAlign: 'left', flex: 1 }} onClick={() => { const model = all.find((x) => x.id === item.modelId); if (model) onChange(model); }}>{item.title}{item.isGoal ? ' · 当前目标' : ''}</button>
+        <span className="note">{item.price} 分{item.gap ? ` · 还差 ${item.gap}` : ''}</span>
+        {!item.isGoal && <button className="link" disabled={setGoal.isPending} onClick={() => setGoal.mutate(item.id)}>设为目标</button>}
+        <button className="link" disabled={removeWish.isPending} onClick={() => removeWish.mutate(item.id)} aria-label={`取消收藏${item.title}`}>移除</button>
+      </div>)}</section> : null}
       {mates > 0 && <p className="note" style={{ fontSize: 15, color: '#2B6E1C', fontWeight: 800 }}>前面 {mates} 个是同班同学最近换过的</p>}
       {items.length === 0 ? <p className="note">{kw ? '没找到，换个字试试' : '这一类还没有能打印的把手'}</p> : (
         <div className="grid2">{items.slice(0, shown).map((x, i) => { const on = value === x.id; const short = shortTitle(x.title); const st = socialTag(x); return (
-          <button key={x.id} className={`pick${on ? ' on' : ''}`} aria-pressed={on} title={x.title}
+          <div key={x.id} className={`pick${on ? ' on' : ''}`} role="button" tabIndex={0} aria-pressed={on} title={x.title}
             onClick={() => { onChange(x); track('model_pick', { ...ev, modelId: x.id, props: { position: i + 1, tag: st.tag, sort, price: x.price, affordable: x.price <= available, classmates: x.classmates, popular30: x.popular30 } }); }}
+            onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onChange(x); } }}
             style={{ border: `2px solid ${on ? '#7CC4EE' : '#E6E3DE'}`, borderBottomWidth: 4, background: on ? '#E0F2FD' : '#fff', padding: '10px 8px' }}>
             <span style={{ position: 'relative', width: '100%' }}>
               <HandleImg coverKey={x.coverKey} title={short} />
+              {(() => { const favorite = wishByModel.get(x.id); return <button type="button" className="pill p-sky" aria-pressed={!!favorite} aria-label={favorite ? `取消收藏${short}` : `收藏${short}`} disabled={wishlist.isError || addWish.isPending || removeWish.isPending}
+                onClick={(e) => { e.stopPropagation(); favorite ? removeWish.mutate(favorite.id) : addWish.mutate(x.id); }}
+                style={{ position: 'absolute', right: 6, top: 6, fontSize: 12, padding: '4px 8px', minHeight: 30 }}>{favorite ? '♥ 已收藏' : '♡ 收藏'}</button>; })()}
               {st.text && <span className={`pill ${st.tag === 'classmates' ? 'p-bam' : st.tag === 'hot' ? 'p-red' : 'p-gold'}`} style={{ position: 'absolute', left: 6, bottom: 6, fontSize: 12, padding: '2px 8px' }}>{st.tag === 'hot' && <Icon n="flame" s={12} />}{st.text}</span>}
             </span>
             <b className="clamp2" style={{ fontSize: 16 }}>{short}</b>
             {x.price > available ? <span className="note" style={{ fontSize: 14 }}>还差 {x.price - available} 分</span> : <span className="coin"><Coin s={16} />{x.price} 分</span>}
             {x.mine > 0 && <span className="note" style={{ fontSize: 13 }}>他换过 {x.mine} 次</span>}
-            {on && <span className="tick"><Icon n="check" s={14} w={3.4} /></span>}</button>); })}</div>)}
+            {on && <span className="tick"><Icon n="check" s={14} w={3.4} /></span>}</div>); })}</div>)}
       {items.length > shown && <button className="btn btn-w" onClick={() => { setShown(shown + PAGE); track('shop_more', { ...ev, props: { shown: shown + PAGE } }); }}>再看 {Math.min(PAGE, items.length - shown)} 个（还有 {items.length - shown} 个）</button>}
     </div>
   );

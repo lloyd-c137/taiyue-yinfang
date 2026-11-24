@@ -7,7 +7,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest pushed milestone: `19797bd Add correlated events for V2 business writes`.
+- Latest pushed milestone: `d1209d9 Record domain event milestone status`.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; GitHub reports `MERGEABLE` / `CLEAN`; no checks are reported on the branch. PR body updated to include profiles, follow-up, event work, and current verification.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
@@ -33,12 +33,14 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Quality gates: `pnpm typecheck`, `pnpm test` (7 shared + 5 API), `pnpm build`, `pnpm i18n:check`; Gateway pytest 38/38.
 - Added migration `0027_domain_events.sql`, a small indexed event contract, and `domainEventStmt`. Enrollment/package and initial credits, course-ledger writes, schedule/session creation, attendance changes/closure, and follow-up creation/updates insert minimal events in their authoritative D1 batches. Payloads exclude free text; request IDs correlate multi-event requests where available. No generic event-read endpoint was added.
 - Clean isolated local D1 applied the full migration chain through `0027`. Domain-event statement test, API suite, full typecheck, build, i18n check, and `git diff --check` passed; the event helper test asserts 14 bound parameters and expected identifiers/correlation/payload.
+- Added `0028_student_wishlists.sql` and teacher/admin-scoped APIs to add/remove catalog favorites and select/clear one current goal. Prices and point gaps use the current catalog pricing rule and actual available wallet balance. Wishlist domain events use minimal model identifiers. The admin student profile now lists active favorites/goal and adds them to the timeline.
+- Local teacher browser flow passed add favorite → select goal → clear goal → remove favorite, then add/goal again; UI showed the actual 30-point price and 30-point gap from a synthetic 0-point wallet. Admin profile timeline showed the chosen target. Screenshot `output/playwright/v2-wishlist-teacher.png`; current worker console had 0 errors. Fresh isolated D1 chain passed through `0028`.
 
 ## In progress
 
 - PR #5 security audit: store-scoped representative routes and TECH_OWNER business-data denials passed. Object/field access, WebSocket, export, cache, and file access still need complete audit and automated tests.
 - Course/schedule behavior is a foundation, not complete: add automated database/API tests, corrections, exception paths, legacy reconciliation, and robust package assignment rules.
-- Profiles aggregate current facts but do not yet support supplemental/editable personal fields, parent contact data, pagination, or profile-specific automated API tests.
+- Profiles aggregate current facts including wishlists but do not yet support supplemental/editable personal fields, parent contact data, pagination, or profile-specific automated API tests.
 - Full automated API integration coverage for multi-write transaction rollback and role/object authorization around all new domain events remains missing; events currently have no public read route.
 - Finish Chinese copy and accessibility checks for device detail/command and remaining TECH pages.
 - Observe CI if checks appear after later pushes; no checks were reported immediately after creating PR #11.
@@ -46,7 +48,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 ## Not started
 
 - Onboarding engine and isolated practice environment.
-- Wishlists/incentives, unified business metrics, experiments, operational insights, and measurable user/data/product flywheel loops.
+- Remaining wishlist/incentive analysis, unified business metrics, experiments, operational insights, and measurable user/data/product flywheel loops.
 - Full teacher/admin workflows, production/fulfillment improvements, migration import/export and rollback drills, and end-to-end scenarios A–N.
 - Full viewport matrix (390×844, 768×1024, 1024×768, 1280×800, 1440×900) and human usability study.
 

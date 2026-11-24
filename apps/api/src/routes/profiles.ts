@@ -13,7 +13,7 @@ profiles.get('/students/:id', async (c) => {
     FROM users WHERE id=? AND store_id=? AND role='STUDENT'`, studentId, actor.storeId);
   if (!student) return c.json({ code: 'NOT_FOUND', message: '找不到这个学生' }, 404);
   const nowAt = new Date().toISOString(), past7 = new Date(Date.now() - 7 * 86400_000).toISOString(), past30 = new Date(Date.now() - 30 * 86400_000).toISOString(), past90 = new Date(Date.now() - 90 * 86400_000).toISOString();
-  const [classes, memberships, enrollments, packages, creditLedger, attendance, points, orders, wallet] = await Promise.all([
+  const [classes, memberships, enrollments, packages, creditLedger, attendance, points, orders, wallet, wishlist] = await Promise.all([
     all<any>(db, `SELECT c.id,c.name,c.status FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.user_id=? AND m.member_role='STUDENT' AND c.store_id=? ORDER BY c.name`, studentId, actor.storeId),
     all<any>(db, `SELECT h.class_id AS classId,c.name AS className,h.member_role AS role,h.valid_from AS fromAt,h.valid_until AS untilAt,h.source
       FROM class_membership_history h JOIN classes c ON c.id=h.class_id WHERE h.user_id=? AND h.store_id=? ORDER BY h.valid_from DESC LIMIT 200`, studentId, actor.storeId),
@@ -35,6 +35,9 @@ profiles.get('/students/:id', async (c) => {
       FROM point_ledger l LEFT JOIN users u ON u.id=l.actor_id AND u.store_id=? WHERE l.user_id=? ORDER BY l.created_at DESC LIMIT 300`, actor.storeId, studentId),
     all<TaskRow>(db, `SELECT * FROM print_tasks WHERE store_id=? AND student_id=? ORDER BY created_at DESC LIMIT 200`, actor.storeId, studentId),
     one<any>(db, 'SELECT balance,held,updated_at AS updatedAt FROM wallets WHERE user_id=?', studentId),
+    all<any>(db, `SELECT w.id,w.model_id AS modelId,m.title,m.status AS modelStatus,w.is_goal AS isGoal,w.created_at AS selectedAt
+      FROM student_wishlists w JOIN models m ON m.id=w.model_id WHERE w.store_id=? AND w.student_id=? AND w.status='ACTIVE'
+      ORDER BY w.is_goal DESC,w.updated_at DESC LIMIT 100`, actor.storeId, studentId),
   ]);
   const sessions = attendance.filter((x) => x.sessionStatus === 'COMPLETED');
   const counted = sessions.filter((x) => ['PRESENT', 'MAKEUP', 'EXCUSED', 'ABSENT'].includes(x.status));
@@ -57,10 +60,11 @@ profiles.get('/students/:id', async (c) => {
     ...creditLedger.map((x) => ({ at: x.at, type: 'COURSE_CREDIT', label: `课时 · ${x.kind}`, detail: `${x.creditsDelta > 0 ? '+' : ''}${x.creditsDelta} · ${x.reason ?? x.packageName}`, referenceId: x.id })),
     ...taskItems.map((x) => ({ at: x.at, type: 'ORDER', label: `兑换 · ${x.status}`, detail: x.item, referenceId: x.id })),
     ...enrollments.map((x) => ({ at: x.enrolledAt, type: 'ENROLLMENT', label: '报名记录', detail: x.courseType, referenceId: x.id })),
+    ...wishlist.map((x) => ({ at: x.selectedAt, type: 'WISHLIST', label: x.isGoal ? '学习心愿目标' : '收藏作品', detail: x.title, referenceId: x.id })),
   ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 500);
   return c.json({ student, classes, memberships, enrollments, packages, creditLedger, attendance, attendanceSummary,
     points: { balance: wallet?.balance ?? 0, held: wallet?.held ?? 0, available: (wallet?.balance ?? 0) - (wallet?.held ?? 0), ledger: points },
-    orders: taskItems, timeline });
+    orders: taskItems, wishlist: wishlist.map((x) => ({ ...x, isGoal: !!x.isGoal })), timeline });
 });
 
 profiles.get('/teachers/:id', async (c) => {

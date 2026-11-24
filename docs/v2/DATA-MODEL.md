@@ -15,6 +15,7 @@
 | `attendance_changes` | Append-only attendance correction history with actor and reason |
 | `class_membership_history` | Class/teacher/student relationships recorded from V2 onward; V1 dates stay unknown |
 | `student_followups` | Evidence, owner, action, due date, outcome, and subsequent verification |
+| `student_wishlists` | Teacher-mediated active favorites and one current goal per student; removed choices remain historical rows |
 | `onboarding_progress` | Role, version, lesson/step state, and observed task completion |
 | `domain_events` | Only reliable cross-domain events that need durable correlation; not full event sourcing |
 | `experiments` / assignments | Optional stable cohorts, exposure, primary and guardrail metrics |

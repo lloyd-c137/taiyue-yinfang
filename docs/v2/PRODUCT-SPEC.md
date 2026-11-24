@@ -23,6 +23,7 @@
 - Enrollment fact → one or more course packages → schedule rule → lesson session → attendance → credit-ledger consumption under configured policy.
 - Teacher opens today's lesson → verifies roster → records real attendance → optionally awards points → closes lesson and sees saved results.
 - Admin reviews a traceable insight → records owner, action, and follow-up date → records outcome → compares later attendance/consumption.
+- Teacher records a student's voluntary catalog favorite and one current wish target → shows the actual available points and price gap → teacher helps redeem through the existing flow; the student never needs an account.
 - Teacher helps a student choose a catalog item, personalize a stamp if applicable, checks the real points quote, submits an idempotent redemption, tracks print state, and records handoff.
 - Device events and product events inform explainable improvements; no event stream replaces authoritative business records.
 

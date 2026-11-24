@@ -28,7 +28,9 @@ Statuses: **IMPLEMENTED** = code exists; **PASS** = the named verification passe
 | Admin follow-up insight and closure loop | PASS | seeded only synthetic local completed-absence facts; insight API returned the explainable trigger; admin created action, moved it to WAITING, resolved with result, then created a new follow-up for a new evidence fingerprint; duplicate active insight was suppressed with 409 and teacher was denied (403); metric reports insufficient sample; browser create and resolution flows passed; `output/playwright/v2-followups.png` |
 | Fresh migration chain through 0026 | PASS | isolated local D1 applied `0001`, `0012`–`0013`, and `0014`–`0026` successfully |
 | Fresh migration chain through 0027 | PASS | isolated local D1 at `/tmp/taiyue-v2-clean-0027` applied the full chain; no shared/production D1 touched |
+| Fresh migration chain through 0028 | PASS | isolated local D1 at `/tmp/taiyue-v2-clean-0028` applied the full chain |
 | Domain-event statement contract | PASS | API unit test checks schema version, bind count, actor/store/entity/correlation fields, and minimal payload; core course, schedule, attendance, and follow-up writes include events in their D1 batches |
+| Teacher wishlist and goal browser flow | PASS | synthetic teacher in assigned class added a listed model to a student's favorites, selected and cleared the goal, removed the favorite, then repeated favorite/goal selection; real points (0) and model price (30) showed a 30-point gap. Admin profile timeline showed the chosen goal. Screenshot: `output/playwright/v2-wishlist-teacher.png`; no console errors on the current worker |
 | Full responsive matrix and broader role/permission acceptance | NOT_TESTED | 768×1024, 1024×768, 1280×800, 1440×900 and remaining object/field scopes remain |
 | Production deployment / physical printer | NOT_TESTED | intentionally outside current authorization |
 
