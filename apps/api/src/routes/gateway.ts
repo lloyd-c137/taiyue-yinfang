@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
-import { Env, ApiError, one, now } from '../lib/core';
+import { Env, ApiError, one, now, sameOriginRequest } from '../lib/core';
 import { sha256Hex } from '../lib/crypto';
 import { hubStub } from '../lib/hub';
 import { loadSession, COOKIE } from '../lib/auth';
@@ -54,6 +54,7 @@ gateway.put('/files/*', async (c) => {
 export const realtime = new Hono<H>();
 realtime.get('/', async (c) => {
   if (c.req.header('upgrade') !== 'websocket') throw new ApiError(426, 'UPGRADE', 'websocket required');
+  if (!sameOriginRequest(c.req.raw, c.env.APP_ENV)) throw new ApiError(403, 'CSRF', '请求来源不对');
   const s = await loadSession(c.env, getCookie(c, COOKIE));
   if (!s) throw new ApiError(401, 'UNAUTHENTICATED', '请先登录');
   const req = new Request('https://hub/ws/browser', { headers: { upgrade: 'websocket', 'x-user-id': s.user_id, 'x-user-role': s.role, 'x-store-id': s.store_id } });
