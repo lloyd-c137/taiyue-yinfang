@@ -6,7 +6,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Latest functional code commit: `e2ff38b Fix gateway printer binding and simulated fulfillment`; latest integration coverage commit: `b9da690 Verify course package refund reconciliation`.
+- Latest functional code commit: pending onboarding v2 milestone; latest integration coverage commit: `b9da690 Verify course package refund reconciliation`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: future-attendance guard (`4227033`); latest scenario coverage: class transfer (`aaada89`) and teacher-mediated redemption/cancellation (`80ddb98`).
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft with course profile reconciliation, historical class transfer verification, future-attendance guard, redemption/cancellation, and simulated production fulfillment evidence pushed; GitHub reports no CI checks. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, payload-bound idempotency, export authorization/audit, and CSV safety evidence.
@@ -14,6 +14,7 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 ## Completed
 
+- Replaced the small onboarding guide with a shared v2 catalog covering all 18 required teacher and 26 administrator tasks, grouped by chapter and linked to current role routes. Reading steps persist as `REVIEWED` and do not count as operational completion; action steps have allowlisted role-bound evidence checks. Migration `0036` carries v1 progress forward and expands the status constraint. Isolated Worker/D1 integration verified read vs action handling, cross-role rejection, missing evidence before attendance, real attendance evidence after the write, wishlist/goal records, and package evidence. SQLite migration test verified carry-forward and `REVIEWED`. Real local browser login rendered the administrator guide, its 8 chapter tabs, role-specific links, and the account/security/help chapter. Verification: typecheck, 7 shared + 53 API tests, build, i18n check, migration/integration flow, and diff check passed. Expanded teacher browser acceptance, spotlight guidance, and isolated practice remain NOT_TESTED/NOT_IMPLEMENTED.
 - Added store ownership to operational diagnostics in migration `0032`; API, gateway, StoreHub, and TECH log writes now attach the configured store, while the TECH log list, overview incidents, and technical data explorer require that store scope. Legacy diagnostics without a trustworthy store remain hidden. Tests cover tenant filter binding, safe service filters, and store persistence on log writes. A fresh isolated local D1 applied the full migration chain through `0032`; typecheck, 7 shared + 20 API tests, build, i18n check, and diff check passed. No production database was touched.
 - Closed four object-scope gaps in the security audit: point reversals load only entries whose student belongs to the admin store; print-task reads and priority updates require the current store across staff routes, gateway events, and StoreHub; gateway command acknowledgements bind both command and authenticated gateway IDs; gateway revocation is restricted to the administrator's store. Admin and TECH printer reads/mutations now retain the selected store predicate through writes. Added query-contract tests for ledger, task, gateway ACK, and gateway revocation scopes. Current typecheck, 7 shared + 24 API tests, and web build pass.
 - Closed a cross-store device-command dispatch gap: migration `0033` adds command ownership and backfills only commands with a single unambiguous store owner; legacy orphan or conflicting commands remain unscoped. All command enqueue paths tag their store, StoreHub claims only that store's commands, and gateway ACK/result state updates include the store. The new query-contract tests cover store-scoped pending selection and ACK. Fresh isolated D1 applied through `0033`; a SQLite backfill check covered printer, config-reload, model, conflicting, and orphan rows; typecheck, 7 shared + 25 API tests, build, i18n and diff checks pass. No production D1 or hardware was used.
@@ -74,13 +75,13 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Course/schedule behavior is a foundation, not complete: package/attendance/credit now have a reproducible real-Worker D1 integration flow; completed-attendance correction has an isolated concurrent API check. Broader API scenarios, legacy reconciliation, conflict handling, and robust package assignment rules still need evidence.
 - Profiles aggregate current facts including wishlists but do not yet support supplemental/editable personal fields, parent contact data, pagination, or profile-specific automated API tests.
 - Full automated API integration coverage for multi-write transaction rollback and role/object authorization around all new domain events remains missing; events currently have no public read route.
-- Onboarding remains a small first chapter: no spotlight targets, safe practice adapter, automatic action progression, full teacher/admin lesson coverage, tutorial center, or accessibility/focus-restoration acceptance yet. Pause choice is browser-tab scoped; step progress is server-persisted.
+- Onboarding v2 now has the complete 18/26 task catalog and evidence-gated server progress. Spotlight targets, safe practice adapter, action-triggered auto progression, previous/next controls, dedicated tutorial center, expanded-catalog browser acceptance, and later-version reconciliation remain incomplete. Pause choice is browser-tab scoped; step progress is server-persisted.
 - Finish Chinese copy and accessibility checks for device detail/command and remaining TECH pages.
 - Observe CI if checks appear after later pushes; no checks were reported immediately after creating PR #11.
 
 ## Not started
 
-- Complete onboarding chapters and isolated practice environment (only guide engine v1 slice implemented).
+- Complete onboarding spotlight/action guidance and isolated practice environment; verify teacher chapters and responsive viewports in real browsers.
 - Broader incentive/attendance outcome analysis, unified business metrics, experiments, operational insights, and measurable user/data/product flywheel loops.
 - Full teacher/admin workflows, production/fulfillment improvements, migration import/export and rollback drills, and end-to-end scenarios A–N.
 - Full viewport matrix (390×844, 768×1024, 1024×768, 1280×800, 1440×900) and human usability study.
@@ -95,5 +96,5 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 1. Continue security route/object/field-scope review and automated permission tests, including browser realtime and CDN/cache behavior; export audit and access checks now have Worker/D1 evidence.
 2. Extend `scripts/test-v2-course-flow.sh` into the wider A–N API integration suite; retain the now-verified correction concurrency, no-credit, and cross-store cases as regression coverage.
-3. Extend profiles with appropriate editable fields and pagination; implement follow-up and core onboarding, then incentives and at least one operational insight/action/feedback loop.
+3. Complete onboarding spotlight and isolated practice; then extend profiles with appropriate editable fields and pagination, and continue incentive/follow-up flywheel work.
 4. Expand browser matrix and acceptance evidence, keep PR #11 as draft, and update it with each coherent milestone without merging or deploying.

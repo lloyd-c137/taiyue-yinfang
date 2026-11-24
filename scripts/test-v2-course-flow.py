@@ -104,6 +104,17 @@ ok('POST', '/auth/password', {
 }, teacher_token)
 me, _ = ok('GET', '/auth/me', token=teacher_token)
 check(me['user']['mustChangePassword'] is False, 'teacher password change completes in the active session')
+teacher_guide, _ = ok('GET', '/onboarding/progress', token=teacher_token)
+admin_guide, _ = ok('GET', '/onboarding/progress', token=admin)
+reviewed, _ = ok('POST', '/onboarding/steps/teacher-workbench', {'action': 'review'}, teacher_token)
+wrong_review_status, wrong_review, _, _ = call('POST', '/onboarding/steps/teacher-workbench', {'action': 'verify'}, teacher_token)
+wrong_role_status, _, _, _ = call('POST', '/onboarding/steps/teacher-workbench', {'action': 'review'}, admin)
+missing_attendance, _ = ok('POST', '/onboarding/steps/teacher-attendance', {'action': 'verify'}, teacher_token)
+verified_package, _ = ok('POST', '/onboarding/steps/admin-packages', {'action': 'verify'}, admin)
+check(teacher_guide['version'] == 2 and admin_guide['version'] == 2 and reviewed['status'] == 'REVIEWED' and
+      wrong_review_status == 400 and wrong_review['code'] == 'ONBOARDING_STEP_INVALID' and wrong_role_status == 400 and
+      missing_attendance['verified'] is False and verified_package['verified'] is True,
+      'guide reading, actual-evidence checks, and role isolation behave truthfully')
 
 catalog, _ = ok('GET', f"/models?forStudent={student['id']}", token=teacher_token)
 model = next((item for item in catalog['items'] if item['id'] == 'mw-1218053'), None)
@@ -114,6 +125,10 @@ ok('POST', '/points/grants', {
 }, teacher_token, extra={'idempotency-key': f'wishlist-points-{suffix}'})
 favorite, _ = ok('POST', '/wishlist', {'studentId': student['id'], 'modelId': model['id']}, teacher_token)
 ok('POST', f"/wishlist/{favorite['id']}/goal", None, teacher_token)
+favorite_evidence, _ = ok('POST', '/onboarding/steps/teacher-favorite', {'action': 'verify'}, teacher_token)
+goal_evidence, _ = ok('POST', '/onboarding/steps/teacher-goal', {'action': 'verify'}, teacher_token)
+check(favorite_evidence['verified'] is True and goal_evidence['verified'] is True,
+      'teacher wishlist and goal lessons verify from the respective business actions')
 wishlist, _ = ok('GET', f"/wishlist?studentId={student['id']}", token=teacher_token)
 goal = next(item for item in wishlist['items'] if item['id'] == favorite['id'])
 check(goal['isGoal'] is True and goal['price'] == 20 and goal['gap'] == 0 and wishlist['available'] == 100,
@@ -142,6 +157,8 @@ attendance, _ = ok('POST', f"/teacher/sessions/{session['id']}/attendance", {
     'records': [{'studentId': student['id'], 'status': 'PRESENT'}],
 }, teacher_token)
 check(attendance['changed'] == 1, 'teacher records actual attendance from the roster')
+attendance_evidence, _ = ok('POST', '/onboarding/steps/teacher-attendance', {'action': 'verify'}, teacher_token)
+check(attendance_evidence['verified'] is True, 'teacher attendance guide verifies after an actual attendance change')
 
 with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
     close_calls = [pool.submit(ok, 'POST', f"/teacher/sessions/{session['id']}/close", None, teacher_token) for _ in range(2)]

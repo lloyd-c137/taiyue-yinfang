@@ -2,6 +2,7 @@
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
+python3 "$repo_dir/scripts/test-onboarding-migration.py"
 state_dir="$(mktemp -d "${TMPDIR:-/tmp}/taiyue-v2-course-flow.XXXXXX")"
 api_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
 worker_pid=""
@@ -12,8 +13,10 @@ cleanup() {
     kill "$worker_pid" 2>/dev/null || true
     wait "$worker_pid" 2>/dev/null || true
   fi
-  if [[ "$result" -eq 0 ]]; then
+  if [[ "$result" -eq 0 && "${TAIYUE_KEEP_TEST_STATE:-0}" != "1" ]]; then
     rm -rf "$state_dir"
+  elif [[ "$result" -eq 0 ]]; then
+    echo "Isolated D1 retained at $state_dir"
   else
     echo "Isolated D1 and worker log retained at $state_dir" >&2
   fi

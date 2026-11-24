@@ -1,25 +1,23 @@
 # V2.0 Onboarding Specification
 
-**Status: PARTIALLY IMPLEMENTED (guide engine v1).** A role-aware, versioned drawer persists per-user step completion/skip state. Completion checks authoritative business rows. The initial chapter covers four teacher and three administrator tasks. This does not yet satisfy full V2 onboarding acceptance.
+**Status: PARTIALLY IMPLEMENTED (guide catalog v2).** Teacher and administrator guides now contain the required 18 and 26 role-specific tasks in a shared catalog. Chapters link to current production screens. Informational steps persist as `REVIEWED`; action steps can only be `COMPLETED` after a server-side query finds the corresponding authoritative business record. Existing version 1 completion/skip rows are copied to version 2 by migration `0036`.
 
-## Required behavior
+## Implemented
 
-- Separate teacher and administrator lessons; optional chapters, pause, resume, skip, restart, and versioned incremental guides.
-- Cross-page focus/spotlight waits for real route and target readiness; tolerate responsive layouts and missing targets.
-- Step completion comes from an observed business result, not merely pressing “next”.
-- Current evidence checks cover teacher attendance, points, wishlist selection, and redemption records; administrator course packages, schedule rules, and follow-up records.
-- Current UI provides cross-page links, manual evidence verification, skip, pause/resume, and restart. Pause state is browser-tab scoped; completion/skip state is server-persisted.
-- Keyboard access, focus restoration, escape/pause behavior, reduced motion, and mobile layout.
-- Persist progress by user + role + guide version and record minimal completion telemetry.
+- Role-specific 18-step teacher and 26-step administrator chapter catalogs, with unique IDs and route coverage tests.
+- Shared catalog drives both the React guide and API role validation.
+- Chapter tabs, cross-page links, pause/resume, skip, restart, keyboard dialog behavior, focus restoration, and server-persisted progress.
+- Separate operation verification and content review; operation completion requires an allowlisted role-specific evidence query. Tests reject applying a review action to an operation step, reject cross-role steps, and verify false-before/true-after evidence on real local Worker + isolated D1.
+- Migration `0036` expands persisted state with `REVIEWED` and preserves v1 progress in v2. An isolated SQLite migration test covers carry-forward and new status acceptance.
 
-## Safe practice
+## Remaining
 
-Use isolated demo state and synthetic records. Practice cannot write real points, attendance, course credits, orders, print jobs, or device commands. Prefer production UI with an explicit safe adapter over a duplicate tutorial application.
+- Guided spotlight positioning, target readiness, in-context bubbles, auto-advance after actions, and previous/next controls are NOT_IMPLEMENTED.
+- Isolated practice/sandbox is NOT_IMPLEMENTED. The guide currently links to real production screens; action checks do not perform synthetic practice.
+- Current route does not exist for every topic as a dedicated page; some concepts link to the nearest existing account, schedule, or production screen.
+- Admin browser acceptance of all 8 v2 chapter tabs and the account/security/help chapter passed. Teacher browser acceptance of all chapters and responsive viewports remains NOT_TESTED; prior teacher browser evidence covers v1 only.
+- Incremental future guide-version reconciliation beyond the explicit v1-to-v2 copy is NOT_TESTED.
 
-## Coverage
+## Safety and status rules
 
-Teacher initial chapter: attendance, points, wishlist, and redemption/handoff entry. Remaining required teacher workflows are NOT IMPLEMENTED.
-
-Administrator initial chapter: course package, schedule, and student follow-up. Remaining required administrator workflows are NOT IMPLEMENTED.
-
-Spotlight positioning, action-triggered auto-advance, complete chapter coverage, isolated practice, tutorial center, incremental-version migration, and full keyboard focus restoration remain NOT IMPLEMENTED.
+Informational content can be marked `REVIEWED`; it does not count toward the operational-action progress bar. Operational actions remain incomplete until matching same-actor business evidence exists. Skipping is recorded separately and never counted as completion. There is no student login or student tutorial.
