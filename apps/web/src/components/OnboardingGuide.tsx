@@ -19,25 +19,40 @@ const adminSteps: GuideStep[] = [
 
 export function OnboardingGuide({ me }: { me: Me }) {
   const steps = me.role === 'TEACHER' ? teacherSteps : adminSteps;
-  const location = useLocation(), client = useQueryClient(), panel = useRef<HTMLElement>(null);
+  const location = useLocation(), client = useQueryClient(), panel = useRef<HTMLElement>(null), launcherButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const pauseKey = `taiyue.guide.paused.v1.${me.id}`;
-  const [paused, setPaused] = useState(() => { try { return sessionStorage.getItem(pauseKey) === '1'; } catch { return false; } });
+  const [paused, setPaused] = useState(() => { try { return localStorage.getItem(pauseKey) === '1'; } catch { return false; } });
   const progress = useQuery({ queryKey: ['onboarding', me.id], queryFn: () => api<{ steps: { stepId: string; status: string }[] }>('/onboarding/progress') });
   const update = useMutation({ mutationFn: ({ id, action }: { id: string; action: 'verify' | 'skip' | 'restart' }) => api<any>(`/onboarding/steps/${id}`, { body: { action } }), onSuccess: () => client.invalidateQueries({ queryKey: ['onboarding', me.id] }) });
   const done = new Map((progress.data?.steps ?? []).map((row) => [row.stepId, row.status]));
   const completedCount = steps.filter((step) => done.get(step.id) === 'COMPLETED').length;
   const next = steps.find((step) => !done.has(step.id));
   const launcher = { ...launcherStyle, bottom: me.role === 'TEACHER' ? 'calc(82px + env(safe-area-inset-bottom))' : '18px' };
-  useEffect(() => { if (!open) return; panel.current?.focus(); const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, [open]);
-  useEffect(() => { try { sessionStorage.setItem(pauseKey, paused ? '1' : '0'); } catch { /* in-memory preference remains available */ } }, [paused, pauseKey]);
+  useEffect(() => {
+    if (!open) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : launcherButton.current;
+    panel.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setOpen(false); return; }
+      if (event.key !== 'Tab' || !panel.current) return;
+      const focusable = [...panel.current.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')];
+      if (!focusable.length) { event.preventDefault(); panel.current.focus(); return; }
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === panel.current)) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); previousFocus?.focus(); };
+  }, [open]);
+  useEffect(() => { try { localStorage.setItem(pauseKey, paused ? '1' : '0'); } catch { /* in-memory preference remains available */ } }, [paused, pauseKey]);
   const togglePause = () => setPaused((value) => !value);
   if (paused) return <button type="button" className={me.role === 'ADMIN' ? 'onboarding-launcher onboarding-launcher-admin' : 'onboarding-launcher'} onClick={() => { setPaused(false); setOpen(true); }} style={launcher}>继续学习引导 · {completedCount}/{steps.length}</button>;
   return <>
-    <button type="button" className={me.role === 'ADMIN' ? 'onboarding-launcher onboarding-launcher-admin' : 'onboarding-launcher'} aria-expanded={open} aria-controls="onboarding-guide" onClick={() => setOpen((value) => !value)} style={launcher}>新手引导 · {completedCount}/{steps.length}</button>
+    <button ref={launcherButton} type="button" className={me.role === 'ADMIN' ? 'onboarding-launcher onboarding-launcher-admin' : 'onboarding-launcher'} aria-expanded={open} aria-controls="onboarding-guide" onClick={() => setOpen((value) => !value)} style={launcher}>新手引导 · {completedCount}/{steps.length}</button>
     {open && <>
       <button aria-label="关闭新手引导" onClick={() => setOpen(false)} style={scrimStyle} />
-      <aside id="onboarding-guide" ref={panel} tabIndex={-1} aria-label="新手引导" style={panelStyle}>
+      <aside id="onboarding-guide" ref={panel} role="dialog" aria-modal="true" tabIndex={-1} aria-label="新手引导" style={panelStyle}>
         <div style={{ display: 'flex', alignItems: 'start', justifyContent: 'space-between', gap: 12 }}><div><b style={{ fontSize: 20 }}>{me.role === 'TEACHER' ? '老师工作指南' : '管理员工作指南'}</b><p style={{ margin: '6px 0', color: '#61707d' }}>进度会自动保存。完成对应业务操作后，再验证这一节。</p></div><button aria-label="关闭" onClick={() => setOpen(false)} style={iconButton}>×</button></div>
         <div aria-label="教程进度" style={{ height: 8, background: '#e6edf2', borderRadius: 8, margin: '12px 0 16px' }}><div style={{ width: `${completedCount / steps.length * 100}%`, height: '100%', background: '#36a66b', borderRadius: 8 }} /></div>
         <div style={{ display: 'grid', gap: 10, overflowY: 'auto', maxHeight: 'min(62vh, 560px)' }}>
