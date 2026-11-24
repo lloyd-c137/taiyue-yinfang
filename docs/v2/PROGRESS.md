@@ -8,8 +8,8 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
 - Current code HEAD: `8ccb2fc Scope idempotency records to request routes` (this document records the checkpoint).
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest functional milestone: `8ccb2fc Scope idempotency records to request routes`; local gates passed, documentation/PR update and push are in progress.
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; latest pushed HEAD was `e47f650` before this milestone. No CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, and attendance-correction concurrency evidence.
+- Latest pushed functional milestone: `8ccb2fc Scope idempotency records to request routes` (documented in `6145ad4 Record route-scoped idempotency milestone`).
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; branch is pushed and current with its remote tracking ref. No CI checks are configured/reported. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, and route-scoped idempotency evidence.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
