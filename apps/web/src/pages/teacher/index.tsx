@@ -183,15 +183,17 @@ const GRADE_KEY = 'taiyue.grade';
 const PAGE = 40;
 
 /** 挑把手：先按年级、再按分类，也可以直接搜名字 */
-function HandlePicker({ value, onChange, available, studentId, flow }: { value: string | null; onChange: (m: Model) => void; available: number; studentId: string; flow: string }) {
+function HandlePicker({ value, onChange, available, studentId, flow, practice = false }: { value: string | null; onChange: (m: Model) => void; available: number; studentId: string; flow: string; practice?: boolean }) {
   const qc = useQueryClient();
-  const models = useModels(false, studentId);
-  const wishlist = useQuery({ queryKey: ['wishlist', studentId], queryFn: () => api<{ studentId: string; available: number; items: { id: string; modelId: string; title: string; price: number; gap: number; isGoal: boolean }[] }>(`/wishlist?studentId=${encodeURIComponent(studentId)}`) });
-  const addWish = useMutation({ mutationFn: (modelId: string) => api('/wishlist', { body: { studentId, modelId } }), onSuccess: () => qc.invalidateQueries({ queryKey: ['wishlist', studentId] }) });
-  const removeWish = useMutation({ mutationFn: (id: string) => api(`/wishlist/${encodeURIComponent(id)}`, { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['wishlist', studentId] }) });
-  const setGoal = useMutation({ mutationFn: (id: string) => api(`/wishlist/${encodeURIComponent(id)}/goal`, { body: {} }), onSuccess: () => qc.invalidateQueries({ queryKey: ['wishlist', studentId] }) });
-  const clearGoal = useMutation({ mutationFn: (id: string) => api(`/wishlist/goal/${encodeURIComponent(id)}`, { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['wishlist', studentId] }) });
-  const [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>(() => (localStorage.getItem(GRADE_KEY) as any) || 'ALL');
+  const scope = practice ? 'practice' : 'live', wishlistKey = practice ? ['wishlist', 'practice', studentId] : ['wishlist', studentId];
+  const models = useModels(false, studentId, scope);
+  const wishlist = useQuery({ queryKey: wishlistKey, queryFn: () => api<{ studentId: string; available: number; items: { id: string; modelId: string; title: string; price: number; gap: number; isGoal: boolean }[] }>(`/wishlist?studentId=${encodeURIComponent(studentId)}`) });
+  const addWish = useMutation({ mutationFn: (modelId: string) => api('/wishlist', { body: { studentId, modelId } }), onSuccess: () => qc.invalidateQueries({ queryKey: wishlistKey }) });
+  const removeWish = useMutation({ mutationFn: (id: string) => api(`/wishlist/${encodeURIComponent(id)}`, { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: wishlistKey }) });
+  const setGoal = useMutation({ mutationFn: (id: string) => api(`/wishlist/${encodeURIComponent(id)}/goal`, { body: {} }), onSuccess: () => qc.invalidateQueries({ queryKey: wishlistKey }) });
+  const clearGoal = useMutation({ mutationFn: (id: string) => api(`/wishlist/goal/${encodeURIComponent(id)}`, { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: wishlistKey }) });
+  const gradeKey = practice ? `${GRADE_KEY}.practice` : GRADE_KEY;
+  const [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>(() => (localStorage.getItem(gradeKey) as any) || 'ALL');
   const [cat, setCat] = useState('全部'), [q, setQ] = useState(''), [shown, setShown] = useState(PAGE), [sort, setSort] = useState<'hot' | 'rating'>('hot');
   const all = models.data?.items ?? [];
   const inGrade = all.filter((m) => gradeMatches(m.gradeBand, grade));
@@ -205,7 +207,7 @@ function HandlePicker({ value, onChange, available, studentId, flow }: { value: 
   const goal = wishlist.data?.items.find((item) => item.isGoal);
   useEffect(() => { if (models.data) track('shop_open', ev); }, [!!models.data]);
   useEffect(() => { if (!kw) return; const t = setTimeout(() => track('shop_search', { ...ev, props: { q: kw.slice(0, 40), results: items.length } }), 800); return () => clearTimeout(t); }, [kw]);
-  const setG = (g: 'LOW' | 'HIGH' | 'ALL') => { setGrade(g); setCat('全部'); setShown(PAGE); track('shop_filter', { ...ev, props: { kind: 'grade', value: g } }); try { localStorage.setItem(GRADE_KEY, g); } catch { /* 隐私模式 */ } };
+  const setG = (g: 'LOW' | 'HIGH' | 'ALL') => { setGrade(g); setCat('全部'); setShown(PAGE); track('shop_filter', { ...ev, props: { kind: 'grade', value: g } }); try { localStorage.setItem(gradeKey, g); } catch { /* 隐私模式 */ } };
   if (models.isLoading) return <Loading />;
   if (!all.length) return <Empty text="把手库还是空的。管理员给模型补上文件后，这里就会出现" />;
   const mates = sort === 'hot' && !kw && cat === '全部' ? items.filter((m) => m.classmates > 0).length : 0;
@@ -241,7 +243,7 @@ function HandlePicker({ value, onChange, available, studentId, flow }: { value: 
           <div key={x.id} className={`pick${on ? ' on' : ''}`} role="button" tabIndex={0} aria-pressed={on} title={x.title}
             onClick={() => { onChange(x); track('model_pick', { ...ev, modelId: x.id, props: { position: i + 1, tag: st.tag, sort, price: x.price, affordable: x.price <= available, classmates: x.classmates, popular30: x.popular30 } }); }}
             onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onChange(x); } }}
-            style={{ border: `2px solid ${on ? '#7CC4EE' : '#E6E3DE'}`, borderBottomWidth: 4, background: on ? '#E0F2FD' : '#fff', padding: '10px 8px' }}>
+            style={{ borderWidth: '2px 2px 4px', borderStyle: 'solid', borderColor: on ? '#7CC4EE' : '#E6E3DE', background: on ? '#E0F2FD' : '#fff', padding: '10px 8px' }}>
             <span style={{ position: 'relative', width: '100%' }}>
               <HandleImg coverKey={x.coverKey} title={short} />
               {(() => { const favorite = wishByModel.get(x.id); return <button type="button" className="pill p-sky" aria-pressed={!!favorite} aria-label={favorite ? `取消收藏${short}` : `收藏${short}`} disabled={wishlist.isError || addWish.isPending || removeWish.isPending}
@@ -263,15 +265,20 @@ type BaseChoice = { kind: 'none' } | { kind: 'old'; id: string } | { kind: 'new'
 export function TeacherPrint() {
   const nav = useNavigate();
   const qc = useQueryClient();
+  const practice = inPracticeMode(), scope = practice ? 'practice' : 'live';
   const [flow] = useState(newFlowId);
   const [stuId, setStuId] = useState<string | null>(null);
-  const models = useModels(false, stuId);
-  const fonts = useFonts();
+  const models = useModels(false, stuId, scope);
+  const fonts = useFonts(scope);
   const [step, setStep] = useState(0), [stu, setStu] = useState<Student | null>(null), [handle, setHandle] = useState<string | null>(null), [base, setBase] = useState<BaseChoice>(null);
   const [text, setText] = useState(''), [styleId, setStyleId] = useState<string | null>(null), [design, setDesign] = useState<string | null>(null);
   const [hc, setHc] = useState('orange'), [bc, setBc] = useState('red'), [qty, setQty] = useState(1), [err, setErr] = useState<string | null>(null), [done, setDone] = useState<string | null>(null);
-  const designs = useQuery({ queryKey: ['designs', stu?.id], queryFn: () => api<{ items: { id: string; name: string; design: SealDesign }[] }>(`/designs?studentId=${stu!.id}`), enabled: !!stu });
-  const quote = useQuery({ queryKey: ['quote', stu?.id, handle, design, qty], queryFn: () => api<any>('/quotes', { body: { studentId: stu!.id, handleModelId: handle, baseDesignId: design, quantity: qty }, idem: false }), enabled: step === 3 && !!stu && !!handle });
+  const designsKey = practice ? ['designs', 'practice', stu?.id] : ['designs', stu?.id];
+  const quoteKey = practice ? ['quote', 'practice', stu?.id, handle, design, qty] : ['quote', stu?.id, handle, design, qty];
+  const studentsKey = practice ? ['students', 'practice'] : ['students'];
+  const modelsKey = practice ? ['models', 'practice'] : ['models'];
+  const designs = useQuery({ queryKey: designsKey, queryFn: () => api<{ items: { id: string; name: string; design: SealDesign }[] }>(`/designs?studentId=${stu!.id}`), enabled: !!stu });
+  const quote = useQuery({ queryKey: quoteKey, queryFn: () => api<any>('/quotes', { body: { studentId: stu!.id, handleModelId: handle, baseDesignId: design, quantity: qty }, idem: false }), enabled: step === 3 && !!stu && !!handle });
   const textOk = [...text].length >= 1 && [...text].length <= 4 && /^[㐀-鿿豈-﫿]+$/.test(text);
   const saveDesign = useMutation({
     mutationFn: async () => {
@@ -282,12 +289,12 @@ export function TeacherPrint() {
       const v = validateDesign(d); if (v) throw new ApiErr(0, 'BAD', v);
       return api<{ id: string }>('/designs', { body: { studentId: stu!.id, name: text, design: d } });
     },
-    onSuccess: (r) => { setDesign(r.id); qc.invalidateQueries({ queryKey: ['designs', stu?.id] }); setStep(3); },
+    onSuccess: (r) => { setDesign(r.id); qc.invalidateQueries({ queryKey: designsKey }); setStep(3); },
     onError: (e: any) => setErr(e.message),
   });
   const submit = useMutation({
     mutationFn: () => api<{ id: string }>('/tasks', { body: { studentId: stu!.id, handleModelId: handle, handleColor: hc, baseDesignId: design, baseColor: design ? bc : null, quantity: qty, expectedTotal: quote.data.total } }),
-    onSuccess: (r) => { setDone(r.id); track('redeem_submit', { sessionId: flow, modelId: handle ?? undefined, props: { total: quote.data.total, withBase: !!design, qty } }); qc.invalidateQueries({ queryKey: ['students'] }); qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['models'] }); },
+    onSuccess: (r) => { setDone(r.id); track('redeem_submit', { sessionId: flow, modelId: handle ?? undefined, props: { total: quote.data.total, withBase: !!design, qty } }); qc.invalidateQueries({ queryKey: studentsKey }); qc.invalidateQueries({ queryKey: modelsKey }); if (!practice) qc.invalidateQueries({ queryKey: ['tasks'] }); if (stu) qc.invalidateQueries({ queryKey: ['wishlist', ...(practice ? ['practice'] : []), stu.id] }); },
     onError: (e: any) => { setErr(e.message); track('redeem_fail', { sessionId: flow, modelId: handle ?? undefined, props: { code: e.code ?? 'ERROR' } }); quote.refetch(); },
   });
   const m = models.data?.items.find((x) => x.id === handle);
@@ -307,14 +314,16 @@ export function TeacherPrint() {
     setStep(step + 1);
   };
   const canNext = (step === 0 && !!stu) || (step === 1 && !!handle) || (step === 2 && !!base && (base.kind !== 'new' || (textOk && !!styleId)));
+  const restart = () => { setDone(null); setErr(null); setStep(0); setStu(null); setStuId(null); setHandle(null); setBase(null); setText(''); setStyleId(null); setDesign(null); setQty(1); qc.invalidateQueries({ queryKey: studentsKey }); };
   return (
     <div className="ty phone">
       <Topbar title="帮学生兑换" onBack={() => { track('flow_back', { sessionId: flow, props: { fromStep: step } }); if (step) setStep(step - 1); else nav('/t'); }} />
       <main className="page" style={{ gap: 14 }}>
+        {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构兑换</b><p className="note" style={{ margin: 0 }}>学生、作品、印章和积分都是演示数据。提交只模拟积分预留，不创建真实订单、打印任务或经营记录；刷新页面会重置。</p><Link to="/t" className="note">退出练习</Link></section>}
         <Steps names={['学生', '把手', '底座', '确认']} cur={step} />
         {stu && step > 0 && <div className="card row" style={{ padding: '12px 14px' }}><Avatar name={stu.name} s={44} /><b style={{ flex: 1, fontSize: 17 }}>{stu.name}</b><span className="note">有 {stu.available} 分</span></div>}
-        {step === 0 && <StudentPicker single selected={stu ? [stu.id] : []} onToggle={(s) => { setStu(s); setStuId(s.id); setBase(null); setDesign(null); setText(''); }} />}
-        {step === 1 && stu && <HandlePicker value={handle} onChange={(x) => setHandle(x.id)} available={stu.available} studentId={stu.id} flow={flow} />}
+        {step === 0 && <StudentPicker practice={practice} single selected={stu ? [stu.id] : []} onToggle={(s) => { setStu(s); setStuId(s.id); setBase(null); setDesign(null); setText(''); }} />}
+        {step === 1 && stu && <HandlePicker practice={practice} value={handle} onChange={(x) => setHandle(x.id)} available={stu.available} studentId={stu.id} flow={flow} />}
         {step === 2 && <div className="col">
           <b className="big">要不要配一个印章底座？</b>
           <button className={`choice${base?.kind === 'none' ? ' on' : ''}`} aria-pressed={base?.kind === 'none'} onClick={() => setBase({ kind: 'none' })}>不要底座，只打把手</button>
@@ -350,7 +359,7 @@ export function TeacherPrint() {
           : <button className="btn btn-g" style={{ width: '100%' }} disabled={!quote.data || !quote.data.enough || submit.isPending} onClick={() => submit.mutate()}>
             {!quote.data ? '正在算分…' : !quote.data.enough ? `${stu?.name}还差 ${quote.data.total - quote.data.available} 分` : submit.isPending ? '正在提交…' : `用${stu?.name}的 ${quote.data.total} 分兑换`}</button>}
       </div>
-      {done && <><Confetti /><Feedback ok title="兑换好了，已经排队" sub={`${stu?.name}的${m ? shortTitle(m.title) : ''}`} button="看进度" onClose={() => nav(`/t/tasks/${done}`)} /></>}
+      {done && <><Confetti /><Feedback ok title={practice ? '练习完成' : '兑换好了，已经排队'} sub={practice ? `模拟预留 ${quote.data?.total ?? 0} 分；未创建真实订单或打印任务。` : `${stu?.name}的${m ? shortTitle(m.title) : ''}`} button={practice ? '再练一次' : '看进度'} onClose={practice ? restart : () => nav(`/t/tasks/${done}`)} /></>}
       {err && <Feedback ok={false} title="没成功" sub={err} button="知道了" onClose={() => setErr(null)} />}
     </div>
   );

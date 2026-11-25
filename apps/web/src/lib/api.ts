@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import i18n from '../i18n';
-import { basePointsFor, DEFAULT_RULE, handlePointsFor, onboardingStepsForOperation, OnboardingRole, PricingRule, PricingSaveReq, ModelPatchReq } from '@taiyue/shared';
+import { basePointsFor, buildDesign, DEFAULT_RULE, DesignSaveReq, handlePointsFor, ModelPatchReq, onboardingStepsForOperation, OnboardingRole, PricingRule, PricingSaveReq, quote as priceQuote, SEAL_STYLES, TaskCreateReq, validateDesign } from '@taiyue/shared';
 
 let apiActorRole: OnboardingRole | null = null;
 export const setApiActorRole = (role: OnboardingRole | null) => { apiActorRole = role; };
@@ -45,6 +45,7 @@ let practiceProfileDetails: { grade: string | null; guardianName: string | null;
 const practiceProfileTeacherId = 'practice-profile-teacher';
 const practicePickups = { items: [] as any[] };
 const practiceCatalog = { items: [] as any[] };
+const practiceRedemption = { students: [] as any[], models: [] as any[], fonts: [] as any[], designs: [] as any[], wishes: [] as any[], orders: [] as any[] };
 let practicePricingRule: PricingRule = structuredClone(DEFAULT_RULE);
 let practicePricingVersion = 1;
 const practicePoints = {
@@ -116,6 +117,25 @@ export function resetPracticePricing() {
     { id: 'practice-model-ready', title: '待上架练习模型', category: '动物', coverKey: null, price: 30, estGrams: 10, estSeconds: 1800, status: 'READY', gradeBand: 'BOTH', sourceUrl: null, sourceAuthor: '虚构作者', sourceRating: null, sourceRank: null, licenseNote: '仅练习示例', invalidReason: null, customPrice: false, points: null, autoList: false, popular30: 0, classmates: 0, mine: 0, hotRank: null },
   ];
 }
+export function resetPracticeRedemption() {
+  practiceRedemption.students = [
+    { id: 'practice-redeem-student-1', name: '练习学员 · 林小悦', login: 'practice-redeem-1', py: 'lxy', available: 80, classes: '兑换练习班' },
+    { id: 'practice-redeem-student-2', name: '练习学员 · 陈星', login: 'practice-redeem-2', py: 'cx', available: 24, classes: '兑换练习班' },
+  ];
+  practiceRedemption.models = [
+    { id: 'practice-redeem-model-1', title: '练习山水章', category: '动物', coverKey: null, estGrams: 10, estSeconds: 1800, status: 'LISTED', gradeBand: 'BOTH', sourceUrl: null, sourceAuthor: '虚构作者', sourceRating: null, sourceRank: 1, licenseNote: '仅供练习', invalidReason: null, customPrice: false, points: null, autoList: false, popular30: 0, classmates: 0, mine: 0, hotRank: null },
+    { id: 'practice-redeem-model-2', title: '练习星球章', category: '交通和太空', coverKey: null, estGrams: 16, estSeconds: 2400, status: 'LISTED', gradeBand: 'BOTH', sourceUrl: null, sourceAuthor: '虚构作者', sourceRating: null, sourceRank: 2, licenseNote: '仅供练习', invalidReason: null, customPrice: true, points: 46, autoList: false, popular30: 0, classmates: 0, mine: 0, hotRank: null },
+  ].map((model) => ({ ...model, price: handlePointsFor(DEFAULT_RULE, model.estGrams, 'PLA', model.points) }));
+  practiceRedemption.fonts = [
+    { id: 'practice-font-seal', name: '练习篆体', styleTag: '篆' },
+    { id: 'practice-font-kai', name: '练习楷体', styleTag: '楷' },
+    { id: 'practice-font-li', name: '练习隶书', styleTag: '隶' },
+    { id: 'practice-font-song', name: '练习宋体', styleTag: '宋' },
+  ];
+  practiceRedemption.designs = [{ id: 'practice-redeem-design-1', studentId: practiceRedemption.students[0].id, name: '小悦', design: buildDesign('小悦', SEAL_STYLES[1], 'practice-font-kai'), updatedAt: new Date().toISOString() }];
+  practiceRedemption.wishes = [{ id: 'practice-redeem-wish-1', studentId: practiceRedemption.students[0].id, modelId: 'practice-redeem-model-2', isGoal: true }];
+  practiceRedemption.orders = [];
+}
 function practicePricingExamples(rule: PricingRule) {
   const models = practiceCatalog.items.filter((model) => model.status === 'LISTED').map((model) => ({ title: model.title, est_grams: model.estGrams, points: model.points }));
   return {
@@ -134,6 +154,7 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   const followupsPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/followups';
   const pickupPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/delivery';
   const pricingPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/catalog';
+  const redemptionPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/teacher/redemption';
   const attendance = path.match(/^\/teacher\/sessions\/([^/]+)\/attendance$/);
   const practiceProfile = route.match(/^\/admin\/courses\/students\/([^/]+)$/);
   const practiceAccount = route.match(/^\/admin\/accounts\/([^/]+)$/);
@@ -146,6 +167,93 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   const practiceProfileTimeline = route.match(/^\/admin\/profiles\/students\/([^/]+)\/timeline$/);
   const practiceDynamicProfile = route.match(/^\/admin\/profiles\/students\/([^/]+)$/);
   const practiceProfileDetailsRoute = route.match(/^\/admin\/profiles\/students\/([^/]+)\/details$/);
+  if (redemptionPractice && method === 'GET' && route === '/classes') return { items: [{ id: 'practice-redeem-class', name: '兑换练习班', students: practiceRedemption.students.length }] };
+  if (redemptionPractice && method === 'GET' && route === '/students') {
+    const params = new URLSearchParams(path.split('?')[1] ?? ''), q = (params.get('q') ?? '').trim().toLowerCase(), classId = params.get('classId');
+    const items = classId && classId !== 'practice-redeem-class' ? [] : practiceRedemption.students.filter((student) => !q || `${student.name} ${student.login} ${student.py}`.toLowerCase().includes(q));
+    return { items: structuredClone(items) };
+  }
+  if (redemptionPractice && method === 'GET' && route === '/models') return { items: structuredClone(practiceRedemption.models.filter((model) => model.status === 'LISTED')) };
+  if (redemptionPractice && method === 'GET' && route === '/fonts') return { items: structuredClone(practiceRedemption.fonts) };
+  if (redemptionPractice && method === 'GET' && route === '/designs') {
+    const studentId = new URLSearchParams(path.split('?')[1] ?? '').get('studentId');
+    if (!studentId || !practiceRedemption.students.some((student) => student.id === studentId)) throw new ApiErr(400, 'PRACTICE_INVALID', '请选择练习学生。');
+    return { items: structuredClone(practiceRedemption.designs.filter((design) => design.studentId === studentId)) };
+  }
+  if (redemptionPractice && method === 'POST' && route === '/designs') {
+    const parsed = DesignSaveReq.safeParse(body);
+    if (!parsed.success || !practiceRedemption.students.some((student) => student.id === parsed.data?.studentId)) throw new ApiErr(400, 'PRACTICE_INVALID', '请检查练习学生和印章设计。');
+    const designError = validateDesign(parsed.data.design);
+    if (designError) throw new ApiErr(422, 'PRACTICE_INVALID', designError);
+    if (parsed.data.design.layers.some((layer) => !practiceRedemption.fonts.some((font) => font.id === layer.font_id))) throw new ApiErr(422, 'PRACTICE_INVALID', '练习字体不可用，请重新选择样式。');
+    const design = { id: practiceId(), studentId: parsed.data.studentId, name: parsed.data.name, design: parsed.data.design, updatedAt: new Date().toISOString() };
+    practiceRedemption.designs.unshift(design);
+    return { id: design.id, practiceOnly: true };
+  }
+  const practiceDesignDelete = redemptionPractice && route.match(/^\/designs\/([^/]+)$/);
+  if (practiceDesignDelete && method === 'DELETE') {
+    practiceRedemption.designs = practiceRedemption.designs.filter((design) => design.id !== practiceDesignDelete[1]);
+    return { ok: true, practiceOnly: true };
+  }
+  if (redemptionPractice && method === 'GET' && route === '/wishlist') {
+    const studentId = new URLSearchParams(path.split('?')[1] ?? '').get('studentId'), student = practiceRedemption.students.find((item) => item.id === studentId);
+    if (!student) throw new ApiErr(400, 'PRACTICE_INVALID', '请选择练习学生。');
+    return { studentId, available: student.available, items: practiceRedemption.wishes.filter((wish) => wish.studentId === studentId).map((wish) => {
+      const model = practiceRedemption.models.find((item) => item.id === wish.modelId)!;
+      return { id: wish.id, modelId: model.id, title: model.title, price: model.price, gap: Math.max(0, model.price - student.available), isGoal: wish.isGoal };
+    }) };
+  }
+  if (redemptionPractice && method === 'POST' && route === '/wishlist') {
+    const input = body as { studentId?: string; modelId?: string } | undefined, student = practiceRedemption.students.find((item) => item.id === input?.studentId), model = practiceRedemption.models.find((item) => item.id === input?.modelId && item.status === 'LISTED');
+    if (!student || !model) throw new ApiErr(400, 'MODEL_UNAVAILABLE', '这个练习作品当前不能收藏。');
+    const existing = practiceRedemption.wishes.find((wish) => wish.studentId === student.id && wish.modelId === model.id);
+    if (existing) return { id: existing.id, duplicate: true, practiceOnly: true };
+    const wish = { id: practiceId(), studentId: student.id, modelId: model.id, isGoal: false };
+    practiceRedemption.wishes.push(wish);
+    return { id: wish.id, duplicate: false, practiceOnly: true };
+  }
+  const practiceGoalClear = redemptionPractice && route.match(/^\/wishlist\/goal\/([^/]+)$/);
+  if (practiceGoalClear && method === 'DELETE') {
+    for (const wish of practiceRedemption.wishes) if (wish.studentId === practiceGoalClear[1]) wish.isGoal = false;
+    return { ok: true, changed: true, practiceOnly: true };
+  }
+  const practiceWishGoal = redemptionPractice && route.match(/^\/wishlist\/([^/]+)\/goal$/);
+  if (practiceWishGoal && method === 'POST') {
+    const goal = practiceRedemption.wishes.find((wish) => wish.id === practiceWishGoal[1]);
+    if (!goal) throw new ApiErr(400, 'WISHLIST_NOT_FOUND', '先把练习作品加入心愿。');
+    for (const wish of practiceRedemption.wishes) if (wish.studentId === goal.studentId) wish.isGoal = wish.id === goal.id;
+    return { id: goal.id, changed: true, practiceOnly: true };
+  }
+  const practiceWishDelete = redemptionPractice && route.match(/^\/wishlist\/([^/]+)$/);
+  if (practiceWishDelete && method === 'DELETE') {
+    practiceRedemption.wishes = practiceRedemption.wishes.filter((wish) => wish.id !== practiceWishDelete[1]);
+    return { ok: true, practiceOnly: true };
+  }
+  if (redemptionPractice && method === 'POST' && route === '/quotes') {
+    const input = body as { studentId?: string; handleModelId?: string; baseDesignId?: string | null; quantity?: number } | undefined;
+    const student = practiceRedemption.students.find((item) => item.id === input?.studentId), model = practiceRedemption.models.find((item) => item.id === input?.handleModelId && item.status === 'LISTED');
+    const design = input?.baseDesignId ? practiceRedemption.designs.find((item) => item.id === input.baseDesignId && item.studentId === input.studentId) : null;
+    if (!student || !model || (input?.baseDesignId && !design)) throw new ApiErr(400, 'PRACTICE_INVALID', '请重新选择练习学生、把手或底座。');
+    const quantity = Math.max(1, Math.min(8, Math.round(Number(input?.quantity) || 1)));
+    const basePoints = design ? basePointsFor(DEFAULT_RULE, { widthMm: design.design.width, heightMm: design.design.height, baseMm: design.design.base, reliefMm: design.design.relief }) : null;
+    const total = priceQuote(model.price, basePoints, quantity);
+    return { ...total, available: student.available, after: student.available - total.total, enough: student.available >= total.total, practiceOnly: true };
+  }
+  if (redemptionPractice && method === 'POST' && route === '/tasks') {
+    const parsed = TaskCreateReq.safeParse(body);
+    if (!parsed.success) throw new ApiErr(400, 'PRACTICE_INVALID', '请检查练习兑换信息。');
+    const input = parsed.data, student = practiceRedemption.students.find((item) => item.id === input.studentId), model = practiceRedemption.models.find((item) => item.id === input.handleModelId && item.status === 'LISTED');
+    const design = input.baseDesignId ? practiceRedemption.designs.find((item) => item.id === input.baseDesignId && item.studentId === input.studentId) : null;
+    if (!student || !model || (input.baseDesignId && !design)) throw new ApiErr(400, 'PRACTICE_INVALID', '请重新选择练习学生、把手或底座。');
+    const basePoints = design ? basePointsFor(DEFAULT_RULE, { widthMm: design.design.width, heightMm: design.design.height, baseMm: design.design.base, reliefMm: design.design.relief }) : null;
+    const total = priceQuote(model.price, basePoints, input.quantity).total;
+    if (input.expectedTotal !== total) throw new ApiErr(409, 'PRICE_CHANGED', `价格刚刚变了，现在需要 ${total} 分。`);
+    if (student.available < total) throw new ApiErr(409, 'INSUFFICIENT_POINTS', `练习积分不够，需要 ${total} 分。`);
+    student.available -= total;
+    const order = { id: practiceId(), studentId: student.id, modelId: model.id, designId: input.baseDesignId ?? null, total, quantity: input.quantity, createdAt: new Date().toISOString() };
+    practiceRedemption.orders.unshift(order);
+    return { id: order.id, status: 'QUEUED', total, practiceOnly: true };
+  }
   if (method === 'GET' && practiceDynamicProfile?.[1] === practiceProfileStudentId) {
     const now = Date.now(), at = (daysAgo: number) => new Date(now - daysAgo * 86400_000).toISOString();
     return structuredClone({
