@@ -213,13 +213,32 @@ function ClassesData() {
 }
 
 function StudentTimeline({ id, onClose }: { id: string; onClose: () => void }) {
+  const qc = useQueryClient();
   const q = useQuery({ queryKey: ['profile-student', id], queryFn: () => api<any>(`/admin/profiles/students/${id}`) });
   const [timelineOffset, setTimelineOffset] = useState(0);
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [detailsError, setDetailsError] = useState('');
+  const [details, setDetails] = useState({ grade: '', guardianName: '', guardianPhone: '', reason: '信息核对' });
+  const saveDetails = useMutation({
+    mutationFn: () => api(`/admin/profiles/students/${id}/details`, { method: 'PATCH', body: {
+      grade: details.grade.trim() || null, guardianName: details.guardianName.trim() || null,
+      guardianPhone: details.guardianPhone.trim() || null, reason: details.reason,
+    } }),
+    onSuccess: () => { setEditingDetails(false); setDetailsError(''); qc.invalidateQueries({ queryKey: ['profile-student', id] }); },
+    onError: (error: any) => setDetailsError(error.message || '资料保存失败，请重试。'),
+  });
   const timeline = useQuery({ queryKey: ['profile-student-timeline', id, timelineOffset], queryFn: () => api<any>(`/admin/profiles/students/${id}/timeline?limit=50&offset=${timelineOffset}`) });
   const attendanceLabel: Record<string, string> = { UNCONFIRMED: '待确认', PRESENT: '到课', EXCUSED: '请假', ABSENT: '缺课', MAKEUP: '补课', CANCELLED: '取消' };
   return <Modal label="学生动态档案" onClose={onClose}>
     {q.isLoading ? <Loading /> : q.isError ? <div className="card" role="alert" style={{ padding: 16, color: '#B42A22' }}>学生档案暂时无法读取，请稍后重试。</div> : q.data ? <>
       <h2 style={{ fontSize: 24, fontWeight: 900 }}>{q.data.student.name}<span className="note" style={{ fontSize: 15, marginLeft: 8 }}>{q.data.student.login} · {q.data.classes.map((c: any) => c.name).join('、') || '未加入班级'}</span></h2>
+      <section className="card col" style={{ padding: 14, gap: 10, margin: '10px 0' }}>
+        <div className="spread" style={{ flexWrap: 'wrap' }}><b className="big">基础资料</b><button className="btn btn-w btn-sm" onClick={() => { setDetails({ grade: q.data.student.grade ?? '', guardianName: q.data.student.guardianName ?? '', guardianPhone: q.data.student.guardianPhone ?? '', reason: '信息核对' }); setDetailsError(''); setEditingDetails(!editingDetails); }}>编辑基础资料</button></div>
+        {!editingDetails ? <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}><span className="pill p-gray">年级：{q.data.student.grade || '未记录'}</span><span className="pill p-gray">监护人：{q.data.student.guardianName || '未记录'}</span><span className="pill p-gray">联系电话：{q.data.student.guardianPhone || '未记录'}</span></div> : <form className="col" style={{ gap: 10 }} onSubmit={(event) => { event.preventDefault(); saveDetails.mutate(); }}>
+          <div className="row" style={{ flexWrap: 'wrap', alignItems: 'end' }}><label className="col" style={{ gap: 4, flex: '1 1 130px' }}>年级<input className="input" maxLength={20} value={details.grade} onChange={(event) => setDetails({ ...details, grade: event.target.value })} /></label><label className="col" style={{ gap: 4, flex: '1 1 180px' }}>监护人姓名<input className="input" maxLength={60} value={details.guardianName} onChange={(event) => setDetails({ ...details, guardianName: event.target.value })} /></label><label className="col" style={{ gap: 4, flex: '1 1 180px' }}>监护人电话<input className="input" type="tel" maxLength={40} value={details.guardianPhone} onChange={(event) => setDetails({ ...details, guardianPhone: event.target.value })} /></label><label className="col" style={{ gap: 4 }}>修改原因<select className="input" value={details.reason} onChange={(event) => setDetails({ ...details, reason: event.target.value })}>{['信息核对', '年级更新', '联系信息更正', '隐私删除', '其他'].map((reason) => <option key={reason}>{reason}</option>)}</select></label></div>
+          <p className="note">清空监护人电话会删除已保存的号码。现有资料未记录的字段不会自动补造。</p>{detailsError && <p className="err" role="alert">{detailsError}</p>}<div className="row"><button className="btn btn-r btn-sm" type="submit" disabled={saveDetails.isPending}>{saveDetails.isPending ? '保存中…' : '保存资料'}</button><button className="btn btn-w btn-sm" type="button" onClick={() => setEditingDetails(false)}>取消</button></div>
+        </form>}
+      </section>
       <div className="row" style={{ flexWrap: 'wrap', gap: 8, margin: '12px 0' }}><span className="pill p-sky">近 7 天到课 {q.data.attendanceSummary.last7Days}</span><span className="pill p-sky">近 30 天到课 {q.data.attendanceSummary.last30Days}</span><span className="pill p-bam">课时余额 {q.data.packages.reduce((n: number, p: any) => n + p.balance, 0)}</span><span className="pill p-bam">可用积分 {q.data.points.available}</span>{q.data.attendanceSummary.nextSession && <span className="pill p-green">下次上课 {fmtTime(q.data.attendanceSummary.nextSession.startsAt)}</span>}</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 16, maxHeight: '62vh', overflowY: 'auto', paddingRight: 4 }}>
         <section className="col" style={{ gap: 8 }}><b className="big">报名与课包</b>{q.data.packages.map((p: any) => <div key={p.id} className="card col" style={{ padding: '10px 12px', gap: 3 }}><div className="spread"><b>{p.name}</b><span className="pill p-sky">{p.status}</span></div><span className="note">剩余 {p.balance} 节 · 购买 {p.purchasedCredits} 节 · 赠送 {p.giftedCredits} 节</span><span className="note">{p.paidAmountCents == null ? '未记录付款金额' : `实付 ${(p.paidAmountCents / 100).toFixed(2)} 元`} · 有效期至 {p.expiresAt ? fmtTime(p.expiresAt) : '未设置'}</span></div>)}{!q.data.packages.length && <p className="note">未记录课包</p>}{q.data.enrollments.map((e: any) => <div key={e.id} className="note">报名 · {e.courseType} · {fmtTime(e.enrolledAt)}{e.note ? ` · ${e.note}` : ''}</div>)}</section>

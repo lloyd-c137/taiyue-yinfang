@@ -42,3 +42,9 @@ if [[ "$ready" -ne 1 ]]; then
 fi
 
 python3 "$repo_dir/scripts/test-v2-course-flow.py" --base-url "http://127.0.0.1:$api_port/api/v1"
+profile_cipher_check="$(pnpm exec wrangler d1 execute DB --local --persist-to "$state_dir" --command "SELECT CASE WHEN guardian_phone_enc LIKE 'v1.%' AND instr(guardian_phone_enc,'13800000000')=0 THEN 'PASS' ELSE 'FAIL' END AS result FROM student_profile_details WHERE guardian_name='集成监护人';")"
+if ! grep -q 'PASS' <<<"$profile_cipher_check"; then
+  echo "Student guardian phone encryption check failed" >&2
+  exit 1
+fi
+echo "PASS student guardian phone encrypted at rest"

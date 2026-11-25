@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
-import { Actor, Env, all, one, boundedListLimit, notFound } from '../lib/core';
+import { z } from 'zod';
+import { Actor, Env, all, one, boundedListLimit, notFound, now, auditStmt, bad } from '../lib/core';
 import { requireAuth, requireRole } from '../lib/auth';
+import { decrypt, encrypt } from '../lib/crypto';
 import { itemLabel, TaskRow } from '../services/tasks';
 import { currentStoreClasses, membershipHistory, teacherPointHistory } from '../services/profile';
 
@@ -44,6 +46,43 @@ export function buildStudentTimelineQuery(storeId: string, studentId: string, li
   };
 }
 
+const studentDetailsInput = z.object({
+  grade: z.string().trim().max(20).nullable().optional(),
+  guardianName: z.string().trim().max(60).nullable().optional(),
+  guardianPhone: z.string().trim().max(40).nullable().optional(),
+  reason: z.enum(['信息核对', '年级更新', '联系信息更正', '隐私删除', '其他']),
+}).strict();
+
+profiles.patch('/students/:id/details', async (c) => {
+  const actor = c.get('actor'), db = c.env.DB, studentId = c.req.param('id');
+  const body = studentDetailsInput.parse(await c.req.json());
+  const student = await one<{ id: string }>(db, "SELECT id FROM users WHERE id=? AND store_id=? AND role='STUDENT'", studentId, actor.storeId);
+  if (!student) throw notFound('找不到这个学生');
+  const clean = (value: string | null | undefined) => value === undefined ? undefined : value?.trim() || null;
+  const fields: Record<string, { column: string; value: string | null }> = {};
+  if (body.grade !== undefined) fields.grade = { column: 'grade_label', value: clean(body.grade) ?? null };
+  if (body.guardianName !== undefined) fields.guardianName = { column: 'guardian_name', value: clean(body.guardianName) ?? null };
+  if (body.guardianPhone !== undefined) {
+    const phone = clean(body.guardianPhone);
+    fields.guardianPhone = { column: 'guardian_phone_enc', value: phone ? await encrypt(c.env.DATA_KEY, phone) : null };
+  }
+  const changes = Object.entries(fields);
+  if (!changes.length) throw bad('至少修改一项资料');
+  const columns = changes.map(([, field]) => field.column);
+  const timestamp = now();
+  await db.batch([
+    db.prepare(`INSERT INTO student_profile_details(student_id,store_id,${columns.join(',')},updated_by,created_at,updated_at)
+      SELECT ?,?,${columns.map(() => '?').join(',')},?,?,? WHERE EXISTS(SELECT 1 FROM users WHERE id=? AND store_id=? AND role='STUDENT')
+      ON CONFLICT(student_id) DO UPDATE SET ${columns.map((column) => `${column}=excluded.${column}`).join(',')},updated_by=excluded.updated_by,updated_at=excluded.updated_at`)
+      .bind(studentId, actor.storeId, ...changes.map(([, field]) => field.value), actor.id, timestamp, timestamp, studentId, actor.storeId),
+    auditStmt(db, actor.id, 'student.profile_details.update', 'student', studentId, {
+      fields: changes.map(([name]) => name),
+      reason: body.reason,
+    }),
+  ]);
+  return c.json({ ok: true, updatedAt: timestamp });
+});
+
 profiles.get('/students/:id/timeline', async (c) => {
   const actor = c.get('actor'), db = c.env.DB, studentId = c.req.param('id');
   if (!await one(db, "SELECT id FROM users WHERE id=? AND store_id=? AND role='STUDENT'", studentId, actor.storeId)) throw notFound('找不到这个学生');
@@ -65,7 +104,7 @@ profiles.get('/students/:id', async (c) => {
     FROM users WHERE id=? AND store_id=? AND role='STUDENT'`, studentId, actor.storeId);
   if (!student) return c.json({ code: 'NOT_FOUND', message: '找不到这个学生' }, 404);
   const nowAt = new Date().toISOString(), past7 = new Date(Date.now() - 7 * 86400_000).toISOString(), past30 = new Date(Date.now() - 30 * 86400_000).toISOString(), past90 = new Date(Date.now() - 90 * 86400_000).toISOString();
-  const [classes, memberships, enrollments, packages, creditLedger, attendance, points, orders, wallet, wishlist] = await Promise.all([
+  const [classes, memberships, enrollments, packages, creditLedger, attendance, points, orders, wallet, wishlist, details] = await Promise.all([
     currentStoreClasses(db, actor.storeId, studentId, 'STUDENT'),
     membershipHistory(db, actor.storeId, studentId),
     all<any>(db, `SELECT id,course_type AS courseType,enrolled_at AS enrolledAt,status,note FROM enrollments WHERE store_id=? AND student_id=? ORDER BY enrolled_at DESC LIMIT 100`, actor.storeId, studentId),
@@ -89,7 +128,12 @@ profiles.get('/students/:id', async (c) => {
     all<any>(db, `SELECT w.id,w.model_id AS modelId,m.title,m.status AS modelStatus,w.is_goal AS isGoal,w.created_at AS selectedAt
       FROM student_wishlists w JOIN models m ON m.id=w.model_id WHERE w.store_id=? AND w.student_id=? AND w.status='ACTIVE'
       ORDER BY w.is_goal DESC,w.updated_at DESC LIMIT 100`, actor.storeId, studentId),
+    one<any>(db, 'SELECT grade_label AS grade,guardian_name AS guardianName,guardian_phone_enc AS guardianPhoneEnc,updated_at AS detailsUpdatedAt FROM student_profile_details WHERE student_id=? AND store_id=?', studentId, actor.storeId),
   ]);
+  student.grade = details?.grade ?? null;
+  student.guardianName = details?.guardianName ?? null;
+  student.guardianPhone = details?.guardianPhoneEnc ? await decrypt(c.env.DATA_KEY, details.guardianPhoneEnc) : null;
+  student.detailsUpdatedAt = details?.detailsUpdatedAt ?? null;
   const sessions = attendance.filter((x) => x.sessionStatus === 'COMPLETED');
   const counted = sessions.filter((x) => ['PRESENT', 'MAKEUP', 'EXCUSED', 'ABSENT'].includes(x.status));
   const attendanceSummary = {

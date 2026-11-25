@@ -284,6 +284,24 @@ next_class, _ = ok('POST', '/admin/classes', {'name': '换班后集成班'}, adm
 ok('PATCH', f"/admin/accounts/{student['id']}", {'classIds': [next_class['id']]}, admin)
 ok('PATCH', f"/admin/accounts/{teacher['id']}", {'classIds': [next_class['id']]}, admin)
 student_record, _ = ok('GET', f"/admin/profiles/students/{student['id']}", token=admin)
+details_status, _, _, _ = call('PATCH', f"/admin/profiles/students/{student['id']}/details", {
+    'grade': '小学三年级', 'guardianName': '集成监护人', 'guardianPhone': '13800000000', 'reason': '信息核对'
+}, token=admin)
+partial_details_status, _, _, _ = call('PATCH', f"/admin/profiles/students/{student['id']}/details", {
+    'grade': '小学四年级', 'reason': '年级更新'
+}, token=admin)
+details_record, _ = ok('GET', f"/admin/profiles/students/{student['id']}", token=admin)
+teacher_details_status, _, _, _ = call('PATCH', f"/admin/profiles/students/{student['id']}/details", {
+    'grade': '越权更新', 'reason': '信息核对'
+}, token=teacher_token)
+check(details_status == 200 and partial_details_status == 200 and details_record['student']['grade'] == '小学四年级' and
+      details_record['student']['guardianName'] == '集成监护人' and details_record['student']['guardianPhone'] == '13800000000' and
+      details_record['student']['detailsUpdatedAt'] and teacher_details_status == 403,
+      'administrator can partially update student details without overwriting other fields while teacher writes are denied')
+details_audit, _ = ok('GET', '/admin/audit', token=admin)
+detail_audits = [item for item in details_audit['items'] if item['action'] == 'student.profile_details.update' and item['entityId'] == student['id']]
+check(bool(detail_audits) and '13800000000' not in json.dumps(detail_audits) and '集成监护人' not in json.dumps(detail_audits),
+      'student detail audit records changed field names without personal values')
 teacher_record, _ = ok('GET', f"/admin/profiles/teachers/{teacher['id']}", token=admin)
 timeline_page_1, _ = ok('GET', f"/admin/profiles/students/{student['id']}/timeline?limit=5&offset=0", token=admin)
 timeline_page_2, _ = ok('GET', f"/admin/profiles/students/{student['id']}/timeline?limit=5&offset=5", token=admin)
