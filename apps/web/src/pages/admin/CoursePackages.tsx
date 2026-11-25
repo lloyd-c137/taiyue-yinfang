@@ -53,11 +53,11 @@ export function CoursePackages() {
   return <div className="col" style={{ gap: 18 }} data-tour="admin-packages">
     {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构学生与课包</b><p className="note" style={{ margin: 0 }}>报名、课包和流水只保存在当前浏览器内存，不会写入正式档案、课时账本或经营统计。刷新页面会重新开始。</p><Link to="/a/courses" className="note">退出练习</Link></section>}
     <div className="spread" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><div><h1 style={{ fontSize: 32, fontWeight: 900 }}>报名与课包</h1><p className="note">记录报名和付款事实；课时余额根据独立流水计算，积分不会自动变成课时。</p></div></div>
-    <section className="card col" style={{ padding: 18, gap: 12 }}>
+    <section className="card col student-picker-panel">
       <h2 style={{ fontSize: 21, fontWeight: 850 }}>选择学生</h2>
-      <input className="input" aria-label="搜索学生" placeholder="输入姓名、账号或拼音首字母" value={search} onChange={(event) => { setSearch(event.target.value); setStudentId(''); }} />
-      <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-        {students.isLoading ? <Loading /> : students.data?.items.slice(0, 12).map((student) => <button key={student.id} className={`chip${studentId === student.id ? ' on' : ''}`} onClick={() => setStudentId(student.id)}>{student.name}{student.classes ? ` · ${student.classes}` : ''}</button>)}
+      <input className="input student-picker-search" aria-label="搜索学生" placeholder="输入姓名、账号或拼音首字母" value={search} onChange={(event) => { setSearch(event.target.value); setStudentId(''); }} />
+      <div className="row student-picker-options">
+        {students.isLoading ? <Loading /> : students.data?.items.slice(0, 12).map((student) => <button type="button" key={student.id} aria-pressed={studentId === student.id} className={`chip student-picker-option${studentId === student.id ? ' on' : ''}`} onClick={() => setStudentId(student.id)}>{student.name}{student.classes ? ` · ${student.classes}` : ''}</button>)}
         {!students.isLoading && !students.data?.items.length && <span className="note">没有匹配的学生</span>}
       </div>
       {students.isError && <p className="note" role="alert">{students.error instanceof ApiErr ? students.error.message : '学生列表加载失败'}</p>}

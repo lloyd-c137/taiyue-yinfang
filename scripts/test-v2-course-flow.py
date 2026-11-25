@@ -537,4 +537,30 @@ ids_page_2 = {item['referenceId'] for item in timeline_page_2['items']}
 check(timeline_page_1['total'] >= 10 and len(timeline_page_1['items']) == 5 and timeline_page_1['offset'] == 0 and
       timeline_page_2['hasPrevious'] and ids_page_1.isdisjoint(ids_page_2) and timeline_page_1['total'] == timeline_page_2['total'],
       'student profile timeline pages are store-scoped, stable, and do not repeat records')
+
+import_class, _ = ok('POST', '/admin/classes', {'name': f'导入验证班-{suffix}'}, admin)
+preview_csv = f'\ufeff学号,姓名,班级\r\nimport-{suffix},"林, 小悦",导入验证班-{suffix}\r\n{student["login"]},重复学号,\r\nmissing-{suffix},未知班学生,不存在的班'
+preview_import, _ = ok('POST', '/admin/accounts/import', {'csv': preview_csv}, admin)
+malformed_import_status, malformed_import, _, _ = call('POST', '/admin/accounts/import', {'csv': 'broken,"unterminated'}, admin)
+too_many_rows_status, too_many_rows, _, _ = call('POST', '/admin/accounts/import', {
+    'csv': 'login,name\n' + ''.join(f'import-limit-{i},姓名{i}\n' for i in range(101)),
+}, admin)
+oversized_csv_status, oversized_csv, _, _ = call('POST', '/admin/accounts/import', {'csv': 'x' * 1_000_001}, admin)
+check(preview_import['ok'] is False and [item['line'] for item in preview_import['rows']] == [2, 3, 4] and
+      preview_import['rows'][0]['name'] == '林, 小悦' and preview_import['rows'][0]['error'] is None and
+      preview_import['rows'][1]['error'] == '学号重复' and '没有「不存在的班」' in preview_import['rows'][2]['error'] and
+      malformed_import_status == 400 and malformed_import['code'] == 'IMPORT_CSV_INVALID' and
+      too_many_rows_status == 413 and too_many_rows['code'] == 'IMPORT_ROW_LIMIT' and
+      oversized_csv_status == 413 and oversized_csv['code'] == 'IMPORT_TOO_LARGE',
+      'student import preview parses quoted CSV, preserves source lines, reports duplicate/class errors, and rejects malformed, oversized, and over-limit input')
+imported_students, _ = ok('POST', '/admin/accounts/import', {
+    'csv': f'学号,姓名,班级\nimport-{suffix},"林, 小悦",导入验证班-{suffix}', 'commit': True,
+}, admin)
+imported_account, _ = ok('GET', f"/admin/accounts?q=import-{suffix}", token=admin)
+import_audit, _ = ok('GET', '/admin/audit', token=admin)
+import_summary = [item for item in import_audit['items'] if item['action'] == 'account.import']
+check(len(imported_students['created']) == 1 and 'tempPassword' not in imported_students['created'][0] and
+      imported_account['items'][0]['classes'] == f'导入验证班-{suffix}' and
+      any(item['entityType'] == 'users' and json.loads(item['detail']) == {'rowCount': 1} for item in import_summary),
+      'student import commits rows atomically, assigns the selected class, omits passwords, and records a minimal batch audit')
 print('PASS isolated D1 migration chain and Worker API flow through course consumption')

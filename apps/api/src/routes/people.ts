@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { GrantReq, AccountCreateReq, AccountPatchReq } from '@taiyue/shared';
-import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, unprocessable, auditStmt, notifyStmt, getSettings, storeDate, storeTz } from '../lib/core';
+import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, conflict, unprocessable, auditStmt, notifyStmt, getSettings, storeDate, storeTz, isGuardFailure } from '../lib/core';
 import { requireAuth, requireRole, teacherStudentSubquery, assertCanActOnStudent, revokeUserSessions, closeRealtimeSessions } from '../lib/auth';
 import { hashPassword, tempPassword } from '../lib/crypto';
 import { pinyinInitials } from '../lib/pinyin';
@@ -8,6 +8,7 @@ import { ledgerStmts, reversiblePointLedger, runBatch } from '../services/ledger
 import { invalidate } from '../lib/hub';
 import { walletPointHistory } from '../services/profile';
 import { listAdminAccounts, listStoreClasses, replaceAccountMemberships } from '../services/accounts';
+import { CsvParseError, parseCsvRows } from '../lib/csv';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 export const people = new Hono<H>();
@@ -157,31 +158,48 @@ people.post('/admin/accounts', requireRole('ADMIN'), async (c) => {
 /** CSV：学号,姓名,班级（第一行可为表头）。preview=1 只检查不写入。 */
 people.post('/admin/accounts/import', requireRole('ADMIN'), async (c) => {
   const a = c.get('actor');
-  const { csv, commit } = await c.req.json<{ csv: string; commit?: boolean }>();
+  const body = await c.req.json<{ csv?: unknown; commit?: boolean }>();
+  if (typeof body.csv !== 'string' || !body.csv.trim()) throw bad('请粘贴或选择学生名单', 'IMPORT_EMPTY');
+  const csv = body.csv;
+  if (new TextEncoder().encode(csv).byteLength > 1_000_000) return c.json({ code: 'IMPORT_TOO_LARGE', message: '名单文件不能超过 1 MB' }, 413);
+  let parsed: ReturnType<typeof parseCsvRows>;
+  try { parsed = parseCsvRows(csv); } catch (error) {
+    if (error instanceof CsvParseError) throw bad(error.message, 'IMPORT_CSV_INVALID');
+    throw error;
+  }
+  if (parsed[0] && /学号|login/i.test(parsed[0].cells[0] ?? '')) parsed.shift();
+  if (!parsed.length) throw bad('名单里没有学生记录', 'IMPORT_EMPTY');
+  if (parsed.length > 100) return c.json({ code: 'IMPORT_ROW_LIMIT', message: '每次最多导入 100 名学生，请分批处理' }, 413);
   const classes = await all<{ id: string; name: string }>(c.env.DB, "SELECT id, name FROM classes WHERE store_id=? AND status='ACTIVE'", a.storeId);
   const existing = new Set((await all<{ login: string }>(c.env.DB, 'SELECT login FROM users WHERE store_id=?', a.storeId)).map((r) => r.login));
-  const rows = csv.split(/\r?\n/).map((l) => l.split(/[,，\t]/).map((x) => x.trim())).filter((r) => r.some(Boolean));
-  if (rows[0] && /学号|login/i.test(rows[0][0])) rows.shift();
   const seen = new Set<string>();
-  const out = rows.map((r, i) => {
-    const [login, name, cls] = r;
+  const out = parsed.map(({ line, cells }) => {
+    const [login = '', name = '', cls = ''] = cells;
     let error: string | null = null;
     const klass = cls ? classes.find((k) => k.name === cls) : null;
-    if (!login || !/^[A-Za-z0-9_.-]{2,32}$/.test(login)) error = '学号格式不对';
+    if (cells.length < 2 || cells.length > 3) error = '每行需要学号、姓名和可选班级，共 2 或 3 列';
+    else if (!login || !/^[A-Za-z0-9_.-]{2,32}$/.test(login)) error = '学号格式不对';
     else if (!name) error = '没有名字';
+    else if (name.length > 80) error = '姓名不能超过 80 个字符';
     else if (existing.has(login) || seen.has(login)) error = '学号重复';
     else if (cls && !klass) error = `没有「${cls}」这个班`;
     if (login) seen.add(login);
-    return { line: i + 1, login, name, className: cls ?? '', classId: klass?.id ?? null, error };
+    return { line, login, name, className: cls, classId: klass?.id ?? null, error };
   });
-  if (!commit || out.some((r) => r.error)) return c.json({ rows: out, ok: !out.some((r) => r.error) });
+  if (!body.commit || out.some((r) => r.error)) return c.json({ rows: out, ok: !out.some((r) => r.error) });
   const created: { login: string; name: string }[] = [];
   const stmts: D1PreparedStatement[] = [];
   for (const r of out) {
+    if (r.classId) stmts.push(stmt(c.env.DB, "INSERT INTO guard_fail(x) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=? AND status='ACTIVE')", r.classId, a.storeId));
     const u = await createUser(c.env.DB, a.storeId, a.id, r.login, r.name, 'STUDENT', r.classId ? [r.classId] : []);
     stmts.push(...u.stmts); created.push({ login: r.login, name: r.name });
   }
-  for (let i = 0; i < stmts.length; i += 400) await c.env.DB.batch(stmts.slice(i, i + 400));
+  stmts.push(auditStmt(c.env.DB, a.id, 'account.import', 'users', null, { rowCount: created.length }));
+  try { await c.env.DB.batch(stmts); } catch (error) {
+    if (isGuardFailure(error)) throw conflict('导入期间班级状态发生变化，请重新检查名单', 'IMPORT_STATE_CHANGED');
+    if (/UNIQUE/i.test(String((error as any)?.message ?? error))) throw conflict('有学号刚刚被其他操作创建，请重新检查名单', 'IMPORT_DUPLICATE');
+    throw error;
+  }
   return c.json({ created });
 });
 

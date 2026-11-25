@@ -872,16 +872,16 @@ function EditPerson({ u, classes, onClose, onDone, onReset }: { u: any; classes:
 
 function Import({ onClose, onDone }: { onClose: () => void; onDone: (n: number) => void }) {
   const [csv, setCsv] = useState(''), [rows, setRows] = useState<any[] | null>(null), [err, setErr] = useState<string | null>(null);
-  const check = useMutation({ mutationFn: () => api<{ rows: any[]; ok: boolean }>('/admin/accounts/import', { body: { csv }, idem: false }), onSuccess: (r) => setRows(r.rows), onError: (e: any) => setErr(e.message) });
+  const check = useMutation({ mutationFn: () => api<{ rows: any[]; ok: boolean }>('/admin/accounts/import', { body: { csv }, idem: false }), onSuccess: (r) => { setErr(null); setRows(r.rows); }, onError: (e: any) => { setRows(null); setErr(e.message); } });
   const commit = useMutation({ mutationFn: () => api<{ created: any[] }>('/admin/accounts/import', { body: { csv, commit: true } }), onSuccess: (r) => onDone(r.created.length), onError: (e: any) => setErr(e.message) });
   const bad = rows?.some((r) => r.error);
   return (
     <Modal label="从表格导入学生" onClose={onClose}>
       <h2 style={{ fontSize: 24, fontWeight: 900 }}>从表格导入学生</h2>
-      <p className="note">每行一个学生：学号，姓名，班级（班级可以不填）。可以直接从 Excel 复制粘贴，或选择 CSV 文件。</p>
-      <input type="file" accept=".csv,.txt" className="input" style={{ height: 'auto', padding: 12 }} aria-label="选择 CSV 文件" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setCsv(await f.text()); setRows(null); } }} />
-      <textarea className="input" rows={6} value={csv} onChange={(e) => { setCsv(e.target.value); setRows(null); }} placeholder={'S2026001,林小悦,周六篆刻班\nS2026002,李想,周六篆刻班'} aria-label="学生名单" />
-      {rows && <div className="card" style={{ overflowX: 'auto', maxHeight: 260 }}><table className="tbl"><tbody>{rows.map((r) => <tr key={r.line}><td>{r.line}</td><td>{r.login}</td><td>{r.name}</td><td>{r.className}</td><td>{r.error ? <span className="err">{r.error}</span> : <span style={{ color: '#2B6E1C' }}>可以导入</span>}</td></tr>)}</tbody></table></div>}
+      <p className="note">每行一个学生：学号，姓名，班级（班级可以不填）。支持 Excel 复制粘贴或 CSV 文件，每次最多 100 人；导入前会检查重复学号、班级和格式。</p>
+      <input type="file" accept=".csv,.txt" className="input" style={{ height: 'auto', padding: 12 }} aria-label="选择 CSV 文件" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setCsv(await f.text()); setRows(null); setErr(null); } }} />
+      <textarea className="input" rows={6} value={csv} onChange={(e) => { setCsv(e.target.value); setRows(null); setErr(null); }} placeholder={'S2026001,林小悦,周六篆刻班\nS2026002,李想,周六篆刻班'} aria-label="学生名单" />
+      {rows && <><p className="note" role="status">已检查 {rows.length} 条；{rows.filter((r) => r.error).length ? `有 ${rows.filter((r) => r.error).length} 条需要修正。` : '全部可以导入。'}</p><div className="card" style={{ overflowX: 'auto', maxHeight: 260 }}><table className="tbl"><tbody>{rows.map((r) => <tr key={r.line}><td>{r.line}</td><td>{r.login}</td><td>{r.name}</td><td>{r.className}</td><td>{r.error ? <span className="err">{r.error}</span> : <span style={{ color: '#2B6E1C' }}>可以导入</span>}</td></tr>)}</tbody></table></div></>}
       {err && <p className="err">{err}</p>}
       {!rows || bad ? <button className="btn btn-b" disabled={!csv.trim() || check.isPending} onClick={() => check.mutate()}>{bad ? '改好了，再检查一次' : '先检查一下'}</button> : <button className="btn btn-g" disabled={commit.isPending} onClick={() => commit.mutate()}>导入 {rows.length} 个学生</button>}
     </Modal>
