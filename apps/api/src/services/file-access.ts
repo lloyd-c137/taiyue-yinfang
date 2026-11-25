@@ -26,12 +26,34 @@ export async function assertCanReadFile(db: D1Database, actor: Actor, file: File
     return;
   }
 
-  // Production and source files are admin-only. Store ownership is checked
-  // through the linked task where available.
-  if (file.key.startsWith('tasks/')) {
+  if (file.kind === 'printer_upload') {
+    const match = /^printer-uploads\/([0-9A-Z]{26})\/([0-9A-Z]{26})\/payload$/.exec(file.key);
+    if (!match) throw notFound();
+    const operation = await one(db, `SELECT o.id FROM printer_file_operations o
+      JOIN printers p ON p.id=o.printer_id
+      WHERE o.object_key=? AND o.id=? AND p.id=? AND p.store_id=? AND o.kind='UPLOAD'`,
+    file.key, match[2], match[1], actor.storeId);
+    if (!operation) throw notFound();
+    return;
+  }
+
+  if (file.kind === 'model_source' || file.kind === 'handle_stl') {
+    const model = await one(db, file.kind === 'model_source'
+      ? 'SELECT id FROM models WHERE source_key=?'
+      : 'SELECT id FROM models WHERE handle_stl_key=?', file.key);
+    if (model) return;
+    if (file.kind === 'model_source' || !file.key.startsWith('tasks/')) throw notFound();
+  }
+
+  if (file.kind === 'handle_stl' || file.kind === 'base_stl' || file.kind === 'sliced') {
     const task = await one(db, 'SELECT id FROM print_tasks WHERE store_id=? AND (artifact_key=? OR base_stl_key=?)', actor.storeId, file.key, file.key);
     if (!task) throw notFound();
+    return;
   }
+
+  // New object types stay private until their owning business relationship is
+  // explicitly added above.
+  throw forbidden();
 }
 
 /** Gateway bearer tokens are store-scoped; validate task/model ownership before R2 reads. */
