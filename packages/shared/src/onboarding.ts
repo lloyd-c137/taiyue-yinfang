@@ -45,7 +45,7 @@ export const ADMIN_GUIDE: OnboardingStep[] = [
   { id: 'admin-packages', chapter: '课程、课包与消课', title: '记录报名和课包', detail: '记录真实报名、购买及赠送课时、实付金额和有效期；没有凭据的信息留空。', path: '/a/courses', kind: 'action', target: 'admin-packages' },
   { id: 'admin-credit-correction', chapter: '课程、课包与消课', title: '查看并纠正课时流水', detail: '余额从不可变课时流水计算。修正通过冲正或调整并写明原因。', path: '/a/courses', kind: 'action', target: 'admin-packages' },
   { id: 'admin-student-profile', chapter: '档案与经营', title: '查看学生动态档案', detail: '从上课记录进入学生动态档案，检查课程、课包、到课、积分和订单时间线。', path: '/a/data?tab=classes', kind: 'read', target: 'admin-profiles' },
-  { id: 'admin-teacher-profile', chapter: '档案与经营', title: '查看教师动态档案', detail: '核对教师当前和历史负责关系；统计按课堂发生时的关系归属。', path: '/a/accounts', kind: 'read', target: 'admin-teacher-profile' },
+  { id: 'admin-teacher-profile', chapter: '档案与经营', title: '查看教师动态档案', detail: '核对教师当前和历史负责关系；统计按课堂发生时的关系归属。', path: '/a/accounts?tab=people', kind: 'read', target: 'admin-teacher-profile' },
   { id: 'admin-points-rules', chapter: '学习激励', title: '检查积分规则和额度', detail: '积分激励要基于真实学习表现；不要把积分当成到课或消课事实。', path: '/a/points', kind: 'read', target: 'admin-points' },
   { id: 'admin-catalog', chapter: '学习激励', title: '维护作品和模型', detail: '核对模型来源、授权、文件和可生产状态后再上架。', path: '/a/catalog', kind: 'action', target: 'admin-catalog' },
   { id: 'admin-pricing', chapter: '学习激励', title: '调整商品价格', detail: '定价变更会影响后续兑换，历史订单仍保留当时的价格版本。', path: '/a/catalog?tab=pricing', kind: 'action', target: 'admin-catalog' },

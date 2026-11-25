@@ -42,6 +42,7 @@ const practiceFollowupStudent = { id: 'practice-followup-student', name: '练习
 const practiceFollowup = { insights: [] as PracticeFollowupInsight[], records: [] as PracticeFollowup[] };
 const practiceProfileStudentId = 'practice-profile-student';
 let practiceProfileDetails: { grade: string | null; guardianName: string | null; guardianPhone: string | null; detailsUpdatedAt: string | null } = { grade: '三年级', guardianName: '练习监护人', guardianPhone: null, detailsUpdatedAt: null };
+const practiceProfileTeacherId = 'practice-profile-teacher';
 const practicePoints = {
   classId: 'practice-points-class', className: '登分练习班', granted: 0, dailyLimit: 100,
   students: [
@@ -90,6 +91,11 @@ export function resetPracticeFollowups() {
 }
 export function resetPracticeStudentProfile() {
   practiceProfileDetails = { grade: '三年级', guardianName: '练习监护人', guardianPhone: null, detailsUpdatedAt: null };
+}
+export function resetPracticeTeacherProfile() {
+  resetPracticeDirectory();
+  practiceDirectory.classes = [{ id: 'practice-profile-class-current', name: '练习篆刻班' }];
+  practiceDirectory.users = [{ id: practiceProfileTeacherId, login: 'practice-teacher-001', name: '练习老师 · 王老师', role: 'TEACHER', status: 'ACTIVE', classIds: ['practice-profile-class-current'] }];
 }
 export function resetPracticeClassroom() {
   practiceSession.status = 'IN_PROGRESS';
@@ -143,6 +149,24 @@ async function practiceApi(path: string, method: string, body?: unknown) {
     ];
     const params = new URLSearchParams(path.split('?')[1] ?? ''), limit = Math.min(100, Math.max(1, Number(params.get('limit')) || 50)), offset = Math.max(0, Number(params.get('offset')) || 0);
     return { items: items.slice(offset, offset + limit), total: items.length, limit, offset, hasPrevious: offset > 0, hasMore: offset + limit < items.length };
+  }
+  if (method === 'GET' && route === `/admin/profiles/teachers/${practiceProfileTeacherId}`) {
+    const at = (daysAgo: number) => new Date(Date.now() - daysAgo * 86400_000).toISOString();
+    return structuredClone({
+      teacher: { id: practiceProfileTeacherId, login: 'practice-teacher-001', name: '练习老师 · 王老师', status: 'ACTIVE', createdAt: at(180), lastLoginAt: at(1) },
+      classes: [{ id: 'practice-profile-class-current', name: '练习篆刻班' }],
+      history: [
+        { classId: 'practice-profile-class-current', className: '练习篆刻班', fromAt: at(60), untilAt: null, source: 'V2' },
+        { classId: 'practice-profile-class-history', className: '练习书法启蒙班', fromAt: at(180), untilAt: at(65), source: 'V2' },
+      ],
+      teachingActions: [
+        { sessionId: 'practice-profile-teaching-1', lessonAt: at(3), className: '练习篆刻班', studentsChanged: 4 },
+        { sessionId: 'practice-profile-teaching-2', lessonAt: at(10), className: '练习篆刻班', studentsChanged: 3 },
+      ],
+      attendanceActions: [],
+      points: [{ id: 'practice-profile-point-1', reason: '课堂鼓励', amount: 10, at: at(3) }],
+      helpedOrders: [{ id: 'practice-profile-order-1', role: '协助兑换', item: '练习姓名章', status: '已交付', at: at(8) }],
+    });
   }
   if (method === 'PATCH' && practiceProfileDetailsRoute?.[1] === practiceProfileStudentId) {
     const input = body as { grade?: string | null; guardianName?: string | null; guardianPhone?: string | null; reason?: string };
@@ -353,7 +377,7 @@ async function practiceApi(path: string, method: string, body?: unknown) {
     practiceSession.status = 'COMPLETED';
     return { practiceOnly: true, creditResults: practiceSession.roster.filter((row) => ['PRESENT', 'MAKEUP'].includes(row.status)).map((row) => ({ studentId: row.studentId, status: 'PRACTICE_ONLY' })) };
   }
-  throw new ApiErr(403, 'PRACTICE_UNAVAILABLE', '练习模式只开放课堂签到模拟；不会连接真实业务数据。');
+  throw new ApiErr(403, 'PRACTICE_UNAVAILABLE', '当前练习没有开放这个操作，不会连接真实业务数据。');
 }
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; form?: FormData; idem?: boolean; idempotencyKey?: string } = {}): Promise<T> {
