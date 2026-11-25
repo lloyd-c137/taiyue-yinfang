@@ -107,3 +107,9 @@ See source request scenarios A–N in the initiating V2 goal. Minimum critical i
 ## Browser matrix
 
 Check 390×844, 768×1024, 1024×768, 1280×800, 1440×900. Record role/account fixture, route, action, expected result, screenshot location, and status. Current browser evidence is local and synthetic; it does not establish field usability or production/device acceptance.
+
+## UI follow-up
+
+| Check | Status | Evidence |
+|---|---|---|
+| Admin course-package student-picker border/text spacing | PASS (responsive browser preview) | The production-built stylesheet and component markup were reviewed at 390×844 and 1280×800. Panel padding is 24–32px, heading/search/chips align to the same inset, and the picker has no horizontal overflow. Console: 0 errors, 0 warnings. Screenshots: `output/playwright/student-picker-spacing-mobile.png`, `output/playwright/student-picker-spacing-desktop.png`. The authenticated route itself was NOT_TESTED in this follow-up; prior route-level evidence is recorded in the enrollment/course-package acceptance row above. |
