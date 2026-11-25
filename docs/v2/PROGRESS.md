@@ -6,8 +6,8 @@ Updated: 2026-11-25 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current code commit: onboarding spotlight and target tuning are in the working tree; commit will be recorded after gates.
-- Latest functional code commit: `2a33474 Add admin student profile basics`; it follows `10258b4 Paginate student timelines and reconcile close races`. Earlier onboarding milestones: `dce9078` and `6100378`.
+- Current code commit: `930d7a9 Implement guided onboarding spotlight` on `feat/taiyue-v2-platform`.
+- Latest functional code commit: `930d7a9 Implement guided onboarding spotlight`; it follows `2a33474 Add admin student profile basics` and `10258b4 Paginate student timelines and reconcile close races`. Earlier onboarding milestones: `dce9078` and `6100378`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: administrator-only student basics with encrypted guardian phone (`2a33474`); previous milestone: paginated student timelines and concurrent lesson-credit reconciliation (`10258b4`). Earlier scenario coverage includes class transfer (`aaada89`) and teacher-mediated redemption/cancellation (`80ddb98`).
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft with course profile reconciliation, historical class transfer verification, future-attendance guard, redemption/cancellation, and simulated production fulfillment evidence pushed; GitHub reports no CI checks. PR body includes profile, follow-up, event, wishlist, incentive analysis, store-scope work, attendance-correction concurrency, payload-bound idempotency, export authorization/audit, and CSV safety evidence.
