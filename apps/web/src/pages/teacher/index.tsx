@@ -15,8 +15,8 @@ export const TEACHER_TABS = [
 ];
 
 interface Student { id: string; login: string; name: string; py: string; available: number; classes: string | null }
-const useClasses = () => useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: { id: string; name: string; students: number }[] }>('/classes') });
-const useStudents = (classId: string | null, q: string) => useQuery({ queryKey: ['students', classId, q], queryFn: () => api<{ items: Student[] }>(`/students?${new URLSearchParams({ ...(classId ? { classId } : {}), ...(q ? { q } : {}) })}`) });
+const useClasses = (scope = 'live') => useQuery({ queryKey: ['classes', scope], queryFn: () => api<{ items: { id: string; name: string; students: number }[] }>('/classes') });
+const useStudents = (classId: string | null, q: string, scope = 'live') => useQuery({ queryKey: ['students', scope, classId, q], queryFn: () => api<{ items: Student[] }>(`/students?${new URLSearchParams({ ...(classId ? { classId } : {}), ...(q ? { q } : {}) })}`) });
 
 export function TeacherHome() {
   const me = useMe();
@@ -108,11 +108,12 @@ export function TeacherTasks() {
 }
 
 /** 选人（头像网格，点一下选中、再点取消）——登分与帮打印共用 */
-function StudentPicker({ selected, onToggle, single }: { selected: string[]; onToggle: (s: Student) => void; single?: boolean }) {
-  const classes = useClasses();
+function StudentPicker({ selected, onToggle, single, practice = false }: { selected: string[]; onToggle: (s: Student) => void; single?: boolean; practice?: boolean }) {
+  const scope = practice ? 'practice' : 'live';
+  const classes = useClasses(scope);
   const [cls, setCls] = useState<string | null>(null), [q, setQ] = useState(''), [search, setSearch] = useState(false);
   const classId = cls ?? classes.data?.items[0]?.id ?? null;
-  const st = useStudents(q ? null : classId, q);
+  const st = useStudents(q ? null : classId, q, scope);
   return (
     <div className="col" style={{ gap: 10 }}>
       <div className="spread"><b className="big">① 点{single ? '一个' : ''}学生</b>
@@ -130,19 +131,20 @@ function StudentPicker({ selected, onToggle, single }: { selected: string[]; onT
   );
 }
 
-export function TeacherPoints({ embedded = false }: { embedded?: boolean }) {
+export function TeacherPoints({ embedded = false, practice = false }: { embedded?: boolean; practice?: boolean }) {
   const qc = useQueryClient();
+  const scope = practice ? 'practice' : 'live';
   const [sel, setSel] = useState<Student[]>([]), [amt, setAmt] = useState(20), [reason, setReason] = useState('书写进步'), [deduct, setDeduct] = useState(false);
   const [res, setRes] = useState<any>(null), [err, setErr] = useState<string | null>(null), [fly, setFly] = useState<{ from: DOMRect; to: DOMRect } | null>(null);
-  const tpl = useQuery({ queryKey: ['reasons'], queryFn: () => api<{ items: { id: string; direction: string; label: string; defaultAmount: number }[] }>('/reason-templates') });
-  const quota = useQuery({ queryKey: ['quota'], queryFn: () => api<{ granted: number; limit: number }>('/points/quota'), enabled: !embedded });
+  const tpl = useQuery({ queryKey: ['reasons', scope], queryFn: () => api<{ items: { id: string; direction: string; label: string; defaultAmount: number }[] }>('/reason-templates') });
+  const quota = useQuery({ queryKey: ['quota', scope], queryFn: () => api<{ granted: number; limit: number }>('/points/quota'), enabled: !embedded });
   const btn = useRef<HTMLButtonElement>(null), target = useRef<HTMLSpanElement>(null);
   const reasons = (tpl.data?.items ?? []).filter((r) => r.direction === (deduct ? 'DEDUCT' : 'ADD'));
   const go = useMutation({
     mutationFn: () => api<{ total: number; results: { name: string; available: number }[] }>('/points/grants', { body: { studentIds: sel.map((s) => s.id), direction: deduct ? 'DEDUCT' : 'ADD', amount: amt, reason } }),
     onSuccess: (r) => {
       if (!deduct && btn.current && target.current) setFly({ from: btn.current.getBoundingClientRect(), to: target.current.getBoundingClientRect() });
-      setRes(r); qc.invalidateQueries({ queryKey: ['students'] }); qc.invalidateQueries({ queryKey: ['quota'] });
+      setRes(r); qc.invalidateQueries({ queryKey: ['students', scope] }); qc.invalidateQueries({ queryKey: ['quota', scope] });
     },
     onError: (e: any) => setErr(e.message),
   });
@@ -151,9 +153,10 @@ export function TeacherPoints({ embedded = false }: { embedded?: boolean }) {
   const label = sel.length === 0 ? '先点学生' : deduct ? `从 ${sel.length} 人各扣 ${amt} 分` : `给 ${sel.length} 人各加 ${amt} 分`;
   return (
     <div className="ty phone" style={deduct ? { boxShadow: '0 0 0 4px #F4B9B4' } : undefined}>
-      <Topbar title={deduct ? '扣分' : '登分'} right={<span ref={target} className="pill p-gold" style={{ height: 34 }}><Coin s={18} />{embedded ? '' : left != null ? `今天还能发 ${left}` : ''}</span>} />
+      <Topbar title={deduct ? '扣分' : '登分'} right={<span ref={target} className="pill p-gold" style={{ height: 34 }}><Coin s={18} />{embedded ? '' : left != null ? `${practice ? '练习额度' : '今天还能发'} ${left}` : ''}</span>} />
       <main className="page" style={{ gap: 12 }} data-tour="teacher-points">
-        <StudentPicker selected={sel.map((s) => s.id)} onToggle={toggle} />
+        {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构学生登分</b><p className="note" style={{ margin: 0 }}>积分、学生和额度都是演示数据，只保存在当前浏览器内存；不会修改真实钱包、课堂、报表或教学记录。刷新会重新开始。</p><Link to="/t/points" className="note">退出练习</Link></section>}
+        <StudentPicker practice={practice} selected={sel.map((s) => s.id)} onToggle={toggle} />
         <b className="big">② {deduct ? '扣多少' : '加多少'}</b>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', gap: 10 }}>
           {[5, 10, 20, 50].map((a) => <button key={a} className={`btn ${amt === a ? (deduct ? 'btn-r' : 'btn-g') : 'btn-w'}`} aria-pressed={amt === a} style={{ minHeight: 56, fontSize: 21, color: amt === a ? undefined : deduct ? '#B42A22' : '#2B6E1C' }} onClick={() => setAmt(a)}>{deduct ? '−' : '+'}{a}</button>)}
@@ -167,11 +170,11 @@ export function TeacherPoints({ embedded = false }: { embedded?: boolean }) {
           <button className="link" style={{ color: '#6E6E6E', fontSize: 15 }} onClick={() => { setDeduct(!deduct); setAmt(5); setReason(deduct ? '书写进步' : '作业没写完'); }}>{deduct ? '回到加分' : '需要扣分？'}</button></div>
       </div>
       {fly && <CoinFly from={fly.from} to={fly.to} onDone={() => setFly(null)} />}
-      {res && <Feedback ok title={deduct ? '已扣分' : '太棒了！积分已到账'} sub={`${res.results.length} 位学生各 ${deduct ? '−' : '+'}${amt} 分`} button="继续" onClose={() => { setRes(null); setSel([]); }}>
+      {res && <Feedback ok title={practice ? '练习完成' : deduct ? '已扣分' : '太棒了！积分已到账'} sub={`${res.results.length} 位学生各 ${deduct ? '−' : '+'}${amt} 分${practice ? '（仅练习数据）' : ''}`} button="继续" onClose={() => { setRes(null); setSel([]); }}>
         <div className="col" style={{ gap: 6, background: 'rgba(255,255,255,.6)', borderRadius: 14, padding: '10px 14px' }}>{res.results.map((r: any) => <div key={r.studentId} className="spread" style={{ fontWeight: 800 }}><span>{r.name}</span><span>现在 {r.available} 分</span></div>)}</div>
       </Feedback>}
       {err && <Feedback ok={false} title={deduct ? '扣不了' : '没加上'} sub={err} button="知道了" onClose={() => setErr(null)} />}
-      {!embedded && <Tabbar items={TEACHER_TABS} />}
+      {!embedded && !practice && <Tabbar items={TEACHER_TABS} />}
     </div>
   );
 }

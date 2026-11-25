@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './lib/auth';
-import { connectRealtime, resetPracticeDirectory, resetPracticeSchedule } from './lib/api';
+import { connectRealtime, resetPracticeDirectory, resetPracticePoints, resetPracticeSchedule } from './lib/api';
 import { Loading } from './components/ui';
 import { Login, ChangePassword } from './pages/Auth';
 import { Account } from './pages/shared/Account';
@@ -34,6 +34,7 @@ export function App() {
         <Route path="/t" element={<TeacherHome />} />
         <Route path="/t/classroom" element={<TeacherClassroom />} />
         <Route path="/practice/teacher/classroom" element={<TeacherClassroom />} />
+        <Route path="/practice/teacher/points" element={<PracticeTeacherPoints />} />
         <Route path="/t/points" element={<TeacherPoints />} />
         <Route path="/t/print" element={<TeacherPrint />} />
         <Route path="/t/handout" element={<Handout />} />
@@ -93,4 +94,15 @@ function PracticeAdminSchedule() {
     setReady(true);
   }, [client]);
   return <AdminShell practice>{ready ? <ScheduleAdmin practice /> : <Loading />}</AdminShell>;
+}
+
+function PracticeTeacherPoints() {
+  const client = useQueryClient();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    resetPracticePoints();
+    for (const key of ['classes', 'students', 'reasons', 'quota']) client.removeQueries({ queryKey: [key, 'practice'] });
+    setReady(true);
+  }, [client]);
+  return ready ? <TeacherPoints practice /> : <div className="ty phone"><Loading /></div>;
 }

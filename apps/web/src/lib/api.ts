@@ -36,6 +36,21 @@ const practiceDirectory = {
 type PracticeScheduleRule = { id: string; classId: string | null; studentId: string | null; className: string | null; studentName: string | null; weekday: number; startsLocal: string; durationMinutes: number; validFrom: string; validUntil: string | null; status: 'ACTIVE' | 'ENDED' };
 type PracticeScheduledSession = { id: string; classId: string | null; className: string | null; studentId: string | null; studentName: string | null; source: 'MAKEUP' | 'EXTRA' | 'SCHEDULED'; startsAt: string; endsAt: string; rosterSize: number; status: 'SCHEDULED' | 'CANCELLED' };
 const practiceSchedule = { rules: [] as PracticeScheduleRule[], sessions: [] as PracticeScheduledSession[], timezone: 'Asia/Singapore' };
+const practicePoints = {
+  classId: 'practice-points-class', className: '登分练习班', granted: 0, dailyLimit: 100,
+  students: [
+    { id: 'practice-points-student-1', name: '练习学员一', login: 'practice-points-1', py: 'lxy', available: 42 },
+    { id: 'practice-points-student-2', name: '练习学员二', login: 'practice-points-2', py: 'lxe', available: 27 },
+    { id: 'practice-points-student-3', name: '练习学员三', login: 'practice-points-3', py: 'lxs', available: 5 },
+  ],
+  reasons: [
+    { id: 'practice-reason-1', direction: 'ADD', label: '课堂表现好', defaultAmount: 10 },
+    { id: 'practice-reason-2', direction: 'ADD', label: '书写进步', defaultAmount: 20 },
+    { id: 'practice-reason-3', direction: 'ADD', label: '作业完成', defaultAmount: 5 },
+    { id: 'practice-reason-4', direction: 'ADD', label: '作品获奖', defaultAmount: 50 },
+    { id: 'practice-reason-5', direction: 'DEDUCT', label: '作业没写完', defaultAmount: 5 },
+  ],
+};
 const practiceId = () => `practice-${crypto.randomUUID()}`;
 export function resetPracticeDirectory() {
   practiceDirectory.classes = [];
@@ -52,6 +67,12 @@ export function resetPracticeSchedule() {
   practiceSchedule.rules = [];
   practiceSchedule.sessions = [];
 }
+export function resetPracticePoints() {
+  practicePoints.granted = 0;
+  practicePoints.students[0].available = 42;
+  practicePoints.students[1].available = 27;
+  practicePoints.students[2].available = 5;
+}
 export function resetPracticeClassroom() {
   practiceSession.status = 'IN_PROGRESS';
   for (const row of practiceSession.roster) row.status = 'UNCONFIRMED';
@@ -59,6 +80,7 @@ export function resetPracticeClassroom() {
 
 async function practiceApi(path: string, method: string, body?: unknown) {
   const route = path.split('?')[0];
+  const pointsPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/teacher/points';
   const attendance = path.match(/^\/teacher\/sessions\/([^/]+)\/attendance$/);
   const practiceProfile = route.match(/^\/admin\/courses\/students\/([^/]+)$/);
   const practiceAccount = route.match(/^\/admin\/accounts\/([^/]+)$/);
@@ -67,6 +89,25 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   const scheduleGenerate = route.match(/^\/admin\/schedule-rules\/([^/]+)\/generate$/);
   const scheduleStop = route.match(/^\/admin\/schedule-rules\/([^/]+)\/stop$/);
   const sessionCancel = route.match(/^\/admin\/sessions\/([^/]+)\/cancel$/);
+  if (pointsPractice && method === 'GET' && route === '/classes') return { items: [{ id: practicePoints.classId, name: practicePoints.className, students: practicePoints.students.length, teachers: '练习老师' }] };
+  if (pointsPractice && method === 'GET' && route === '/students') {
+    const params = new URLSearchParams(path.split('?')[1] ?? ''), q = (params.get('q') ?? '').trim().toLowerCase(), classId = params.get('classId');
+    const rows = classId && classId !== practicePoints.classId ? [] : practicePoints.students.filter((student) => !q || `${student.name} ${student.login} ${student.py}`.toLowerCase().includes(q));
+    return { items: rows.map((student) => ({ ...student, classes: practicePoints.className })) };
+  }
+  if (pointsPractice && method === 'GET' && route === '/reason-templates') return { items: structuredClone(practicePoints.reasons) };
+  if (pointsPractice && method === 'GET' && route === '/points/quota') return { granted: practicePoints.granted, limit: practicePoints.dailyLimit };
+  if (pointsPractice && method === 'POST' && route === '/points/grants') {
+    const input = body as { studentIds?: string[]; direction?: string; amount?: number; reason?: string } | undefined;
+    const ids = [...new Set(input?.studentIds ?? [])], selected = ids.map((studentId) => practicePoints.students.find((student) => student.id === studentId));
+    const reason = practicePoints.reasons.find((item) => item.direction === input?.direction && item.label === input.reason);
+    if (!ids.length || ids.length !== (input?.studentIds?.length ?? 0) || selected.some((student) => !student) || !Number.isInteger(input?.amount) || (input!.amount! < 1 || input!.amount! > 50) || !reason || !['ADD', 'DEDUCT'].includes(input?.direction ?? '')) throw new ApiErr(400, 'PRACTICE_INVALID', '请检查练习学生、分值和奖励原因。');
+    if (input!.direction === 'ADD' && practicePoints.granted + input!.amount! * ids.length > practicePoints.dailyLimit) throw new ApiErr(422, 'PRACTICE_QUOTA', '练习额度不足，请减少人数或分值。');
+    if (input!.direction === 'DEDUCT' && selected.some((student) => student!.available < input!.amount!)) throw new ApiErr(409, 'PRACTICE_INSUFFICIENT_POINTS', '练习学生可用积分不足，不能扣成负数。');
+    for (const student of selected) student!.available += input!.direction === 'ADD' ? input!.amount! : -input!.amount!;
+    if (input!.direction === 'ADD') practicePoints.granted += input!.amount! * ids.length;
+    return { batchId: practiceId(), total: input!.amount! * ids.length, results: selected.map((student) => ({ studentId: student!.id, name: student!.name, available: student!.available })), practiceOnly: true };
+  }
   if (method === 'GET' && path === '/teacher/sessions/today') return { sessions: [structuredClone(practiceSession)], timezone: 'Asia/Singapore' };
   if (method === 'GET' && route === '/students') {
     const virtualStudents = practiceDirectory.users.filter((user) => user.role === 'STUDENT');
