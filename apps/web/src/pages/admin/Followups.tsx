@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { api, inPracticeMode } from '../../lib/api';
 import { Icon, Loading, Modal, Toast } from '../../components/ui';
 
 type Insight = { id: string; studentId: string; student: string; type: string; issue: string; refs: string[]; facts: Record<string, any> };
@@ -11,20 +11,24 @@ const localDate = (value?: string) => value ? new Date(value).toLocaleString('zh
 
 export function Followups() {
   const qc = useQueryClient();
+  const scope = inPracticeMode() ? 'practice' : 'live';
+  const insightsKey = ['followup-insights', scope];
+  const recordsKey = ['followups', scope];
+  const metricsKey = ['followup-metrics', scope];
   const [selected, setSelected] = useState<Insight | null>(null);
   const [action, setAction] = useState('');
   const [nextAt, setNextAt] = useState('');
   const [results, setResults] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
-  const insights = useQuery({ queryKey: ['followup-insights'], queryFn: () => api<{ items: Insight[] }>('/admin/followups/insights') });
-  const records = useQuery({ queryKey: ['followups'], queryFn: () => api<{ items: Followup[] }>('/admin/followups') });
-  const metrics = useQuery({ queryKey: ['followup-metrics'], queryFn: () => api<any>('/admin/followups/metrics') });
+  const insights = useQuery({ queryKey: insightsKey, queryFn: () => api<{ items: Insight[] }>('/admin/followups/insights') });
+  const records = useQuery({ queryKey: recordsKey, queryFn: () => api<{ items: Followup[] }>('/admin/followups') });
+  const metrics = useQuery({ queryKey: metricsKey, queryFn: () => api<any>('/admin/followups/metrics') });
   const create = useMutation({ mutationFn: () => api('/admin/followups', { body: { insightId: selected!.id, action, nextFollowupAt: nextAt ? new Date(nextAt).toISOString() : null } }),
-    onSuccess: () => { setSelected(null); setAction(''); setNextAt(''); setToast('跟进已创建'); void qc.invalidateQueries({ queryKey: ['followup-insights'] }); void qc.invalidateQueries({ queryKey: ['followups'] }); void qc.invalidateQueries({ queryKey: ['followup-metrics'] }); },
+    onSuccess: () => { setSelected(null); setAction(''); setNextAt(''); setToast('跟进已创建'); void qc.invalidateQueries({ queryKey: insightsKey }); void qc.invalidateQueries({ queryKey: recordsKey }); void qc.invalidateQueries({ queryKey: metricsKey }); },
     onError: (e: any) => setError(e?.message ?? '创建失败，请重试') });
   const update = useMutation({ mutationFn: ({ id, body }: { id: string; body: any }) => api(`/admin/followups/${id}`, { method: 'PATCH', body }),
-    onSuccess: () => { setError(''); setToast('跟进已更新'); void qc.invalidateQueries({ queryKey: ['followup-insights'] }); void qc.invalidateQueries({ queryKey: ['followups'] }); void qc.invalidateQueries({ queryKey: ['followup-metrics'] }); },
+    onSuccess: () => { setError(''); setToast('跟进已更新'); void qc.invalidateQueries({ queryKey: insightsKey }); void qc.invalidateQueries({ queryKey: recordsKey }); void qc.invalidateQueries({ queryKey: metricsKey }); },
     onError: (e: any) => setError(e?.message ?? '更新失败，请重试') });
   const openFollowups = (records.data?.items ?? []).filter((x) => x.status === 'OPEN' || x.status === 'WAITING');
   return <>

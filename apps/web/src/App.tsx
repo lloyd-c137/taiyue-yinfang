@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './lib/auth';
-import { connectRealtime, resetPracticeDirectory, resetPracticePoints, resetPracticeSchedule } from './lib/api';
+import { connectRealtime, resetPracticeDirectory, resetPracticeFollowups, resetPracticePoints, resetPracticeSchedule } from './lib/api';
 import { Loading } from './components/ui';
 import { Login, ChangePassword } from './pages/Auth';
 import { Account } from './pages/shared/Account';
@@ -53,6 +53,7 @@ export function App() {
         <Route path="/practice/admin/courses" element={<AdminShell practice><CoursePackages /></AdminShell>} />
         <Route path="/practice/admin/classes" element={<PracticeAdminDirectory />} />
         <Route path="/practice/admin/schedule" element={<PracticeAdminSchedule />} />
+        <Route path="/practice/admin/followups" element={<PracticeAdminFollowups />} />
         <Route path="/a/schedule" element={<AdminShell><ScheduleAdmin /></AdminShell>} />
         <Route path="/a/followups" element={<AdminShell><Followups /></AdminShell>} />
         <Route path="/a/points/grant" element={<AdminShell><TeacherPoints embedded /></AdminShell>} />
@@ -94,6 +95,17 @@ function PracticeAdminSchedule() {
     setReady(true);
   }, [client]);
   return <AdminShell practice>{ready ? <ScheduleAdmin practice /> : <Loading />}</AdminShell>;
+}
+
+function PracticeAdminFollowups() {
+  const client = useQueryClient();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    resetPracticeFollowups();
+    for (const key of ['followup-insights', 'followups', 'followup-metrics']) client.removeQueries({ queryKey: [key, 'practice'] });
+    setReady(true);
+  }, [client]);
+  return <AdminShell practice>{ready ? <><section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, marginBottom: 16, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构学生跟进</b><p className="note" style={{ margin: 0 }}>下面的缺课记录和跟进操作只保存在当前页面内存，不会写入学生档案、审计记录或经营统计。刷新页面会重新开始。</p><Link to="/a/followups" className="note">退出练习</Link></section><Followups /></> : <Loading />}</AdminShell>;
 }
 
 function PracticeTeacherPoints() {

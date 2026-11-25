@@ -36,6 +36,10 @@ const practiceDirectory = {
 type PracticeScheduleRule = { id: string; classId: string | null; studentId: string | null; className: string | null; studentName: string | null; weekday: number; startsLocal: string; durationMinutes: number; validFrom: string; validUntil: string | null; status: 'ACTIVE' | 'ENDED' };
 type PracticeScheduledSession = { id: string; classId: string | null; className: string | null; studentId: string | null; studentName: string | null; source: 'MAKEUP' | 'EXTRA' | 'SCHEDULED'; startsAt: string; endsAt: string; rosterSize: number; status: 'SCHEDULED' | 'CANCELLED' };
 const practiceSchedule = { rules: [] as PracticeScheduleRule[], sessions: [] as PracticeScheduledSession[], timezone: 'Asia/Singapore' };
+type PracticeFollowupInsight = { id: string; studentId: string; student: string; type: 'CONSECUTIVE_ABSENCE'; issue: string; refs: string[]; facts: { latestAbsenceAt: string; previousAbsenceAt: string } };
+type PracticeFollowup = { id: string; studentId: string; student: string; triggerType: 'CONSECUTIVE_ABSENCE'; issue: string; action: string; status: 'OPEN' | 'WAITING' | 'RESOLVED' | 'CLOSED'; result: string | null; nextFollowupAt: string | null; createdAt: string; assignee: string; triggerRefs: string[] };
+const practiceFollowupStudent = { id: 'practice-followup-student', name: '练习学员一' };
+const practiceFollowup = { insights: [] as PracticeFollowupInsight[], records: [] as PracticeFollowup[] };
 const practicePoints = {
   classId: 'practice-points-class', className: '登分练习班', granted: 0, dailyLimit: 100,
   students: [
@@ -73,6 +77,15 @@ export function resetPracticePoints() {
   practicePoints.students[1].available = 27;
   practicePoints.students[2].available = 5;
 }
+export function resetPracticeFollowups() {
+  const now = Date.now();
+  practiceFollowup.insights = [{
+    id: 'practice-absence-insight', studentId: practiceFollowupStudent.id, student: practiceFollowupStudent.name,
+    type: 'CONSECUTIVE_ABSENCE', issue: '最近连续两节已完成课程记录为缺课', refs: ['practice-session-1', 'practice-session-2'],
+    facts: { latestAbsenceAt: new Date(now - 7 * 86400_000).toISOString(), previousAbsenceAt: new Date(now - 14 * 86400_000).toISOString() },
+  }];
+  practiceFollowup.records = [];
+}
 export function resetPracticeClassroom() {
   practiceSession.status = 'IN_PROGRESS';
   for (const row of practiceSession.roster) row.status = 'UNCONFIRMED';
@@ -81,6 +94,7 @@ export function resetPracticeClassroom() {
 async function practiceApi(path: string, method: string, body?: unknown) {
   const route = path.split('?')[0];
   const pointsPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/teacher/points';
+  const followupsPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/followups';
   const attendance = path.match(/^\/teacher\/sessions\/([^/]+)\/attendance$/);
   const practiceProfile = route.match(/^\/admin\/courses\/students\/([^/]+)$/);
   const practiceAccount = route.match(/^\/admin\/accounts\/([^/]+)$/);
@@ -89,6 +103,35 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   const scheduleGenerate = route.match(/^\/admin\/schedule-rules\/([^/]+)\/generate$/);
   const scheduleStop = route.match(/^\/admin\/schedule-rules\/([^/]+)\/stop$/);
   const sessionCancel = route.match(/^\/admin\/sessions\/([^/]+)\/cancel$/);
+  const practiceFollowupRecord = route.match(/^\/admin\/followups\/([^/]+)$/);
+  if (followupsPractice && method === 'GET' && route === '/admin/followups/insights') return { generatedAt: new Date().toISOString(), items: structuredClone(practiceFollowup.insights) };
+  if (followupsPractice && method === 'GET' && route === '/admin/followups/metrics') return {
+    total: practiceFollowup.records.length,
+    open: practiceFollowup.records.filter((item) => item.status === 'OPEN' || item.status === 'WAITING').length,
+    resolved: practiceFollowup.records.filter((item) => item.status === 'RESOLVED').length,
+    closed: practiceFollowup.records.filter((item) => item.status === 'CLOSED').length,
+    absenceFollowupsWithFullWindow: 0, resumedWithin30Days: 0,
+    evidence: '练习记录不会进入正式经营数据；此练习不模拟后续到课结果。',
+  };
+  if (followupsPractice && method === 'GET' && route === '/admin/followups') return { items: structuredClone(practiceFollowup.records) };
+  if (followupsPractice && method === 'POST' && route === '/admin/followups') {
+    const input = body as { insightId?: string; action?: string; nextFollowupAt?: string | null } | undefined;
+    const insightIndex = practiceFollowup.insights.findIndex((item) => item.id === input?.insightId);
+    const action = input?.action?.trim();
+    if (insightIndex < 0 || !action || action.length < 2 || action.length > 2000 || (input?.nextFollowupAt && !Number.isFinite(Date.parse(input.nextFollowupAt)))) throw new ApiErr(400, 'PRACTICE_INVALID', '请检查练习提醒、行动内容和下次跟进时间。');
+    const insight = practiceFollowup.insights.splice(insightIndex, 1)[0], id = practiceId(), createdAt = new Date().toISOString();
+    practiceFollowup.records.unshift({ id, studentId: insight.studentId, student: insight.student, triggerType: insight.type, issue: insight.issue, action, status: 'OPEN', result: null, nextFollowupAt: input?.nextFollowupAt ?? null, createdAt, assignee: '练习管理员', triggerRefs: [...insight.refs] });
+    return { id, status: 'OPEN', practiceOnly: true };
+  }
+  if (followupsPractice && method === 'PATCH' && practiceFollowupRecord) {
+    const record = practiceFollowup.records.find((item) => item.id === practiceFollowupRecord[1]);
+    const input = body as { status?: PracticeFollowup['status']; result?: string | null } | undefined;
+    if (!record || !input || !['OPEN', 'WAITING', 'RESOLVED', 'CLOSED'].includes(input.status ?? '') || (input.result != null && (input.result.trim().length < 2 || input.result.length > 2000))) throw new ApiErr(400, 'PRACTICE_INVALID', '请检查练习跟进状态和处理结果。');
+    if (input.status === 'RESOLVED' && !(input.result?.trim() || record.result)) throw new ApiErr(400, 'RESULT_REQUIRED', '标记已解决前，请记录处理结果。');
+    record.status = input.status!;
+    if (input.result !== undefined) record.result = input.result?.trim() || null;
+    return { id: record.id, status: record.status, practiceOnly: true };
+  }
   if (pointsPractice && method === 'GET' && route === '/classes') return { items: [{ id: practicePoints.classId, name: practicePoints.className, students: practicePoints.students.length, teachers: '练习老师' }] };
   if (pointsPractice && method === 'GET' && route === '/students') {
     const params = new URLSearchParams(path.split('?')[1] ?? ''), q = (params.get('q') ?? '').trim().toLowerCase(), classId = params.get('classId');
