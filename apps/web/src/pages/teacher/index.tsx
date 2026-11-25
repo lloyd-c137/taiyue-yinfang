@@ -54,12 +54,21 @@ type LessonSession = { id: string; className: string | null; startsAt: string; e
 export function TeacherClassroom() {
   const qc = useQueryClient();
   const practice = inPracticeMode();
+  const scope = practice ? 'practice' : 'live';
   const flowRef = useRef(new Map<string, { flowId: string; startedAt: number }>());
   const queryKey = ['teacher-sessions-today', practice ? 'practice' : 'live'];
   const query = useQuery({ queryKey, queryFn: () => api<{ sessions: LessonSession[]; timezone: string }>('/teacher/sessions/today'), refetchInterval: 30_000 });
   const [selectedId, setSelectedId] = useState(''), [statuses, setStatuses] = useState<Record<string, string>>({}), [message, setMessage] = useState('');
+  const [rewardIds, setRewardIds] = useState<string[]>([]), [rewardAmount, setRewardAmount] = useState(10), [rewardReason, setRewardReason] = useState('课堂表现好');
+  const [rewardResult, setRewardResult] = useState<any>(null), [rewardError, setRewardError] = useState('');
+  const rewardKey = useRef('');
   const current = query.data?.sessions.find((session) => session.id === selectedId) ?? query.data?.sessions[0];
+  const attendeeKey = current?.roster.filter((row) => ['PRESENT', 'MAKEUP'].includes(row.status)).map((row) => row.studentId).join(',') ?? '';
+  const attendees = current?.roster.filter((row) => ['PRESENT', 'MAKEUP'].includes(row.status)) ?? [];
+  const rewardReasons = useQuery({ queryKey: ['classroom-reward-reasons', scope], queryFn: () => api<{ items: { id: string; direction: string; label: string; defaultAmount: number }[] }>('/reason-templates'), enabled: current?.status === 'COMPLETED' && attendees.length > 0 });
+  const rewardQuota = useQuery({ queryKey: ['classroom-reward-quota', scope], queryFn: () => api<{ granted: number; limit: number }>('/points/quota'), enabled: current?.status === 'COMPLETED' && attendees.length > 0 });
   useEffect(() => { if (current) { setSelectedId(current.id); setStatuses(Object.fromEntries(current.roster.map((row) => [row.studentId, row.status]))); setMessage(''); } }, [current?.id]);
+  useEffect(() => { setRewardIds(attendees.map((row) => row.studentId)); setRewardResult(null); setRewardError(''); rewardKey.current = ''; }, [current?.id, attendeeKey]);
   useEffect(() => { if (!current || current.status === 'COMPLETED') return; const flowId = newFlowId(); flowRef.current.set(current.id, { flowId, startedAt: Date.now() }); track('classroom_open', { sessionId: flowId, props: { rosterSize: current.roster.length } }); }, [current?.id]);
   const save = useMutation({ mutationFn: (session: LessonSession) => api('/teacher/sessions/' + encodeURIComponent(session.id) + '/attendance', { body: { records: session.roster.filter((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED').map((row) => ({ studentId: row.studentId, status: statuses[row.studentId] })) } }), onSuccess: (_, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_attendance_saved', { sessionId: flow.flowId, props: { rosterSize: session.roster.length } }); qc.invalidateQueries({ queryKey }); }, onError: (_, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_failed', { sessionId: flow.flowId, props: { stage: 'attendance' } }); } });
   const close = useMutation({ mutationFn: async (session: LessonSession) => {
@@ -67,6 +76,14 @@ export function TeacherClassroom() {
     if (records.length) await api('/teacher/sessions/' + encodeURIComponent(session.id) + '/attendance', { body: { records } });
     return api<{ creditResults: { studentId: string; status: string }[] }>('/teacher/sessions/' + encodeURIComponent(session.id) + '/close', { body: {} });
   }, onSuccess: (result, session) => { const missing = result.creditResults.filter((row) => row.status === 'NO_VALID_CREDITS').length, flow = flowRef.current.get(session.id); if (flow) { track('classroom_completed', { sessionId: flow.flowId, props: { durationSeconds: Math.max(0, Math.round((Date.now() - flow.startedAt) / 1000)), rosterSize: session.roster.length, consumedCredits: result.creditResults.filter((row) => ['CONSUMED','ALREADY_RECORDED'].includes(row.status)).length, noValidCredits: missing } }); flowRef.current.delete(session.id); } setMessage(practice ? '练习完成；这些状态只保存在当前浏览器演示中，没有写入真实课堂或课时账本。' : missing ? `课堂已保存；${missing} 位到课学生没有可用课时，请管理员核对课包。` : '课堂和课时记录已保存。'); qc.invalidateQueries({ queryKey }); }, onError: (error: any, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_failed', { sessionId: flow.flowId, props: { stage: 'close' } }); setMessage(error.message); } });
+  const grant = useMutation({
+    mutationFn: () => api<{ batchId: string; total: number; results: { studentId: string; name: string; available: number }[] }>('/points/grants', {
+      body: { studentIds: rewardIds, direction: 'ADD', amount: rewardAmount, reason: rewardReason },
+      idempotencyKey: rewardKey.current || (rewardKey.current = newFlowId()),
+    }),
+    onSuccess: (result) => { setRewardResult(result); setRewardError(''); void qc.invalidateQueries({ queryKey: ['classroom-reward-quota', scope] }); if (!practice) void qc.invalidateQueries({ queryKey: ['students', 'live'] }); },
+    onError: (error: any) => setRewardError(error.message || '积分发放失败，请检查额度后重试。'),
+  });
   if (query.isLoading) return <div className="ty phone"><Topbar title="课堂" /><main className="page"><Loading /></main>{!practice && <Tabbar items={TEACHER_TABS} />}</div>;
   return <div className="ty phone"><Topbar title="今天的课堂" />
     <main className="page" style={{ gap: 14 }}>
@@ -83,6 +100,17 @@ export function TeacherClassroom() {
           </select></div>)}
           {message && <p className="note" role="status">{message}</p>}
           {current.status !== 'COMPLETED' && <div className="row" style={{ gap: 10 }}><button className="btn btn-b" disabled={save.isPending || close.isPending || !current.roster.some((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED')} onClick={() => save.mutate(current)}>保存到课</button><button className="btn btn-g" disabled={close.isPending || statuses && current.roster.some((row) => !statuses[row.studentId] || statuses[row.studentId] === 'UNCONFIRMED')} onClick={() => close.mutate(current)}>{close.isPending ? '正在保存…' : '结束课堂'}</button></div>}
+          {current.status === 'COMPLETED' && attendees.length > 0 && <section className="card col" data-tour="teacher-classroom-reward" style={{ gap: 10, padding: 14, background: '#fbfaf7' }}>
+            <div className="spread" style={{ flexWrap: 'wrap', gap: 8 }}><b>奖励这节课的到课学生</b><span className="note">到课和积分分开记录</span></div>
+            <div className="col" style={{ gap: 6 }} aria-label="选择积分奖励对象">{attendees.map((row) => <label key={row.studentId} className="row" style={{ gap: 8, minHeight: 38 }}><input type="checkbox" checked={rewardIds.includes(row.studentId)} onChange={(event) => { setRewardIds((ids) => event.target.checked ? [...ids, row.studentId] : ids.filter((id) => id !== row.studentId)); setRewardResult(null); setRewardError(''); rewardKey.current = ''; }} /><span>{row.studentName}</span><span className="note">{row.status === 'MAKEUP' ? '补课到课' : '正常到课'}</span></label>)}</div>
+            <div className="row" style={{ flexWrap: 'wrap', gap: 8 }} aria-label="选择奖励分值">{[5, 10, 20, 50].map((amount) => <button key={amount} type="button" className={`chip${rewardAmount === amount ? ' on' : ''}`} aria-pressed={rewardAmount === amount} onClick={() => { setRewardAmount(amount); setRewardResult(null); setRewardError(''); rewardKey.current = ''; }}>+{amount} 分</button>)}</div>
+            <div className="row" style={{ flexWrap: 'wrap', gap: 8 }} aria-label="选择奖励原因">{(rewardReasons.data?.items ?? []).map((item) => <button key={item.id} type="button" className={`chip${rewardReason === item.label ? ' on' : ''}`} aria-pressed={rewardReason === item.label} onClick={() => { setRewardReason(item.label); setRewardResult(null); setRewardError(''); rewardKey.current = ''; }}>{item.label}</button>)}</div>
+            <div className="spread" style={{ flexWrap: 'wrap', gap: 8 }}><span className="note">{rewardQuota.data ? `今日还能发 ${Math.max(0, rewardQuota.data.limit - rewardQuota.data.granted)} 分` : rewardQuota.isError ? '今天的积分额度暂时无法读取' : '正在读取积分额度…'}</span>
+              {rewardResult ? <button type="button" className="btn btn-w btn-sm" onClick={() => { setRewardResult(null); rewardKey.current = ''; }}>再奖励一次</button> : <button type="button" className="btn btn-g btn-sm" disabled={!rewardIds.length || grant.isPending || rewardReasons.isLoading || rewardReasons.isError || rewardQuota.isLoading || rewardQuota.isError || rewardAmount * rewardIds.length > (rewardQuota.data ? rewardQuota.data.limit - rewardQuota.data.granted : 0)} onClick={() => grant.mutate()}>{grant.isPending ? '正在发放…' : !rewardIds.length ? '先选择到课学生' : rewardAmount * rewardIds.length <= (rewardQuota.data ? rewardQuota.data.limit - rewardQuota.data.granted : 0) ? `给 ${rewardIds.length} 位各加 ${rewardAmount} 分` : '今日额度不足'}</button>}
+            </div>
+            {rewardError && <p className="note" role="alert" style={{ color: '#B42A22', margin: 0 }}>{rewardError}</p>}
+            {rewardResult && <div className="col" role="status" style={{ gap: 4, borderTop: '1px solid #e8e3dc', paddingTop: 8 }}><b>已给 {rewardResult.results.length} 位到课学生发放积分。</b>{practice && <span className="note">仅练习数据，没有写入真实积分账本。</span>}{rewardResult.results.map((row: any) => <div key={row.studentId} className="spread"><span>{row.name}</span><span className="note">现在 {row.available} 分</span></div>)}</div>}
+          </section>}
         </section>}
       </>}
     </main>{!practice && <Tabbar items={TEACHER_TABS} />}

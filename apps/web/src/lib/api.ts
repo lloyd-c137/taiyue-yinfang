@@ -22,6 +22,7 @@ const practiceSession = {
     { studentId: 'practice-student-3', studentName: '练习学员三', status: 'UNCONFIRMED' },
   ] as PracticeRosterRow[],
 };
+const practiceClassroomPoints = { granted: 0, dailyLimit: 100, balances: [42, 27, 5] };
 const practiceStudent = { id: 'practice-student-1', name: '练习学员一', login: 'practice-student', classes: '练习班' };
 const practiceAdmin = {
   enrollments: [] as { id: string; courseType: string; enrolledAt: string; status: string; note: string | null }[],
@@ -146,11 +147,14 @@ function practicePricingExamples(rule: PricingRule) {
 export function resetPracticeClassroom() {
   practiceSession.status = 'IN_PROGRESS';
   for (const row of practiceSession.roster) row.status = 'UNCONFIRMED';
+  practiceClassroomPoints.granted = 0;
+  practiceClassroomPoints.balances = [42, 27, 5];
 }
 
 async function practiceApi(path: string, method: string, body?: unknown) {
   const route = path.split('?')[0];
   const pointsPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/teacher/points';
+  const classroomPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/teacher/classroom';
   const followupsPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/followups';
   const pickupPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/delivery';
   const pricingPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/catalog';
@@ -167,6 +171,23 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   const practiceProfileTimeline = route.match(/^\/admin\/profiles\/students\/([^/]+)\/timeline$/);
   const practiceDynamicProfile = route.match(/^\/admin\/profiles\/students\/([^/]+)$/);
   const practiceProfileDetailsRoute = route.match(/^\/admin\/profiles\/students\/([^/]+)\/details$/);
+  if (classroomPractice && method === 'GET' && route === '/reason-templates') return { items: structuredClone(practicePoints.reasons.filter((item) => item.direction === 'ADD')) };
+  if (classroomPractice && method === 'GET' && route === '/points/quota') return { granted: practiceClassroomPoints.granted, limit: practiceClassroomPoints.dailyLimit };
+  if (classroomPractice && method === 'POST' && route === '/points/grants') {
+    const input = body as { studentIds?: string[]; direction?: string; amount?: number; reason?: string } | undefined;
+    const ids = [...new Set(input?.studentIds ?? [])], attending = practiceSession.roster.filter((row) => ['PRESENT', 'MAKEUP'].includes(row.status));
+    const selected = ids.map((studentId) => attending.find((row) => row.studentId === studentId));
+    const reason = practicePoints.reasons.find((item) => item.direction === 'ADD' && item.label === input?.reason);
+    if (practiceSession.status !== 'COMPLETED' || !ids.length || ids.length !== (input?.studentIds?.length ?? 0) || selected.some((row) => !row) || input?.direction !== 'ADD' || !Number.isInteger(input?.amount) || input!.amount! < 1 || input!.amount! > 50 || !reason) throw new ApiErr(400, 'PRACTICE_INVALID', '只能给已结束课堂中的到课学员发放有效积分。');
+    if (practiceClassroomPoints.granted + input!.amount! * ids.length > practiceClassroomPoints.dailyLimit) throw new ApiErr(422, 'PRACTICE_QUOTA', '练习额度不足，请减少人数或分值。');
+    practiceClassroomPoints.granted += input!.amount! * ids.length;
+    const results = selected.map((row) => {
+      const index = practiceSession.roster.findIndex((item) => item.studentId === row!.studentId);
+      practiceClassroomPoints.balances[index] += input!.amount!;
+      return { studentId: row!.studentId, name: row!.studentName, available: practiceClassroomPoints.balances[index] };
+    });
+    return { batchId: practiceId(), total: input!.amount! * ids.length, results, practiceOnly: true };
+  }
   if (redemptionPractice && method === 'GET' && route === '/classes') return { items: [{ id: 'practice-redeem-class', name: '兑换练习班', students: practiceRedemption.students.length }] };
   if (redemptionPractice && method === 'GET' && route === '/students') {
     const params = new URLSearchParams(path.split('?')[1] ?? ''), q = (params.get('q') ?? '').trim().toLowerCase(), classId = params.get('classId');
