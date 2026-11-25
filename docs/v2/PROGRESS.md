@@ -6,7 +6,7 @@ Updated: 2026-11-25 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current branch HEAD: `6e16f30 Minimize and version product telemetry` on `feat/taiyue-v2-platform` (progress metadata update is being recorded).
+- Current branch: `feat/taiyue-v2-platform`; telemetry code commit `6e16f30`, latest recorded progress checkpoint `f942fb2`.
 - Latest functional code commit: `6e16f30 Minimize and version product telemetry`; it follows `930d7a9 Implement guided onboarding spotlight`, `2a33474 Add admin student profile basics`, and `10258b4 Paginate student timelines and reconcile close races`. Earlier onboarding milestones: `dce9078` and `6100378`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: minimized, versioned product behavior telemetry (`6e16f30`); previous milestone: administrator-only student basics with encrypted guardian phone (`2a33474`), following paginated student timelines and concurrent lesson-credit reconciliation (`10258b4`). Earlier scenario coverage includes class transfer (`aaada89`) and teacher-mediated redemption/cancellation (`80ddb98`).
@@ -16,7 +16,7 @@ Updated: 2026-11-25 (Asia/Singapore)
 ## Completed
 
 - Closed a product-telemetry privacy gap. Migration `0038` versions `events` rows; web-generated telemetry is v2 and a server-side event-specific allowlist discards unknown properties, student IDs, client timestamps, and order references. Phone/email-like search text is omitted while safe product search terms and aggregate result counts remain. Existing v1 clients and historical rows remain supported/preserved. The event CSV includes its version. Shared tests and fresh isolated Worker/D1 integration verified old-flow compatibility, field stripping, search redaction, correct version, and absence of identifiers from export. `pnpm typecheck`, `pnpm test` (9 shared + 56 API), `pnpm build`, `pnpm i18n:check`, Python syntax, `git diff --check`, and `scripts/test-v2-course-flow.sh` passed. No production D1 or deployment used.
-- Code commit: `6e16f30`; progress metadata follows in the next commit. PR #11 remains draft and unmerged.
+- Code commit: `6e16f30`; progress metadata commit: `f942fb2`. PR #11 remains draft and unmerged.
 
 - Implemented the onboarding spotlight engine and stable role-specific target markers, including target readiness observation, responsive bubble placement, previous/next, cross-page in-context navigation, and wait guidance that does not auto-complete any step. Improved admin targets so account creation, class management, settings, and audit links land on the matching tab; narrowed the teacher class target to the schedule selector. Real browser acceptance on isolated synthetic accounts passed for admin desktop and 390×844, teacher schedule selection and attendance action at 390×844; zero console errors. Screenshots: `output/playwright/v2-onboarding-spotlight-admin-desktop.png`, `output/playwright/v2-onboarding-spotlight-admin-390.png`, `output/playwright/v2-onboarding-spotlight-teacher-classroom-390.png`, `output/playwright/v2-onboarding-spotlight-teacher-attendance-390.png`. Full target matrix, missing-target wait behavior, five-viewport layout matrix, and safe practice remain NOT_TESTED/NOT_IMPLEMENTED.
 
