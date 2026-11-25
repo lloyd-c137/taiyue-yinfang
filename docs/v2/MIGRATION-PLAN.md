@@ -1,6 +1,6 @@
 # V2.0 Migration Plan
 
-**Status: V2 migrations `0024`–`0028` applied in isolated local D1 only.** A clean local D1 applied the full sequence through `0028`. No shared or production database was changed. All implementation work uses new sequential migration files. Never edit a migration already present on main or assumed applied elsewhere.
+**Status: V2 migrations through `0037` applied in isolated local D1 only.** The course-flow integration initializes a clean database and applies every checked-in migration through `0037`. No shared or production database was changed. All implementation work uses new sequential migration files. Never edit a migration already present on main or assumed applied elsewhere.
 
 ## Sequence
 
@@ -12,6 +12,7 @@
 6. `0028` adds teacher-mediated student wishlist/goal rows with one active goal and one active copy of each model per student.
 7. Add onboarding progress only with the working onboarding engine.
 8. Add experiment tables only when an actual experiment flow is ready.
+9. `0037` adds an optional administrator-managed student details row. Existing students are left blank; guardian phone is encrypted by the API with `DATA_KEY`. This migration does not fabricate enrollment, guardian-consent, or other historical facts.
 
 ## Data safety
 

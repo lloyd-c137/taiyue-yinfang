@@ -1,6 +1,6 @@
 # V2.0 Data Model
 
-**Status: partial implementation.** Migrations `0024`–`0030` add enrollments, packages, an independent append-only course-credit ledger, recurring schedules, lesson instances, attendance snapshots, correction history, forward-only class relationship history, follow-ups, domain events, teacher-mediated wishlists, onboarding progress, and durable per-student lesson-credit outcomes. Existing V1.2 tables remain authoritative for users, current classes, points, catalog, print tasks, audit, and product events. Legacy class relationship dates remain unknown and are not backfilled.
+**Status: partial implementation.** Migrations `0024`–`0037` add enrollments, packages, an independent append-only course-credit ledger, recurring schedules, lesson instances, attendance snapshots, correction history, forward-only class relationship history, follow-ups, domain events, teacher-mediated wishlists, onboarding progress, durable per-student lesson-credit outcomes, and optional administrator-only student contact details. Existing V1.2 tables remain authoritative for users, current classes, points, catalog, print tasks, audit, and product events. Legacy class relationship dates remain unknown and are not backfilled.
 
 ## Proposed entities
 
@@ -16,6 +16,7 @@
 | `class_membership_history` | Class/teacher/student relationships recorded from V2 onward; V1 dates stay unknown |
 | `followup_records` | Evidence, owner, action, due date, outcome, and subsequent verification |
 | `student_wishlists` | Teacher-mediated active favorites and one current goal per student; removed choices remain historical rows |
+| `student_profile_details` | Optional student grade and guardian contact details; guardian phone is encrypted at rest and this table is readable only through administrator profile routes |
 | `onboarding_progress` | Role, version, lesson/step state, and observed task completion |
 | `lesson_credit_outcomes` | One durable consumed/no-valid-credit decision per attended student and completed lesson; retries recover unfinished decisions and migration backfills prior completed sessions |
 | `admin/analytics/lessons` | Recomputable attendance and credit-coverage metrics from sessions, roster snapshots, outcomes, and ledger; never inferred from points |
