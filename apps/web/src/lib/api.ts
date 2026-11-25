@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import i18n from '../i18n';
-import { basePointsFor, buildDesign, DEFAULT_RULE, DesignSaveReq, handlePointsFor, ModelPatchReq, onboardingStepsForOperation, OnboardingRole, PricingRule, PricingSaveReq, quote as priceQuote, SEAL_STYLES, TaskCreateReq, validateDesign } from '@taiyue/shared';
+import { basePointsFor, buildDesign, CsvParseError, DEFAULT_RULE, DesignSaveReq, handlePointsFor, ModelPatchReq, onboardingStepsForOperation, OnboardingRole, parseCsvRows, PricingRule, PricingSaveReq, quote as priceQuote, SEAL_STYLES, TaskCreateReq, validateDesign } from '@taiyue/shared';
 
 let apiActorRole: OnboardingRole | null = null;
 export const setApiActorRole = (role: OnboardingRole | null) => { apiActorRole = role; };
@@ -518,6 +518,41 @@ async function practiceApi(path: string, method: string, body?: unknown) {
     const user: PracticeDirectoryUser = { id: practiceId(), login, name, role: input!.role as PracticeDirectoryUser['role'], status: 'ACTIVE', classIds };
     practiceDirectory.users.unshift(user);
     return { id: user.id, tempPassword: null, practiceOnly: true };
+  }
+  if (method === 'POST' && route === '/admin/accounts/import') {
+    const input = body as { csv?: unknown; commit?: boolean } | undefined;
+    if (typeof input?.csv !== 'string' || !input.csv.trim()) throw new ApiErr(400, 'IMPORT_EMPTY', '请粘贴或选择学生名单');
+    if (new TextEncoder().encode(input.csv).byteLength > 1_000_000) throw new ApiErr(413, 'IMPORT_TOO_LARGE', '名单文件不能超过 1 MB');
+    let parsed: ReturnType<typeof parseCsvRows>;
+    try { parsed = parseCsvRows(input.csv); } catch (error) {
+      if (error instanceof CsvParseError) throw new ApiErr(400, 'IMPORT_CSV_INVALID', error.message);
+      throw error;
+    }
+    if (parsed[0] && /学号|login/i.test(parsed[0].cells[0] ?? '')) parsed.shift();
+    if (!parsed.length) throw new ApiErr(400, 'IMPORT_EMPTY', '名单里没有学生记录');
+    if (parsed.length > 100) throw new ApiErr(413, 'IMPORT_ROW_LIMIT', '每次最多导入 100 名学生，请分批处理');
+    const existing = new Set(practiceDirectory.users.map((user) => user.login));
+    const seen = new Set<string>();
+    const rows = parsed.map(({ line, cells }) => {
+      const [login = '', name = '', className = ''] = cells;
+      let error: string | null = null;
+      const klass = className ? practiceDirectory.classes.find((item) => item.name === className) : null;
+      if (cells.length < 2 || cells.length > 3) error = '每行需要学号、姓名和可选班级，共 2 或 3 列';
+      else if (!login || !/^[A-Za-z0-9_.-]{2,32}$/.test(login)) error = '学号格式不对';
+      else if (!name) error = '没有名字';
+      else if (name.length > 80) error = '姓名不能超过 80 个字符';
+      else if (existing.has(login) || seen.has(login)) error = '学号重复';
+      else if (className && !klass) error = `没有「${className}」这个班`;
+      if (login) seen.add(login);
+      return { line, login, name, className, classId: klass?.id ?? null, error };
+    });
+    if (!input.commit || rows.some((row) => row.error)) return { rows, ok: !rows.some((row) => row.error), practiceOnly: true };
+    const created = rows.map((row) => ({
+      id: practiceId(), login: row.login, name: row.name, role: 'STUDENT' as const,
+      status: 'ACTIVE' as const, classIds: row.classId ? [row.classId] : [],
+    }));
+    practiceDirectory.users.unshift(...created);
+    return { created: created.map(({ login, name }) => ({ login, name })), practiceOnly: true };
   }
   if (method === 'PATCH' && practiceAccount) {
     const user = practiceDirectory.users.find((entry) => entry.id === practiceAccount[1]);

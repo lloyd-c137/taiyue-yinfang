@@ -82,8 +82,8 @@ function PracticeAdminDirectory() {
     setReady(true);
   }, [client]);
   return <AdminShell practice><section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, marginBottom: 16, border: '2px solid #3280a8', background: '#eef8fc' }}>
-    <b>练习模式 · 创建虚构班级与成员</b>
-    <p className="note" style={{ margin: 0 }}>操作只保存在当前浏览器内存。学生和老师都是虚构名单，不会创建真实账号、登录密码、班级关系或经营数据；刷新页面会清空，练习也不会自动完成新手引导。</p>
+    <b>练习模式 · 班级、名单与批量导入</b>
+    <p className="note" style={{ margin: 0 }}>操作只保存在当前浏览器内存。创建班级、虚构学生和老师，或预览并导入练习 CSV，都不会创建真实账号、登录密码、班级关系或经营数据；刷新页面会清空，练习也不会自动完成新手引导。</p>
     <Link to="/a/accounts?tab=classes" className="note">退出练习</Link>
   </section>{ready ? <Accounts /> : <Loading />}</AdminShell>;
 }

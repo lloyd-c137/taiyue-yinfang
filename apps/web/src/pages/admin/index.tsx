@@ -800,14 +800,14 @@ function People() {
       <div className="row" style={{ flexWrap: 'wrap' }}>
         <div style={{ position: 'relative', flex: 1, minWidth: 260 }}><label htmlFor="aq" className="sr">找人</label><input id="aq" className="input" placeholder="输入名字或学号找人" value={q} onChange={(e) => setQ(e.target.value)} style={{ paddingLeft: 48, background: '#fff' }} /><span style={{ position: 'absolute', left: 14, top: 14, color: '#6E6E6E' }}><Icon n="search" /></span></div>
         {(practice ? [['', '全部'], ['STUDENT', '学生'], ['TEACHER', '老师'], ['DISABLED', '已停用']] : [['', '全部'], ['STUDENT', '学生'], ['TEACHER', '老师'], ['ADMIN', '管理员'], ['DISABLED', '已停用']]).map(([k, l]) => <button key={k} className={`chip${role === k ? ' on' : ''}`} onClick={() => setRole(k)}>{l}</button>)}
-        {!practice && <button className="btn btn-w btn-sm" onClick={() => setImp(true)}><Icon n="upload" />从表格导入学生</button>}<button className="btn btn-g btn-sm" onClick={() => setAdd(true)}><Icon n="plus" w={3} />{practice ? '加练习成员' : '加一个人'}</button>
+        <button className="btn btn-w btn-sm" onClick={() => setImp(true)}><Icon n="upload" />{practice ? '练习导入学生' : '从表格导入学生'}</button><button className="btn btn-g btn-sm" onClick={() => setAdd(true)}><Icon n="plus" w={3} />{practice ? '加练习成员' : '加一个人'}</button>
       </div>
       <div className="card" data-tour="admin-teacher-profile" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>名字</th><th>账号</th><th>身份</th><th>班级</th><th>最近登录</th><th /></tr></thead><tbody>
         {list.data?.items.map((u) => <tr key={u.id}><td><span className="row" style={{ fontSize: 17 }}><Avatar name={u.name} s={36} />{u.name}</span></td><td>{u.login}</td><td>{u.status === 'DISABLED' ? <span className="pill p-gray">已停用</span> : <span className={`pill ${roleName[u.role][0]}`}>{roleName[u.role][1]}</span>}</td><td>{u.classes ?? '—'}</td><td className="muted">{practice ? '仅练习名单' : u.role === 'STUDENT' ? '学生不用登录' : u.lastLoginAt ? timeAgo(u.lastLoginAt) : u.mustChange ? '还没登录过' : '—'}</td><td>{u.role === 'TEACHER' && <button className="btn btn-w btn-sm" style={{ marginRight: 6 }} onClick={() => setProfile(u)}>看档案</button>}<button className="btn btn-w btn-sm" onClick={() => setEdit(u)}>管理</button></td></tr>)}
       </tbody></table></div>
       <div className="row" style={{ padding: '12px 16px', borderRadius: 14, background: practice ? '#EAF6FC' : '#FFF0D5', color: practice ? '#1D6386' : '#9A5200', fontWeight: 800, fontSize: 14 }}><Icon n="alert" />{practice ? '名单只存在当前浏览器内存，不会创建真实账号或登录凭证。' : '修改身份或停用后，这个人所有登录会立即失效；系统至少保留一名管理员'}</div>
       {add && <AddPerson practice={practice} classes={classes.data?.items ?? []} onClose={() => setAdd(false)} onDone={(r) => { setAdd(false); if (r.pwd) setSecret({ title: '账号建好了', rows: [{ ...r, pwd: r.pwd }] }); else setToast(practice ? `${r.name}已加入练习名单，没有创建真实账号。` : `${r.name}加好了（学生不用登录）`); qc.invalidateQueries({ queryKey: ['accounts', scope] }); qc.invalidateQueries({ queryKey: ['classes', scope] }); }} />}
-      {imp && <Import onClose={() => setImp(false)} onDone={(n) => { setImp(false); setToast(`导入了 ${n} 个学生（学生不用登录）`); qc.invalidateQueries({ queryKey: ['accounts'] }); }} />}
+      {imp && <Import practice={practice} onClose={() => setImp(false)} onDone={(n) => { setImp(false); setToast(practice ? `已导入 ${n} 名虚构学生，只保存在练习名单。` : `导入了 ${n} 个学生（学生不用登录）`); qc.invalidateQueries({ queryKey: ['accounts', scope] }); qc.invalidateQueries({ queryKey: ['classes', scope] }); }} />}
       {edit && <EditPerson practice={practice} u={edit} classes={classes.data?.items ?? []} onClose={() => setEdit(null)} onReset={(pwd) => { setSecret({ title: '密码重置好了', rows: [{ name: edit.name, login: edit.login, pwd }] }); setEdit(null); }} onDone={() => { setEdit(null); qc.invalidateQueries({ queryKey: ['accounts', scope] }); qc.invalidateQueries({ queryKey: ['classes', scope] }); }} />}
       {profile && <TeacherProfile teacher={profile} onClose={() => setProfile(null)} />}
       {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
@@ -880,20 +880,21 @@ function EditPerson({ u, classes, onClose, onDone, onReset, practice = false }: 
   );
 }
 
-function Import({ onClose, onDone }: { onClose: () => void; onDone: (n: number) => void }) {
+function Import({ onClose, onDone, practice = false }: { onClose: () => void; onDone: (n: number) => void; practice?: boolean }) {
   const [csv, setCsv] = useState(''), [rows, setRows] = useState<any[] | null>(null), [err, setErr] = useState<string | null>(null);
   const check = useMutation({ mutationFn: () => api<{ rows: any[]; ok: boolean }>('/admin/accounts/import', { body: { csv }, idem: false }), onSuccess: (r) => { setErr(null); setRows(r.rows); }, onError: (e: any) => { setRows(null); setErr(e.message); } });
   const commit = useMutation({ mutationFn: () => api<{ created: any[] }>('/admin/accounts/import', { body: { csv, commit: true } }), onSuccess: (r) => onDone(r.created.length), onError: (e: any) => setErr(e.message) });
   const bad = rows?.some((r) => r.error);
   return (
-    <Modal label="从表格导入学生" onClose={onClose}>
-      <h2 style={{ fontSize: 24, fontWeight: 900 }}>从表格导入学生</h2>
+    <Modal label={practice ? '练习导入学生' : '从表格导入学生'} onClose={onClose}>
+      <h2 style={{ fontSize: 24, fontWeight: 900 }}>{practice ? '练习导入学生' : '从表格导入学生'}</h2>
+      {practice && <p className="note" role="status">练习导入只写入当前浏览器内存中的虚构名单，不会创建真实学生账号；刷新后会清空。</p>}
       <p className="note">每行一个学生：学号，姓名，班级（班级可以不填）。支持 Excel 复制粘贴或 CSV 文件，每次最多 100 人；导入前会检查重复学号、班级和格式。</p>
       <input type="file" accept=".csv,.txt" className="input" style={{ height: 'auto', padding: 12 }} aria-label="选择 CSV 文件" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setCsv(await f.text()); setRows(null); setErr(null); } }} />
       <textarea className="input" rows={6} value={csv} onChange={(e) => { setCsv(e.target.value); setRows(null); setErr(null); }} placeholder={'S2026001,林小悦,周六篆刻班\nS2026002,李想,周六篆刻班'} aria-label="学生名单" />
       {rows && <><p className="note" role="status">已检查 {rows.length} 条；{rows.filter((r) => r.error).length ? `有 ${rows.filter((r) => r.error).length} 条需要修正。` : '全部可以导入。'}</p><div className="card" style={{ overflowX: 'auto', maxHeight: 260 }}><table className="tbl"><tbody>{rows.map((r) => <tr key={r.line}><td>{r.line}</td><td>{r.login}</td><td>{r.name}</td><td>{r.className}</td><td>{r.error ? <span className="err">{r.error}</span> : <span style={{ color: '#2B6E1C' }}>可以导入</span>}</td></tr>)}</tbody></table></div></>}
       {err && <p className="err">{err}</p>}
-      {!rows || bad ? <button className="btn btn-b" disabled={!csv.trim() || check.isPending} onClick={() => check.mutate()}>{bad ? '改好了，再检查一次' : '先检查一下'}</button> : <button className="btn btn-g" disabled={commit.isPending} onClick={() => commit.mutate()}>导入 {rows.length} 个学生</button>}
+      {!rows || bad ? <button className="btn btn-b" disabled={!csv.trim() || check.isPending} onClick={() => check.mutate()}>{bad ? '改好了，再检查一次' : '先检查一下'}</button> : <button className="btn btn-g" disabled={commit.isPending} onClick={() => commit.mutate()}>{practice ? `加入练习名单 ${rows.length} 人` : `导入 ${rows.length} 个学生`}</button>}
     </Modal>
   );
 }
