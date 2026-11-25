@@ -1,4 +1,5 @@
 import { EVENT_SCHEMA_VERSION } from '@taiyue/shared';
+import { inPracticeMode } from './api';
 
 /**
  * 数据埋点：攒一批再发（每 4 秒、攒够 20 条或页面隐藏时），失败就丢掉，不影响老师操作。
@@ -17,6 +18,7 @@ function flush() {
 }
 
 export function track(name: Ev['name'], data: Omit<Ev, 'name' | 'schemaVersion'> = {}) {
+  if (inPracticeMode()) return;
   queue.push({ schemaVersion: EVENT_SCHEMA_VERSION, name, ...data });
   if (queue.length >= 20) flush();
   else if (!timer) timer = window.setTimeout(flush, 4000);

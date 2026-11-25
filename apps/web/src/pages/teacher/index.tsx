@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SEAL_STYLES, SealDesign, MODEL_CATEGORIES, buildDesign, validateDesign, gradeMatches } from '@taiyue/shared';
-import { api, ApiErr } from '../../lib/api';
+import { api, ApiErr, inPracticeMode, resetPracticeClassroom } from '../../lib/api';
 import { useMe } from '../../lib/auth';
 import { Avatar, BrandBar, Coin, CoinFly, Confetti, Empty, Feedback, FriendlyPill, HandleImg, Icon, Loading, Modal, SealPreview, Steps, Stepper, Swatches, Tabbar, Topbar, fontStack, timeAgo } from '../../components/ui';
 import { TaskView, itemName } from '../shared/TaskDetail';
@@ -53,22 +53,25 @@ export function TeacherHome() {
 type LessonSession = { id: string; className: string | null; startsAt: string; endsAt: string; status: string; roster: { studentId: string; studentName: string; status: string }[] };
 export function TeacherClassroom() {
   const qc = useQueryClient();
+  const practice = inPracticeMode();
   const flowRef = useRef(new Map<string, { flowId: string; startedAt: number }>());
-  const query = useQuery({ queryKey: ['teacher-sessions-today'], queryFn: () => api<{ sessions: LessonSession[]; timezone: string }>('/teacher/sessions/today'), refetchInterval: 30_000 });
+  const queryKey = ['teacher-sessions-today', practice ? 'practice' : 'live'];
+  const query = useQuery({ queryKey, queryFn: () => api<{ sessions: LessonSession[]; timezone: string }>('/teacher/sessions/today'), refetchInterval: 30_000 });
   const [selectedId, setSelectedId] = useState(''), [statuses, setStatuses] = useState<Record<string, string>>({}), [message, setMessage] = useState('');
   const current = query.data?.sessions.find((session) => session.id === selectedId) ?? query.data?.sessions[0];
   useEffect(() => { if (current) { setSelectedId(current.id); setStatuses(Object.fromEntries(current.roster.map((row) => [row.studentId, row.status]))); setMessage(''); } }, [current?.id]);
   useEffect(() => { if (!current || current.status === 'COMPLETED') return; const flowId = newFlowId(); flowRef.current.set(current.id, { flowId, startedAt: Date.now() }); track('classroom_open', { sessionId: flowId, props: { rosterSize: current.roster.length } }); }, [current?.id]);
-  const save = useMutation({ mutationFn: (session: LessonSession) => api('/teacher/sessions/' + encodeURIComponent(session.id) + '/attendance', { body: { records: session.roster.filter((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED').map((row) => ({ studentId: row.studentId, status: statuses[row.studentId] })) } }), onSuccess: (_, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_attendance_saved', { sessionId: flow.flowId, props: { rosterSize: session.roster.length } }); qc.invalidateQueries({ queryKey: ['teacher-sessions-today'] }); }, onError: (_, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_failed', { sessionId: flow.flowId, props: { stage: 'attendance' } }); } });
+  const save = useMutation({ mutationFn: (session: LessonSession) => api('/teacher/sessions/' + encodeURIComponent(session.id) + '/attendance', { body: { records: session.roster.filter((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED').map((row) => ({ studentId: row.studentId, status: statuses[row.studentId] })) } }), onSuccess: (_, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_attendance_saved', { sessionId: flow.flowId, props: { rosterSize: session.roster.length } }); qc.invalidateQueries({ queryKey }); }, onError: (_, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_failed', { sessionId: flow.flowId, props: { stage: 'attendance' } }); } });
   const close = useMutation({ mutationFn: async (session: LessonSession) => {
     const records = session.roster.filter((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED').map((row) => ({ studentId: row.studentId, status: statuses[row.studentId] }));
     if (records.length) await api('/teacher/sessions/' + encodeURIComponent(session.id) + '/attendance', { body: { records } });
     return api<{ creditResults: { studentId: string; status: string }[] }>('/teacher/sessions/' + encodeURIComponent(session.id) + '/close', { body: {} });
-  }, onSuccess: (result, session) => { const missing = result.creditResults.filter((row) => row.status === 'NO_VALID_CREDITS').length, flow = flowRef.current.get(session.id); if (flow) { track('classroom_completed', { sessionId: flow.flowId, props: { durationSeconds: Math.max(0, Math.round((Date.now() - flow.startedAt) / 1000)), rosterSize: session.roster.length, consumedCredits: result.creditResults.filter((row) => ['CONSUMED','ALREADY_RECORDED'].includes(row.status)).length, noValidCredits: missing } }); flowRef.current.delete(session.id); } setMessage(missing ? `课堂已保存；${missing} 位到课学生没有可用课时，请管理员核对课包。` : '课堂和课时记录已保存。'); qc.invalidateQueries({ queryKey: ['teacher-sessions-today'] }); }, onError: (error: any, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_failed', { sessionId: flow.flowId, props: { stage: 'close' } }); setMessage(error.message); } });
-  if (query.isLoading) return <div className="ty phone"><Topbar title="课堂" /><main className="page"><Loading /></main><Tabbar items={TEACHER_TABS} /></div>;
+  }, onSuccess: (result, session) => { const missing = result.creditResults.filter((row) => row.status === 'NO_VALID_CREDITS').length, flow = flowRef.current.get(session.id); if (flow) { track('classroom_completed', { sessionId: flow.flowId, props: { durationSeconds: Math.max(0, Math.round((Date.now() - flow.startedAt) / 1000)), rosterSize: session.roster.length, consumedCredits: result.creditResults.filter((row) => ['CONSUMED','ALREADY_RECORDED'].includes(row.status)).length, noValidCredits: missing } }); flowRef.current.delete(session.id); } setMessage(practice ? '练习完成；这些状态只保存在当前浏览器演示中，没有写入真实课堂或课时账本。' : missing ? `课堂已保存；${missing} 位到课学生没有可用课时，请管理员核对课包。` : '课堂和课时记录已保存。'); qc.invalidateQueries({ queryKey }); }, onError: (error: any, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_failed', { sessionId: flow.flowId, props: { stage: 'close' } }); setMessage(error.message); } });
+  if (query.isLoading) return <div className="ty phone"><Topbar title="课堂" /><main className="page"><Loading /></main>{!practice && <Tabbar items={TEACHER_TABS} />}</div>;
   return <div className="ty phone"><Topbar title="今天的课堂" />
     <main className="page" style={{ gap: 14 }}>
-      <p className="note">按门店时区显示。只有实际到课或补课会尝试扣除课时；积分仍可单独登记。</p>
+      {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 仅限当前浏览器演示</b><p className="note" style={{ margin: 0 }}>学生名单是虚构的，状态不会写入课堂、积分、课时、订单、生产或经营统计。刷新页面会重新开始。</p><div className="row" style={{ gap: 12 }}><Link to="/t" className="note">退出练习</Link>{current?.status === 'COMPLETED' && <button className="btn btn-b" onClick={() => { resetPracticeClassroom(); void qc.invalidateQueries({ queryKey }); }}>再练一次</button>}</div></section>}
+      <p className="note">{practice ? '这是虚构课堂演示；所有状态都只保存在当前页面内存中。' : '按门店时区显示。只有实际到课或补课会尝试扣除课时；积分仍可单独登记。'}</p>
       {query.error ? <Feedback ok={false} title="课堂暂时打不开" sub={(query.error as Error).message} button="知道了" onClose={() => void query.refetch()} /> : null}
       {!query.data?.sessions.length ? <Empty text="今天没有排给你的课堂" /> : <>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-tour="teacher-classroom">{query.data.sessions.map((session) => <button key={session.id} className={`chip${current?.id === session.id ? ' on' : ''}`} onClick={() => setSelectedId(session.id)}>{new Date(session.startsAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} · {session.className || '个人课'}</button>)}</div>
@@ -82,7 +85,7 @@ export function TeacherClassroom() {
           {current.status !== 'COMPLETED' && <div className="row" style={{ gap: 10 }}><button className="btn btn-b" disabled={save.isPending || close.isPending || !current.roster.some((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED')} onClick={() => save.mutate(current)}>保存到课</button><button className="btn btn-g" disabled={close.isPending || statuses && current.roster.some((row) => !statuses[row.studentId] || statuses[row.studentId] === 'UNCONFIRMED')} onClick={() => close.mutate(current)}>{close.isPending ? '正在保存…' : '结束课堂'}</button></div>}
         </section>}
       </>}
-    </main><Tabbar items={TEACHER_TABS} />
+    </main>{!practice && <Tabbar items={TEACHER_TABS} />}
   </div>;
 }
 

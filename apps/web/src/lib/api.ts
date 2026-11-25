@@ -4,6 +4,7 @@ import { onboardingStepsForOperation, OnboardingRole } from '@taiyue/shared';
 
 let apiActorRole: OnboardingRole | null = null;
 export const setApiActorRole = (role: OnboardingRole | null) => { apiActorRole = role; };
+export const inPracticeMode = () => typeof window !== 'undefined' && window.location.pathname.startsWith('/practice/');
 
 export class ApiErr extends Error {
   constructor(public status: number, public code: string, message: string, public details?: any) { super(message); }
@@ -11,8 +12,42 @@ export class ApiErr extends Error {
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
 
+type PracticeRosterRow = { studentId: string; studentName: string; status: string };
+const practiceSession = {
+  id: 'practice-session', className: '练习班',
+  startsAt: new Date(Date.now() - 20 * 60_000).toISOString(), endsAt: new Date(Date.now() + 40 * 60_000).toISOString(),
+  status: 'IN_PROGRESS', roster: [
+    { studentId: 'practice-student-1', studentName: '练习学员一', status: 'UNCONFIRMED' },
+    { studentId: 'practice-student-2', studentName: '练习学员二', status: 'UNCONFIRMED' },
+    { studentId: 'practice-student-3', studentName: '练习学员三', status: 'UNCONFIRMED' },
+  ] as PracticeRosterRow[],
+};
+export function resetPracticeClassroom() {
+  practiceSession.status = 'IN_PROGRESS';
+  for (const row of practiceSession.roster) row.status = 'UNCONFIRMED';
+}
+
+async function practiceApi(path: string, method: string, body?: unknown) {
+  const attendance = path.match(/^\/teacher\/sessions\/([^/]+)\/attendance$/);
+  if (method === 'GET' && path === '/teacher/sessions/today') return { sessions: [structuredClone(practiceSession)], timezone: 'Asia/Singapore' };
+  if (attendance?.[1] === practiceSession.id && method === 'POST') {
+    const records = (body as { records?: { studentId: string; status: string }[] } | undefined)?.records ?? [];
+    for (const record of records) {
+      const row = practiceSession.roster.find((student) => student.studentId === record.studentId);
+      if (row && ['PRESENT', 'EXCUSED', 'ABSENT', 'MAKEUP', 'CANCELLED', 'UNCONFIRMED'].includes(record.status)) row.status = record.status;
+    }
+    return { ok: true, practiceOnly: true };
+  }
+  if (method === 'POST' && path === `/teacher/sessions/${practiceSession.id}/close`) {
+    practiceSession.status = 'COMPLETED';
+    return { practiceOnly: true, creditResults: practiceSession.roster.filter((row) => ['PRESENT', 'MAKEUP'].includes(row.status)).map((row) => ({ studentId: row.studentId, status: 'PRACTICE_ONLY' })) };
+  }
+  throw new ApiErr(403, 'PRACTICE_UNAVAILABLE', '练习模式只开放课堂签到模拟；不会连接真实业务数据。');
+}
+
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; form?: FormData; idem?: boolean; idempotencyKey?: string } = {}): Promise<T> {
   const method = opts.method ?? (opts.body !== undefined || opts.form ? 'POST' : 'GET');
+  if (inPracticeMode() && path !== '/auth/me') return await practiceApi(path, method, opts.body) as T;
   const headers: Record<string, string> = { 'x-requested-with': 'taiyue' };
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
   if (method !== 'GET' && opts.idem !== false && !opts.form) headers['idempotency-key'] = opts.idempotencyKey ?? newKey();

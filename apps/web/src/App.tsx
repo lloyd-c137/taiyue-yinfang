@@ -18,7 +18,8 @@ export function App() {
   const { me, loading } = useAuth();
   const loc = useLocation();
   const isTechPath = loc.pathname.startsWith('/tech');
-  useEffect(() => { if (!isTechPath && me && !me.mustChangePassword) return connectRealtime(); }, [me?.id, me?.mustChangePassword, isTechPath]);
+  const isPracticePath = loc.pathname.startsWith('/practice/');
+  useEffect(() => { if (!isTechPath && !isPracticePath && me && !me.mustChangePassword) return connectRealtime(); }, [me?.id, me?.mustChangePassword, isTechPath, isPracticePath]);
   useEffect(() => { window.scrollTo(0, 0); }, [loc.pathname]);
   if (loc.pathname.startsWith('/tech')) return <TechApp />;
   if (loading) return <div className="ty phone"><Loading /></div>;
@@ -31,6 +32,7 @@ export function App() {
       {me.role === 'TEACHER' && <>
         <Route path="/t" element={<TeacherHome />} />
         <Route path="/t/classroom" element={<TeacherClassroom />} />
+        <Route path="/practice/teacher/classroom" element={<TeacherClassroom />} />
         <Route path="/t/points" element={<TeacherPoints />} />
         <Route path="/t/print" element={<TeacherPrint />} />
         <Route path="/t/handout" element={<Handout />} />
@@ -55,6 +57,6 @@ export function App() {
         <Route path="/a/tasks/:id" element={<TaskDetail />} />
       </>}
       <Route path="*" element={<Navigate to={home} replace />} />
-    </Routes><OnboardingGuide me={me} /></>
+    </Routes>{!isPracticePath && <OnboardingGuide me={me} />}</>
   );
 }
