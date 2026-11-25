@@ -6,9 +6,9 @@ Updated: 2026-11-26 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Latest implementation commit: `78be741` (isolated administrator student-import practice), on `feat/taiyue-v2-platform`. PR #11 remains open and draft.
+- Latest implementation commit: `8cbd0c8` (mobile admin guide no longer overlaps page content), on `feat/taiyue-v2-platform`. PR #11 remains open and draft.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest functional milestone: administrator CSV import can now be practiced with the real preview UI in a memory-only directory; duplicate validation, class assignment, and refresh reset were browser verified. Earlier account creation and membership changes reject missing, inactive, or cross-store classes; role-only changes close historical membership and clear stale class links.
+- Latest functional milestone: administrator CSV import can now be practiced with the real preview UI in a memory-only directory; duplicate validation, class assignment, and refresh reset were browser verified. The fixed mobile onboarding launcher now returns to document flow after page content, so it cannot cover student choices. Earlier account creation and membership changes reject missing, inactive, or cross-store classes; role-only changes close historical membership and clear stale class links.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; its head matched the pushed branch during final verification. Production remains undeployed.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
