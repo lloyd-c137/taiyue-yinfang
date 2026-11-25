@@ -6,7 +6,7 @@ Updated: 2026-11-26 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Latest implementation commit: `0eb8635` (isolated teacher redemption practice), on `feat/taiyue-v2-platform`. PR #11 remains open and draft.
+- Latest implementation commit: `02e9090` (attendance-aware classroom rewards), on `feat/taiyue-v2-platform`. PR #11 remains open and draft.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: the teacher classroom now has an attendance-aware reward block after a session closes. It defaults to PRESENT/MAKEUP students, allows individual or batch selection, reason and amount templates, displays remaining quota, and reports balances after reward; attendance and points remain separate records. The same block runs through the isolated classroom adapter during practice.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; its head matched the pushed branch during final verification. Production remains undeployed.
