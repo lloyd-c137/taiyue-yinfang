@@ -23,9 +23,12 @@ export async function endSession(c: AppCtx) {
   const token = getCookie(c, COOKIE);
   if (token) {
     const sid = await sha256Hex(token);
-    const session = await one<{ store_id: string }>(c.env.DB, 'SELECT u.store_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=?', sid);
-    await c.env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE id=? AND revoked_at IS NULL').bind(now(), sid).run();
-    if (session) c.executionCtx.waitUntil(hubCall(c.env, session.store_id, '/kick-sessions', { sessionIds: [sid] }).catch(() => undefined));
+    const session = await one<{ store_id: string }>(c.env.DB, 'SELECT u.store_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND u.store_id=?', sid, c.env.STORE_ID);
+    if (session) {
+      await c.env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE id=? AND revoked_at IS NULL AND user_id IN (SELECT id FROM users WHERE store_id=?)')
+        .bind(now(), sid, c.env.STORE_ID).run();
+      c.executionCtx.waitUntil(hubCall(c.env, session.store_id, '/kick-sessions', { sessionIds: [sid] }).catch(() => undefined));
+    }
   }
   deleteCookie(c, COOKIE, { path: '/', secure: true });
 }
@@ -45,7 +48,7 @@ export async function loadSession(env: Env, token: string | undefined) {
   if (!token) return null;
   const sid = await sha256Hex(token);
   const s = await one<SessionRow>(env.DB, `SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, u.role, u.display_name, u.store_id, u.status, u.must_change_password
-    FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id=? AND s.revoked_at IS NULL`, sid);
+    FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id=? AND s.revoked_at IS NULL AND u.store_id=?`, sid, env.STORE_ID);
   // 学生不登录（老师代为兑换），遗留的学生会话一律无效
   if (!s || s.status !== 'ACTIVE' || s.role === 'STUDENT') return null;
   const t = Date.now();

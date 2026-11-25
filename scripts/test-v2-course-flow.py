@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real Worker + isolated D1 integration for enrollment, package, attendance, and credit idempotency."""
 import argparse
+import atexit
 import concurrent.futures
 import csv
 import http.cookies
@@ -8,7 +9,10 @@ import io
 import json
 import os
 import secrets
+import signal
+import socket
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -22,15 +26,18 @@ BASE = args.base_url.rstrip('/')
 D1_PERSIST = args.d1_persist
 repo_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 suffix = secrets.token_hex(4)
+secondary_process = None
+secondary_base = None
 
 
-def call(method, path, body=None, token=None, extra=None):
+def call(method, path, body=None, token=None, extra=None, base_url=None):
     headers = {'content-type': 'application/json', 'x-requested-with': 'taiyue'}
     if token:
         headers['cookie'] = '__Host-ty_sid=' + token
     if extra:
         headers.update(extra)
-    request_url = BASE.split('/api/v1', 1)[0] + path if path.startswith('/gateway/') else BASE + path
+    root = (base_url or BASE).rstrip('/')
+    request_url = root.split('/api/v1', 1)[0] + path if path.startswith('/gateway/') else root + path
     request = urllib.request.Request(request_url, data=None if body is None else json.dumps(body).encode(), headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
@@ -48,8 +55,8 @@ def call(method, path, body=None, token=None, extra=None):
         return error.code, data, None, {key.lower(): value for key, value in error.headers.items()}
 
 
-def ok(method, path, body=None, token=None, extra=None):
-    status, data, token_out, _ = call(method, path, body, token, extra)
+def ok(method, path, body=None, token=None, extra=None, base_url=None):
+    status, data, token_out, _ = call(method, path, body, token, extra, base_url)
     if status >= 400:
         raise AssertionError(f'{method} {path}: HTTP {status}: {data}')
     return data, token_out
@@ -68,6 +75,42 @@ def d1(sql):
     ], cwd=os.path.join(repo_dir, 'apps', 'api'), check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
+def start_store_worker(store_id):
+    global secondary_process, secondary_base
+    with socket.socket() as server:
+        server.bind(('127.0.0.1', 0))
+        port = server.getsockname()[1]
+    secondary_base = f'http://127.0.0.1:{port}/api/v1'
+    log = open(os.path.join(D1_PERSIST, f'{store_id}-worker.log'), 'w')
+    secondary_process = subprocess.Popen([
+        'pnpm', 'exec', 'wrangler', 'dev', '--local', '--port', str(port), '--persist-to', D1_PERSIST,
+        '--var', 'DATA_KEY:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', '--var', f'STORE_ID:{store_id}',
+    ], cwd=os.path.join(repo_dir, 'apps', 'api'), stdout=log, stderr=subprocess.STDOUT,
+       start_new_session=True)
+    def stop_worker():
+        if secondary_process and secondary_process.poll() is None:
+            os.killpg(secondary_process.pid, signal.SIGTERM)
+            try:
+                secondary_process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(secondary_process.pid, signal.SIGKILL)
+                secondary_process.wait(timeout=5)
+        log.close()
+    atexit.register(stop_worker)
+    for _ in range(60):
+        if secondary_process.poll() is not None:
+            log.flush()
+            raise AssertionError(f'second store Worker exited early; see {store_id}-worker.log')
+        try:
+            status, health, _, _ = call('GET', '/health', base_url=secondary_base)
+            if status == 200 and health.get('ok'):
+                return
+        except (urllib.error.URLError, TimeoutError):
+            pass
+        time.sleep(.5)
+    raise AssertionError(f'second store Worker did not become healthy; see {store_id}-worker.log')
+
+
 now = datetime.now(timezone.utc)
 setup, _ = ok('POST', '/auth/setup', {
     'token': 'v2-integration-setup-token', 'login': 'v2-admin',
@@ -75,6 +118,52 @@ setup, _ = ok('POST', '/auth/setup', {
 })
 admin_data, admin = ok('POST', '/auth/login', {'login': 'v2-admin', 'password': 'Local-Only-Admin-2026'})
 check(bool(setup.get('id') and admin_data['role'] == 'ADMIN' and admin), 'isolated D1 admin setup and password login')
+
+secondary_store = f'store-{suffix}'
+secondary_admin_id = f'admin-{suffix}'
+secondary_login = f'admin-{suffix}'
+d1(f"INSERT INTO stores(id,name,timezone) VALUES('{secondary_store}','隔离测试门店','UTC');")
+d1(f"""INSERT INTO users(id,store_id,login,display_name,role,status,password_hash,password_salt,password_iter,must_change_password,created_at,updated_at)
+SELECT '{secondary_admin_id}','{secondary_store}','{secondary_login}','隔离门店管理员','ADMIN',status,password_hash,password_salt,password_iter,0,created_at,updated_at
+FROM users WHERE id='{setup['id']}';
+INSERT INTO wallets(user_id,updated_at) VALUES('{secondary_admin_id}','{now.isoformat()}');""")
+start_store_worker(secondary_store)
+secondary_login_data, secondary_admin = ok('POST', '/auth/login', {
+    'login': secondary_login, 'password': 'Local-Only-Admin-2026',
+}, base_url=secondary_base)
+check(secondary_login_data['role'] == 'ADMIN' and bool(secondary_admin), 'second store runtime logs in its own administrator')
+secondary_class, _ = ok('POST', '/admin/classes', {'name': '隔离门店班级'}, secondary_admin, base_url=secondary_base)
+secondary_student, _ = ok('POST', '/admin/accounts', {
+    'login': f'foreign-{suffix}', 'displayName': '隔离门店学生', 'role': 'STUDENT', 'classIds': [secondary_class['id']],
+}, secondary_admin, base_url=secondary_base)
+
+main_me_status, main_me_with_secondary_cookie, _, _ = call('GET', '/auth/me', token=secondary_admin)
+secondary_me_status, secondary_me_with_main_cookie, _, _ = call('GET', '/auth/me', token=admin, base_url=secondary_base)
+main_foreign_logout_status, _, _, _ = call('POST', '/auth/logout', token=secondary_admin)
+secondary_foreign_logout_status, _, _, _ = call('POST', '/auth/logout', token=admin, base_url=secondary_base)
+secondary_after_foreign_logout_status, secondary_after_foreign_logout, _, _ = call('GET', '/auth/me', token=secondary_admin, base_url=secondary_base)
+main_after_foreign_logout_status, main_after_foreign_logout, _, _ = call('GET', '/auth/me', token=admin)
+main_foreign_session_status, _, _, _ = call('GET', '/classes', token=secondary_admin)
+secondary_foreign_session_status, _, _, _ = call('GET', '/classes', token=admin, base_url=secondary_base)
+main_class_list, _ = ok('GET', '/classes', token=admin)
+secondary_class_list, _ = ok('GET', '/classes', token=secondary_admin, base_url=secondary_base)
+foreign_profile_status, foreign_profile_body, _, _ = call(
+    'GET', f"/admin/profiles/students/{secondary_student['id']}", token=admin)
+check(main_me_status == 200 and secondary_me_status == 200 and
+      main_me_with_secondary_cookie == {'user': None} and secondary_me_with_main_cookie == {'user': None} and
+      main_foreign_logout_status == 200 and secondary_foreign_logout_status == 200 and
+      secondary_after_foreign_logout_status == 200 and secondary_after_foreign_logout.get('user', {}).get('id') == secondary_admin_id and
+      main_after_foreign_logout_status == 200 and main_after_foreign_logout.get('user', {}).get('id') == setup['id'] and
+      main_foreign_session_status == 401 and secondary_foreign_session_status == 401 and
+      not any(item['id'] == secondary_class['id'] for item in main_class_list['items']) and
+      any(item['id'] == secondary_class['id'] for item in secondary_class_list['items']) and
+      foreign_profile_status in (403, 404) and '隔离门店学生' not in json.dumps(foreign_profile_body, ensure_ascii=False),
+      f"two store Workers isolate sessions, class lists, and student profiles at runtime "
+      f"(me={main_me_with_secondary_cookie}/{secondary_me_with_main_cookie}, "
+      f"cross-logout={main_foreign_logout_status}/{secondary_foreign_logout_status}, "
+      f"cross-session-status={main_foreign_session_status}/{secondary_foreign_session_status}, "
+      f"class-counts={len(main_class_list['items'])}/{len(secondary_class_list['items'])}, "
+      f"foreign-profile={foreign_profile_status})")
 
 klass, _ = ok('POST', '/admin/classes', {'name': '课时集成班'}, admin)
 teacher, _ = ok('POST', '/admin/accounts', {
