@@ -22,11 +22,11 @@ describe('store-local schedule time conversion', () => {
 
 describe('authoritative lesson metrics', () => {
   it('excludes excused attendance and reports nullable rates without evidence', () => {
-    const rates = lessonMetricRates({ completedSessions: 3, present: 2, makeup: 1, absent: 1, excused: 4, consumedCredits: 2, noValidCredits: 1, pendingCreditOutcomes: 0 });
+    const rates = lessonMetricRates({ completedSessions: 3, present: 2, makeup: 1, absent: 1, excused: 4, consumedCredits: 2, noValidCredits: 1, policyBilledNonAttendanceCredits: 0, pendingCreditOutcomes: 0 });
     expect(rates.attendanceDenominator).toBe(4);
     expect(rates.attendanceRate).toBe(0.75);
     expect(rates.creditCoverageRate).toBe(2 / 3);
-    expect(lessonMetricRates({ completedSessions: 0, present: 0, makeup: 0, absent: 0, excused: 0, consumedCredits: 0, noValidCredits: 0, pendingCreditOutcomes: 0 }).attendanceRate).toBeNull();
+    expect(lessonMetricRates({ completedSessions: 0, present: 0, makeup: 0, absent: 0, excused: 0, consumedCredits: 0, noValidCredits: 0, policyBilledNonAttendanceCredits: 0, pendingCreditOutcomes: 0 }).attendanceRate).toBeNull();
   });
 
   it('summarizes classroom timings without treating empty or failed flows as completed', () => {

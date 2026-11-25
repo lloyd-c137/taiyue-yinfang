@@ -1,6 +1,6 @@
 export type LessonMetricCounts = {
   completedSessions: number; present: number; makeup: number; absent: number; excused: number;
-  noValidCredits: number; consumedCredits: number; pendingCreditOutcomes: number;
+  noValidCredits: number; consumedCredits: number; policyBilledNonAttendanceCredits: number; pendingCreditOutcomes: number;
 };
 
 export function lessonMetricRates(counts: LessonMetricCounts) {

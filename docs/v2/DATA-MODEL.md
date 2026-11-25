@@ -19,6 +19,7 @@
 | `student_profile_details` | Optional student grade and guardian contact details; guardian phone is encrypted at rest and this table is readable only through administrator profile routes |
 | `onboarding_progress` | Role, version, lesson/step state, and observed task completion |
 | `lesson_credit_outcomes` | One durable consumed/no-valid-credit decision per attended student and completed lesson; retries recover unfinished decisions and migration backfills prior completed sessions |
+| `settings` + `lesson_sessions.credit_policy_json` | Admin-configured future billing for MAKEUP, EXCUSED, and ABSENT. Every completed lesson stores the policy used; `lesson_credit_outcomes` records `NOT_ATTENDED` when that snapshot does not bill the roster status |
 | `admin/analytics/lessons` | Recomputable attendance and credit-coverage metrics from sessions, roster snapshots, outcomes, and ledger; never inferred from points |
 | `domain_events` | Only reliable cross-domain events that need durable correlation; not full event sourcing |
 | `events` | Product behavior evidence with per-version property allowlists; no new student identifiers or client timestamps |
@@ -28,7 +29,8 @@
 
 - Course credits are derived from ledger rows, not a manually editable balance.
 - One attendance record per student per lesson session; concurrent consume is conditional and idempotent.
-- One terminal course-credit decision per attended student/session; interrupted writes retry, and a saved no-credit decision prevents a future package from triggering a back-charge.
+- One terminal course-credit decision per roster member/session; interrupted writes retry, and saved `NO_VALID_CREDITS`/`NOT_ATTENDED` decisions prevent later packages or policy changes from triggering a back-charge.
+- Actual PRESENT attendance always consumes one course credit. The store policy can enable or disable one-credit consumption for MAKEUP, EXCUSED, and ABSENT; the selected policy is stored on lesson close and attendance corrections use that snapshot. Policy changes apply only to future lesson closes.
 - A real class occurrence and actual teaching status determine consumption, not points issuance.
 - Point and course-credit ledgers remain independent.
 - Corrections append reversal/adjustment rows with actor, reason, and original reference.

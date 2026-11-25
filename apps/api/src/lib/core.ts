@@ -145,6 +145,10 @@ export const DEFAULT_SETTINGS = {
   telemetryFreshSeconds: 15,
   qd18Clearance: 0.3,
   allowBaseOnlyTasks: false,
+  /** 到课仍扣课；补课、请假和缺课按门店明确配置。 */
+  chargeMakeupLessonCredits: true,
+  chargeExcusedLessonCredits: false,
+  chargeAbsentLessonCredits: false,
   /** 超过这么多天没上课（没被登分）就在「今天」提醒 */
   absentAlertDays: 14,
 };

@@ -164,7 +164,7 @@ function ClassesData() {
             ['已结束课堂', `${lessons.data.counts.completedSessions} 节`],
             ['实际到课', `${lessons.data.rates.attended} 人次`, `${lessons.data.counts.present} 正常 · ${lessons.data.counts.makeup} 补课`],
             ['到课率', lessons.data.rates.attendanceRate == null ? '暂无数据' : `${Math.round(lessons.data.rates.attendanceRate * 100)}%`, `分母 ${lessons.data.rates.attendanceDenominator} 人次（排除请假）`],
-            ['到课后消课覆盖', lessons.data.rates.creditCoverageRate == null ? '暂无数据' : `${Math.round(lessons.data.rates.creditCoverageRate * 100)}%`, `${lessons.data.counts.consumedCredits} 已扣 · ${lessons.data.counts.noValidCredits} 无有效课时`],
+            ['到课后消课覆盖', lessons.data.rates.creditCoverageRate == null ? '暂无数据' : `${Math.round(lessons.data.rates.creditCoverageRate * 100)}%`, `${lessons.data.counts.consumedCredits} 到课已扣 · ${lessons.data.counts.noValidCredits} 无有效课时 · ${lessons.data.counts.policyBilledNonAttendanceCredits} 请假/缺课按政策扣课`],
             ['待核对课时结果', `${lessons.data.counts.pendingCreditOutcomes} 人次`],
           ]} />
           <p className="note">{lessons.data.definitions.creditCoverageRate} 时间范围：近 {days} 天 · {lessons.data.window.timezone}。这些指标描述记录完整度与课堂事实，不代表教师质量。</p>
@@ -912,13 +912,20 @@ function SettingsTab() {
   const q = useQuery({ queryKey: ['settings'], queryFn: () => api<any>('/admin/settings') });
   const [s, setS] = useState<any>(null), [toast, setToast] = useState<string | null>(null);
   useEffect(() => { if (q.data && !s) setS(q.data); }, [q.data, s]);
-  const save = useMutation({ mutationFn: () => api('/admin/settings', { method: 'PUT', body: { absentAlertDays: Number(s.absentAlertDays), teacherDailyGrantLimit: Number(s.teacherDailyGrantLimit), pickupLocation: s.pickupLocation, pickupHours: s.pickupHours, printStartFrom: s.printStartFrom, printStartTo: s.printStartTo } }), onSuccess: () => { setToast('保存好了'); qc.invalidateQueries({ queryKey: ['settings'] }); } });
+  const save = useMutation({ mutationFn: () => api('/admin/settings', { method: 'PUT', body: { absentAlertDays: Number(s.absentAlertDays), teacherDailyGrantLimit: Number(s.teacherDailyGrantLimit), pickupLocation: s.pickupLocation, pickupHours: s.pickupHours, printStartFrom: s.printStartFrom, printStartTo: s.printStartTo, chargeMakeupLessonCredits: Boolean(s.chargeMakeupLessonCredits), chargeExcusedLessonCredits: Boolean(s.chargeExcusedLessonCredits), chargeAbsentLessonCredits: Boolean(s.chargeAbsentLessonCredits) } }), onSuccess: () => { setToast('保存好了'); qc.invalidateQueries({ queryKey: ['settings'] }); } });
   if (!s) return <Loading />;
   const set = (k: string, v: any) => setS({ ...s, [k]: v });
   return (
     <div className="card col" data-tour="admin-settings" style={{ padding: 24, maxWidth: 720, gap: 18 }}>
       <label className="row">每个老师每天最多发 <input className="input" type="number" value={s.teacherDailyGrantLimit} onChange={(e) => set('teacherDailyGrantLimit', e.target.value)} style={{ width: 140 }} aria-label="老师每日上限" /> 分</label>
       <label className="row">学生超过 <input className="input" type="number" min={3} max={120} value={s.absentAlertDays} onChange={(e) => set('absentAlertDays', e.target.value)} style={{ width: 110 }} aria-label="多久没来提醒" /> 天没上课（没被登分），在「今天」提醒</label>
+      <section className="col" style={{ gap: 10, borderTop: '1px solid var(--line)', paddingTop: 16 }} aria-labelledby="lesson-credit-policy-title">
+        <b id="lesson-credit-policy-title">请假、缺课和补课的课时规则</b>
+        <p className="note" style={{ margin: 0 }}>实际到课始终扣 1 节。以下规则只影响之后结束的课堂；修改设置不会追溯扣除历史课时。</p>
+        <label className="row"><input type="checkbox" checked={Boolean(s.chargeMakeupLessonCredits)} onChange={(e) => set('chargeMakeupLessonCredits', e.target.checked)} /> 补课到课扣 1 节（默认开启）</label>
+        <label className="row"><input type="checkbox" checked={Boolean(s.chargeExcusedLessonCredits)} onChange={(e) => set('chargeExcusedLessonCredits', e.target.checked)} /> 请假扣 1 节（默认关闭）</label>
+        <label className="row"><input type="checkbox" checked={Boolean(s.chargeAbsentLessonCredits)} onChange={(e) => set('chargeAbsentLessonCredits', e.target.checked)} /> 缺课扣 1 节（默认关闭）</label>
+      </section>
       <div className="field"><label htmlFor="pl2">成品放在哪</label><input id="pl2" className="input" value={s.pickupLocation} onChange={(e) => set('pickupLocation', e.target.value)} /></div>
       <div className="field"><label htmlFor="ph2">什么时候可以发</label><input id="ph2" className="input" value={s.pickupHours} onChange={(e) => set('pickupHours', e.target.value)} /></div>
       <label className="row" style={{ flexWrap: 'wrap' }}>只在 <input className="input" type="time" value={s.printStartFrom} onChange={(e) => set('printStartFrom', e.target.value)} style={{ width: 140 }} aria-label="开始时间" /> 到 <input className="input" type="time" value={s.printStartTo} onChange={(e) => set('printStartTo', e.target.value)} style={{ width: 140 }} aria-label="结束时间" /> 允许开始打印（有人看着）</label>

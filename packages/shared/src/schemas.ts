@@ -84,6 +84,9 @@ export const SettingsReq = z.object({
   printStartFrom: z.string().regex(/^\d\d:\d\d$/).optional(),
   printStartTo: z.string().regex(/^\d\d:\d\d$/).optional(),
   absentAlertDays: z.number().int().min(3).max(120).optional(),
+  chargeMakeupLessonCredits: z.boolean().optional(),
+  chargeExcusedLessonCredits: z.boolean().optional(),
+  chargeAbsentLessonCredits: z.boolean().optional(),
 });
 
 /** 埋点（前端批量上报） */

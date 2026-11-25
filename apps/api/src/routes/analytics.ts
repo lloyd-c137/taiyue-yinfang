@@ -67,18 +67,20 @@ analytics.get('/admin/analytics/lessons', async (c) => {
   const counts = await one<any>(db, `SELECT COUNT(DISTINCT s.id) AS completedSessions,
       SUM(r.attendance_status='PRESENT') AS present,SUM(r.attendance_status='MAKEUP') AS makeup,
       SUM(r.attendance_status='ABSENT') AS absent,SUM(r.attendance_status='EXCUSED') AS excused,
-      SUM(o.status='CONSUMED') AS consumedCredits,SUM(o.status='NO_VALID_CREDITS') AS noValidCredits,
-      SUM(r.attendance_status IN ('PRESENT','MAKEUP') AND (o.status IS NULL OR o.status IN ('REVERSED','NOT_ATTENDED'))) AS pendingCreditOutcomes
+      SUM(o.status='CONSUMED' AND (r.attendance_status='PRESENT' OR (r.attendance_status='MAKEUP' AND COALESCE(json_extract(s.credit_policy_json,'$.chargeMakeupLessonCredits'),1)=1))) AS consumedCredits,
+      SUM(o.status='NO_VALID_CREDITS' AND (r.attendance_status='PRESENT' OR (r.attendance_status='MAKEUP' AND COALESCE(json_extract(s.credit_policy_json,'$.chargeMakeupLessonCredits'),1)=1))) AS noValidCredits,
+      SUM(o.status='CONSUMED' AND r.attendance_status IN ('ABSENT','EXCUSED')) AS policyBilledNonAttendanceCredits,
+      SUM((r.attendance_status='PRESENT' OR (r.attendance_status='MAKEUP' AND COALESCE(json_extract(s.credit_policy_json,'$.chargeMakeupLessonCredits'),1)=1)) AND (o.status IS NULL OR o.status IN ('REVERSED','NOT_ATTENDED'))) AS pendingCreditOutcomes
     FROM lesson_sessions s LEFT JOIN lesson_roster r ON r.lesson_session_id=s.id AND r.store_id=s.store_id
     LEFT JOIN lesson_credit_outcomes o ON o.lesson_session_id=s.id AND o.store_id=s.store_id AND o.student_id=r.student_id
     WHERE s.store_id=? AND s.starts_at>=? AND s.starts_at<? AND s.status='COMPLETED' AND s.source<>'LEGACY_PROXY' ${classFilter}`, ...args);
-  const normalized = Object.fromEntries(['completedSessions','present','makeup','absent','excused','noValidCredits','consumedCredits','pendingCreditOutcomes']
+  const normalized = Object.fromEntries(['completedSessions','present','makeup','absent','excused','noValidCredits','consumedCredits','policyBilledNonAttendanceCredits','pendingCreditOutcomes']
     .map((key) => [key, Number(counts?.[key] ?? 0)])) as any;
   const rates = lessonMetricRates(normalized);
   return c.json({ window: { days, from, to, timezone }, counts: normalized, rates,
     definitions: {
       attendanceRate: '（正常到课 + 补课到课）÷（正常到课 + 补课到课 + 缺课）；请假、取消、未确认和未来课程不计入分母。',
-      creditCoverageRate: '已有消课结果中，实际扣课的课次 ÷（实际扣课 + 无有效课时）；只统计到课/补课。',
+      creditCoverageRate: '已有消课结果中，正常到课或按课包政策计费的补课所产生的实际扣课 ÷（上述实际扣课 + 无有效课时）；请假/缺课的政策扣课单独统计，不算有效消课。',
       source: 'lesson_sessions、lesson_roster、lesson_credit_outcomes 与课时账本；排除旧积分推算课堂。',
     } });
 });

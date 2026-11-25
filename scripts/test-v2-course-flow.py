@@ -474,6 +474,83 @@ check(corrected_package['balance'] == 2 and sum(item['kind'] == 'REVERSAL' for i
 teacher_course_status, _, _, _ = call('GET', f"/admin/courses/students/{student['id']}", token=teacher_token)
 check(teacher_course_status == 403, 'teacher cannot read package balances or payment records')
 
+default_settings, _ = ok('GET', '/admin/settings', token=admin)
+check(default_settings['chargeMakeupLessonCredits'] is True and
+      default_settings['chargeExcusedLessonCredits'] is False and
+      default_settings['chargeAbsentLessonCredits'] is False,
+      'course-credit policy has an explicit non-punitive default')
+
+def complete_with_attendance(status, hours_ago):
+    starts_at = now - timedelta(hours=hours_ago)
+    lesson, _ = ok('POST', '/admin/sessions', {
+        'classId': klass['id'], 'startsAt': starts_at.isoformat(),
+        'endsAt': (starts_at + timedelta(minutes=45)).isoformat(), 'source': 'EXTRA',
+    }, admin)
+    ok('POST', f"/teacher/sessions/{lesson['id']}/attendance", {
+        'records': [{'studentId': student['id'], 'status': status}],
+    }, teacher_token)
+    closed, _ = ok('POST', f"/teacher/sessions/{lesson['id']}/close", None, teacher_token)
+    return lesson, next(item for item in closed['creditResults'] if item['studentId'] == student['id'])
+
+excused_lesson, excused_result = complete_with_attendance('EXCUSED', 3)
+absent_lesson, absent_result = complete_with_attendance('ABSENT', 5)
+default_policy_profile, _ = ok('GET', f"/admin/courses/students/{student['id']}", token=admin)
+default_policy_balance = next(item['balance'] for item in default_policy_profile['packages'] if item['id'] == package['id'])
+check(excused_result['status'] == 'NOT_ATTENDED' and absent_result['status'] == 'NOT_ATTENDED' and
+      default_policy_balance == 2 and not any(item['kind'] in ('CONSUME', 'ADJUSTMENT') and
+          item['referenceId'] in (excused_lesson['id'], absent_lesson['id']) for item in default_policy_profile['ledger']),
+      'default excused and absent rules save outcomes without consuming course credits')
+
+absent_charge_settings, _ = ok('PUT', '/admin/settings', {'chargeAbsentLessonCredits': True}, admin)
+absent_retry, _ = ok('POST', f"/teacher/sessions/{absent_lesson['id']}/close", None, teacher_token)
+metrics_before_policy_billed_absence, _ = ok('GET', '/admin/analytics/lessons?days=7', token=admin)
+charged_absent_lesson, charged_absent_result = complete_with_attendance('ABSENT', 7)
+metrics_after_policy_billed_absence, _ = ok('GET', '/admin/analytics/lessons?days=7', token=admin)
+charged_absent_profile, _ = ok('GET', f"/admin/courses/students/{student['id']}", token=admin)
+charged_absent_balance = next(item['balance'] for item in charged_absent_profile['packages'] if item['id'] == package['id'])
+check(absent_charge_settings['chargeAbsentLessonCredits'] is True and
+      absent_retry['creditResults'][0]['status'] == 'NOT_ATTENDED' and
+      charged_absent_result['status'] == 'CONSUMED' and charged_absent_balance == 1,
+      'administrator can enable absence billing for future lessons without back-charging history')
+check(metrics_after_policy_billed_absence['counts']['policyBilledNonAttendanceCredits'] == metrics_before_policy_billed_absence['counts']['policyBilledNonAttendanceCredits'] + 1 and
+      metrics_after_policy_billed_absence['counts']['consumedCredits'] == metrics_before_policy_billed_absence['counts']['consumedCredits'] and
+      metrics_after_policy_billed_absence['rates']['creditDecisionCount'] == metrics_before_policy_billed_absence['rates']['creditDecisionCount'],
+      'policy-billed absence is reported separately and excluded from effective lesson consumption and coverage')
+ok('PUT', '/admin/settings', {'chargeAbsentLessonCredits': False}, admin)
+charged_absent_retry, _ = ok('POST', f"/teacher/sessions/{charged_absent_lesson['id']}/close", None, teacher_token)
+reversed_absence, _ = ok('POST', f"/admin/sessions/{charged_absent_lesson['id']}/attendance-corrections", {
+    'studentId': student['id'], 'status': 'EXCUSED', 'reason': '纠正为请假并冲正配置课时',
+}, admin, extra={'idempotency-key': f'absence-correction-{suffix}'})
+post_absence_correction, _ = ok('GET', f"/admin/courses/students/{student['id']}", token=admin)
+post_absence_balance = next(item['balance'] for item in post_absence_correction['packages'] if item['id'] == package['id'])
+check(charged_absent_retry['creditResults'][0]['status'] == 'ALREADY_RECORDED' and
+      reversed_absence['creditStatus'] == 'REVERSED' and post_absence_balance == 2,
+      'completed lesson retry uses its saved policy and correcting a billable absence reverses one debit')
+
+ok('PUT', '/admin/settings', {'chargeMakeupLessonCredits': False}, admin)
+free_makeup_lesson, free_makeup_result = complete_with_attendance('MAKEUP', 9)
+free_makeup_retry, _ = ok('POST', f"/teacher/sessions/{free_makeup_lesson['id']}/close", None, teacher_token)
+free_makeup_profile, _ = ok('GET', f"/admin/courses/students/{student['id']}", token=admin)
+free_makeup_balance = next(item['balance'] for item in free_makeup_profile['packages'] if item['id'] == package['id'])
+check(free_makeup_result['status'] == 'NOT_ATTENDED' and free_makeup_retry['creditResults'][0]['status'] == 'NOT_ATTENDED' and
+      free_makeup_balance == 2,
+      'administrator can configure makeups as non-billable and retries keep the saved policy')
+ok('PUT', '/admin/settings', {'chargeMakeupLessonCredits': True}, admin)
+
+ok('PUT', '/admin/settings', {'chargeExcusedLessonCredits': True}, admin)
+charged_excused_lesson, charged_excused_result = complete_with_attendance('EXCUSED', 11)
+charged_excused_profile, _ = ok('GET', f"/admin/courses/students/{student['id']}", token=admin)
+charged_excused_balance = next(item['balance'] for item in charged_excused_profile['packages'] if item['id'] == package['id'])
+ok('PUT', '/admin/settings', {'chargeExcusedLessonCredits': False}, admin)
+reversed_excuse, _ = ok('POST', f"/admin/sessions/{charged_excused_lesson['id']}/attendance-corrections", {
+    'studentId': student['id'], 'status': 'ABSENT', 'reason': '纠正为缺课并冲正请假课时',
+}, admin, extra={'idempotency-key': f'excused-correction-{suffix}'})
+post_excuse_correction, _ = ok('GET', f"/admin/courses/students/{student['id']}", token=admin)
+post_excuse_balance = next(item['balance'] for item in post_excuse_correction['packages'] if item['id'] == package['id'])
+check(charged_excused_result['status'] == 'CONSUMED' and charged_excused_balance == 1 and
+      reversed_excuse['creditStatus'] == 'REVERSED' and post_excuse_balance == 2,
+      'administrator can enable excuse billing and attendance correction reverses by the saved session policy')
+
 future_session, _ = ok('POST', '/admin/sessions', {
     'classId': klass['id'], 'startsAt': (now + timedelta(hours=1)).isoformat(),
     'endsAt': (now + timedelta(hours=2)).isoformat(), 'source': 'SCHEDULE',
@@ -540,9 +617,10 @@ unfunded_package, _ = ok('POST', '/admin/courses/packages', {
     'purchasedAt': now.isoformat(), 'validFrom': (now - timedelta(days=1)).isoformat(), 'expiresAt': None,
 }, admin, extra={'idempotency-key': f'unfunded-package-{suffix}'})
 unfunded_retry, _ = ok('POST', f"/teacher/sessions/{unfunded_session['id']}/close", None, teacher_token)
+unfunded_retry_result = next(item for item in unfunded_retry['creditResults'] if item['studentId'] == unfunded['id'])
 unfunded_profile, _ = ok('GET', f"/admin/courses/students/{unfunded['id']}", token=admin)
 balance_after_retry = next(item['balance'] for item in unfunded_profile['packages'] if item['id'] == unfunded_package['id'])
-check(unfunded_retry['creditResults'][0]['status'] == 'NO_VALID_CREDITS' and balance_after_retry == 1 and
+check(unfunded_retry_result['status'] == 'NO_VALID_CREDITS' and balance_after_retry == 1 and
       not any(item['kind'] == 'CONSUME' for item in unfunded_profile['ledger']),
       'later package does not retroactively debit a completed no-credit lesson')
 

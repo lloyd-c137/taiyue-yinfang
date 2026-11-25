@@ -3,6 +3,7 @@ set -euo pipefail
 
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
 python3 "$repo_dir/scripts/test-onboarding-migration.py"
+python3 "$repo_dir/scripts/test-credit-policy-migration.py"
 state_dir="$(mktemp -d "${TMPDIR:-/tmp}/taiyue-v2-course-flow.XXXXXX")"
 api_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
 worker_pid=""

@@ -20,7 +20,7 @@
 
 ## Core flows
 
-- Enrollment fact → one or more course packages → schedule rule → lesson session → attendance → credit-ledger consumption under configured policy.
+- Enrollment fact → one or more course packages → schedule rule → lesson session → attendance → credit-ledger consumption under an administrator-configured policy. Actual PRESENT attendance always consumes one credit; makeup, excused absence, and unexcused absence are configurable. The policy is snapshotted when a lesson closes, so later settings changes never back-charge completed lessons.
 - Teacher opens today's lesson → verifies roster → records real attendance → optionally awards points → closes lesson and sees saved results.
 - Admin reviews a traceable insight → records owner, action, and follow-up date → records outcome → compares later attendance/consumption.
 - Teacher records a student's voluntary catalog favorite and one current wish target → shows the actual available points and price gap → teacher helps redeem through the existing flow; the student never needs an account.
