@@ -256,6 +256,15 @@ analytics.get('/admin/analytics/export', async (c) => {
   }
   let lines: string[]; let rowCount: number;
   if (type === 'classes') {
+    const cap = await one<any>(db, `SELECT COUNT(*) AS n FROM (
+      SELECT l.user_id, date(l.created_at, ?1) AS day, MIN(l.created_at) AS first_at
+      FROM point_ledger l JOIN users u ON u.id=l.user_id
+      WHERE u.store_id=?2 AND u.role='STUDENT' AND l.kind IN ('GRANT','DEDUCT')
+        AND NOT EXISTS (SELECT 1 FROM point_ledger r WHERE r.reverses_id=l.id)
+      GROUP BY l.user_id, date(l.created_at, ?1)
+      HAVING first_at >= ?3 AND first_at < ?4 LIMIT ?5
+    )`, mod, a.storeId, from, to, MAX_EXPORT_ROWS + 1);
+    if ((cap?.n ?? 0) > MAX_EXPORT_ROWS) return c.json({ code: 'EXPORT_TOO_LARGE', message: '记录超过导出上限，请缩短时间范围后重试' }, 413);
     const rows = await all<any>(db, `WITH ${CLASS_DAYS} SELECT u.display_name, u.login, ${CLASS_NAMES} AS classes, g.day, g.first_at, g.last_at, g.prev_day, julianday(g.day)-julianday(g.prev_day) AS gap, g.net, g.teachers
       FROM gaps g JOIN users u ON u.id=g.sid WHERE g.first_at >= ?3 AND g.first_at < ?4 ORDER BY u.display_name, g.day LIMIT ?5`, mod, a.storeId, from, to, MAX_EXPORT_ROWS + 1);
     if (rows.length > MAX_EXPORT_ROWS) return c.json({ code: 'EXPORT_TOO_LARGE', message: '记录超过导出上限，请缩短时间范围后重试' }, 413);

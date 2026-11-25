@@ -576,6 +576,33 @@ cap_audit_check = d1("SELECT CASE WHEN COUNT(*)=0 THEN 'PASS' ELSE 'FAIL' END AS
 check(cap_status == 413 and cap_body['code'] == 'EXPORT_TOO_LARGE' and 'PASS' in cap_audit_check,
       'analytics event export enforces its 50,000-row cap and does not audit a rejected export')
 
+d1(f"""WITH RECURSIVE seq(x) AS (SELECT 0 UNION ALL SELECT x+1 FROM seq WHERE x<224)
+INSERT INTO print_tasks (id,task_no,store_id,student_id,created_by,created_by_role,handle_model_id,handle_color,snapshot_json,quantity,handle_points,points_total,rule_version,status,status_changed_at,created_at,updated_at)
+SELECT 'report-cap-'||printf('%08d',a.x*225+b.x),'REPORT-CAP-'||printf('%08d',a.x*225+b.x),'main','{student['id']}','{setup['id']}','ADMIN','mw-1218053','#D9342B','{{}}',1,0,0,1,'PENDING_REVIEW','2026-11-25T12:00:00.000Z','2026-11-25T12:00:00.000Z','2026-11-25T12:00:00.000Z'
+FROM seq a CROSS JOIN seq b WHERE a.x*225+b.x<50001;""")
+report_cap_status, report_cap_body, _, _ = call('GET', '/admin/reports/export?from=2026-01-01T00:00:00Z&to=2027-01-01T00:00:00Z', token=admin)
+report_cap_audit_check = d1("SELECT CASE WHEN COUNT(*)=0 THEN 'PASS' ELSE 'FAIL' END AS result FROM audit_logs WHERE action='data.export' AND entity_type='print_tasks' AND detail_json LIKE '%2026-01-01%' AND detail_json LIKE '%2027-01-01%';")
+check(report_cap_status == 413 and report_cap_body['code'] == 'EXPORT_TOO_LARGE' and 'PASS' in report_cap_audit_check,
+      'print report export enforces its 50,000-row cap and does not audit a rejected export')
+
+redemption_cap_status, redemption_cap_body, _, _ = call('GET', '/admin/analytics/export?type=redemptions&from=2026-01-01T00:00:00Z&to=2027-01-01T00:00:00Z', token=admin)
+redemption_cap_audit_check = d1("SELECT CASE WHEN COUNT(*)=0 THEN 'PASS' ELSE 'FAIL' END AS result FROM audit_logs WHERE action='data.export' AND entity_type='analytics' AND entity_id='redemptions' AND detail_json LIKE '%2026-01-01%' AND detail_json LIKE '%2027-01-01%';")
+check(redemption_cap_status == 413 and redemption_cap_body['code'] == 'EXPORT_TOO_LARGE' and 'PASS' in redemption_cap_audit_check,
+      'redemption analytics export enforces its 50,000-row cap and does not audit a rejected export')
+
+d1(f"""WITH RECURSIVE seq(x) AS (SELECT 0 UNION ALL SELECT x+1 FROM seq WHERE x<224)
+INSERT INTO users (id,store_id,login,display_name,role,password_hash,password_salt,password_iter,must_change_password,created_at,updated_at)
+SELECT 'class-cap-user-'||printf('%08d',a.x*225+b.x),'main','class-cap-login-'||printf('%08d',a.x*225+b.x),'导出上限学生','STUDENT','fixture','fixture',1,0,'2026-11-25T12:00:00.000Z','2026-11-25T12:00:00.000Z'
+FROM seq a CROSS JOIN seq b WHERE a.x*225+b.x<50001;""")
+d1(f"""WITH RECURSIVE seq(x) AS (SELECT 0 UNION ALL SELECT x+1 FROM seq WHERE x<224)
+INSERT INTO point_ledger (id,user_id,kind,amount,balance_after,held_after,reason_text,actor_id,idempotency_key,created_at)
+SELECT 'class-cap-'||printf('%08d',a.x*225+b.x),'class-cap-user-'||printf('%08d',a.x*225+b.x),'GRANT',1,1,0,'isolated export cap fixture','{setup['id']}','class-cap-key-'||printf('%08d',a.x*225+b.x),'2026-11-25T12:00:00.000Z'
+FROM seq a CROSS JOIN seq b WHERE a.x*225+b.x<50001;""")
+class_cap_status, class_cap_body, _, _ = call('GET', '/admin/analytics/export?type=classes&from=2026-01-01T00:00:00Z&to=2027-01-01T00:00:00Z', token=admin)
+class_cap_audit_check = d1("SELECT CASE WHEN COUNT(*)=0 THEN 'PASS' ELSE 'FAIL' END AS result FROM audit_logs WHERE action='data.export' AND entity_type='analytics' AND entity_id='classes' AND detail_json LIKE '%2026-01-01%' AND detail_json LIKE '%2027-01-01%';")
+check(class_cap_status == 413 and class_cap_body['code'] == 'EXPORT_TOO_LARGE' and 'PASS' in class_cap_audit_check,
+      'class analytics export enforces its 50,000-row cap and does not audit a rejected export')
+
 gateway_setup, _ = ok('POST', '/admin/gateways', {'name': f'文件权限测试网关-{suffix}'}, admin)
 gateway_headers = {'authorization': 'Bearer ' + gateway_setup['token']}
 other_store_command = secrets.token_hex(13).upper()
