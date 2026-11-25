@@ -437,8 +437,10 @@ function Resolve({ t, onClose, onDone }: { t: any; onClose: () => void; onDone: 
 // ---------------- 发成品（A-09）：学生不登录，按名字找到成品当面交给他 ----------------
 export function Pickup() {
   const qc = useQueryClient();
+  const scope = inPracticeMode() ? 'practice' : 'live';
   const [kw, setKw] = useState(''), [sel, setSel] = useState<string[]>([]), [ok, setOk] = useState<string | null>(null), [err, setErr] = useState<string | null>(null);
-  const list = useQuery({ queryKey: ['tasks', 'ready'], queryFn: () => api<{ items: any[] }>('/tasks?status=COMPLETED') });
+  const taskQueryKey = scope === 'practice' ? ['tasks', 'ready', 'practice'] : ['tasks', 'ready'];
+  const list = useQuery({ queryKey: taskQueryKey, queryFn: () => api<{ items: any[] }>('/tasks?status=COMPLETED') });
   const k = kw.trim().toLowerCase();
   const items = (list.data?.items ?? []).filter((t) => !k || `${t.studentName}${t.studentLogin ?? ''}${t.studentClasses ?? ''}`.toLowerCase().includes(k));
   const chosen = (list.data?.items ?? []).filter((t) => sel.includes(t.id));
@@ -446,7 +448,7 @@ export function Pickup() {
   const needPin = chosen.some((t) => t.base);
   const confirm = useMutation({
     mutationFn: () => api('/pickups/confirm', { body: { taskIds: sel } }),
-    onSuccess: () => { setOk(`已交给${names.join('、')}`); setSel([]); qc.invalidateQueries(); },
+    onSuccess: () => { setOk(`已交给${names.join('、')}`); setSel([]); qc.invalidateQueries({ queryKey: taskQueryKey }); },
     onError: (e: any) => setErr(e.message),
   });
   const toggle = (id: string) => setSel(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
@@ -466,7 +468,7 @@ export function Pickup() {
         </div>}
       {sel.length > 0 && <div className="card col a-fade" style={{ padding: 18, gap: 12, position: 'sticky', bottom: 16, borderColor: '#BFE6B2', maxWidth: 720 }}>
         {needPin && <div className="row" style={{ padding: '12px 14px', borderRadius: 14, background: '#FFF0D5', color: '#9A5200', fontWeight: 800 }}><Icon n="wrench" />交之前装好横销和卡簧（小零件别单独给孩子）</div>}
-        <div className="row"><button className="btn btn-g" style={{ flex: 2, minHeight: 60, fontSize: 20 }} disabled={confirm.isPending} onClick={() => confirm.mutate()}>交给{names.join('、')}（{sel.length} 件）</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => setSel([])}>重选</button></div>
+        <div className="row pickup-actions"><button className="btn btn-g" style={{ flex: 2, minHeight: 60, fontSize: 20 }} disabled={confirm.isPending} onClick={() => confirm.mutate()}>交给{names.join('、')}（{sel.length} 件）</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => setSel([])}>重选</button></div>
       </div>}
       {ok && <Toast msg={ok} onDone={() => setOk(null)} />}
       {err && <Toast msg={err} ok={false} onDone={() => setErr(null)} />}

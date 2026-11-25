@@ -43,6 +43,7 @@ const practiceFollowup = { insights: [] as PracticeFollowupInsight[], records: [
 const practiceProfileStudentId = 'practice-profile-student';
 let practiceProfileDetails: { grade: string | null; guardianName: string | null; guardianPhone: string | null; detailsUpdatedAt: string | null } = { grade: '三年级', guardianName: '练习监护人', guardianPhone: null, detailsUpdatedAt: null };
 const practiceProfileTeacherId = 'practice-profile-teacher';
+const practicePickups = { items: [] as any[] };
 const practicePoints = {
   classId: 'practice-points-class', className: '登分练习班', granted: 0, dailyLimit: 100,
   students: [
@@ -97,6 +98,12 @@ export function resetPracticeTeacherProfile() {
   practiceDirectory.classes = [{ id: 'practice-profile-class-current', name: '练习篆刻班' }];
   practiceDirectory.users = [{ id: practiceProfileTeacherId, login: 'practice-teacher-001', name: '练习老师 · 王老师', role: 'TEACHER', status: 'ACTIVE', classIds: ['practice-profile-class-current'] }];
 }
+export function resetPracticePickup() {
+  practicePickups.items = [
+    { id: 'practice-pickup-1', studentId: 'practice-pickup-student-1', studentName: '练习学员一', studentLogin: 'practice-student-1', studentClasses: '练习班', handle: { title: '练习山水章', color: '#d6a66b', coverKey: null }, base: null, quantity: 1, finishedAt: new Date(Date.now() - 2 * 3600_000).toISOString(), proofKey: null },
+    { id: 'practice-pickup-2', studentId: 'practice-pickup-student-2', studentName: '练习学员二', studentLogin: 'practice-student-2', studentClasses: '练习班', handle: { title: '练习姓名章', color: '#8bb6cd', coverKey: null }, base: null, quantity: 1, finishedAt: new Date(Date.now() - 5 * 3600_000).toISOString(), proofKey: null },
+  ];
+}
 export function resetPracticeClassroom() {
   practiceSession.status = 'IN_PROGRESS';
   for (const row of practiceSession.roster) row.status = 'UNCONFIRMED';
@@ -106,6 +113,7 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   const route = path.split('?')[0];
   const pointsPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/teacher/points';
   const followupsPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/followups';
+  const pickupPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/delivery';
   const attendance = path.match(/^\/teacher\/sessions\/([^/]+)\/attendance$/);
   const practiceProfile = route.match(/^\/admin\/courses\/students\/([^/]+)$/);
   const practiceAccount = route.match(/^\/admin\/accounts\/([^/]+)$/);
@@ -167,6 +175,14 @@ async function practiceApi(path: string, method: string, body?: unknown) {
       points: [{ id: 'practice-profile-point-1', reason: '课堂鼓励', amount: 10, at: at(3) }],
       helpedOrders: [{ id: 'practice-profile-order-1', role: '协助兑换', item: '练习姓名章', status: '已交付', at: at(8) }],
     });
+  }
+  if (pickupPractice && method === 'GET' && route === '/tasks') return { items: structuredClone(practicePickups.items) };
+  if (pickupPractice && method === 'POST' && route === '/pickups/confirm') {
+    const taskIds = (body as { taskIds?: string[] } | undefined)?.taskIds;
+    if (!Array.isArray(taskIds) || !taskIds.length || taskIds.length > 50 || new Set(taskIds).size !== taskIds.length || taskIds.some((id) => typeof id !== 'string' || !practicePickups.items.some((task) => task.id === id))) throw new ApiErr(400, 'PRACTICE_INVALID', '请重新选择练习成品。');
+    const ids = taskIds;
+    practicePickups.items = practicePickups.items.filter((task) => !ids.includes(task.id));
+    return { done: ids, practiceOnly: true };
   }
   if (method === 'PATCH' && practiceProfileDetailsRoute?.[1] === practiceProfileStudentId) {
     const input = body as { grade?: string | null; guardianName?: string | null; guardianPhone?: string | null; reason?: string };
