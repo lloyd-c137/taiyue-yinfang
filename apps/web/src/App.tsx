@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './lib/auth';
-import { connectRealtime, resetPracticeDirectory, resetPracticeFollowups, resetPracticePoints, resetPracticeSchedule } from './lib/api';
+import { connectRealtime, resetPracticeDirectory, resetPracticeFollowups, resetPracticePoints, resetPracticeSchedule, resetPracticeStudentProfile } from './lib/api';
 import { Loading } from './components/ui';
 import { Login, ChangePassword } from './pages/Auth';
 import { Account } from './pages/shared/Account';
 import { TaskDetail } from './pages/shared/TaskDetail';
 import { TeacherHome, TeacherPoints, TeacherPrint, Handout, TeacherTasks, TeacherClassroom } from './pages/teacher';
-import { AdminShell, Today, Data, Print, Pickup, Points, Catalog, Printers, Accounts } from './pages/admin';
+import { AdminShell, Today, Data, Print, Pickup, Points, Catalog, Printers, Accounts, StudentTimeline } from './pages/admin';
 import { TechApp } from './pages/tech/TechApp';
 import { CoursePackages } from './pages/admin/CoursePackages';
 import { ScheduleAdmin } from './pages/admin/ScheduleAdmin';
@@ -54,6 +54,7 @@ export function App() {
         <Route path="/practice/admin/classes" element={<PracticeAdminDirectory />} />
         <Route path="/practice/admin/schedule" element={<PracticeAdminSchedule />} />
         <Route path="/practice/admin/followups" element={<PracticeAdminFollowups />} />
+        <Route path="/practice/admin/profile" element={<PracticeAdminStudentProfile />} />
         <Route path="/a/schedule" element={<AdminShell><ScheduleAdmin /></AdminShell>} />
         <Route path="/a/followups" element={<AdminShell><Followups /></AdminShell>} />
         <Route path="/a/points/grant" element={<AdminShell><TeacherPoints embedded /></AdminShell>} />
@@ -106,6 +107,19 @@ function PracticeAdminFollowups() {
     setReady(true);
   }, [client]);
   return <AdminShell practice>{ready ? <><section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, marginBottom: 16, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构学生跟进</b><p className="note" style={{ margin: 0 }}>下面的缺课记录和跟进操作只保存在当前页面内存，不会写入学生档案、审计记录或经营统计。刷新页面会重新开始。</p><Link to="/a/followups" className="note">退出练习</Link></section><Followups /></> : <Loading />}</AdminShell>;
+}
+
+function PracticeAdminStudentProfile() {
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const [ready, setReady] = useState(false), [profileOpen, setProfileOpen] = useState(true);
+  useEffect(() => {
+    resetPracticeStudentProfile();
+    client.removeQueries({ queryKey: ['profile-student', 'practice-profile-student'] });
+    client.removeQueries({ queryKey: ['profile-student-timeline', 'practice-profile-student'] });
+    setReady(true);
+  }, [client]);
+  return <AdminShell practice>{ready ? <><section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, marginBottom: 16, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构学生档案</b><p className="note" style={{ margin: 0 }}>档案、课包、到课、积分和时间线均为虚构数据。修改基础资料只保存在当前页面内存；不会读取或写入真实档案、联系方式、审计或经营数据。</p><div className="row" style={{ flexWrap: 'wrap' }}>{!profileOpen && <button className="btn btn-b btn-sm" onClick={() => setProfileOpen(true)}>重新打开练习档案</button>}<Link to="/a/data?tab=classes" className="note">退出练习</Link></div></section>{profileOpen && <StudentTimeline id="practice-profile-student" onClose={() => setProfileOpen(false)} />}</> : <Loading />}</AdminShell>;
 }
 
 function PracticeTeacherPoints() {

@@ -213,7 +213,7 @@ function ClassesData() {
   );
 }
 
-function StudentTimeline({ id, onClose }: { id: string; onClose: () => void }) {
+export function StudentTimeline({ id, onClose }: { id: string; onClose: () => void }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['profile-student', id], queryFn: () => api<any>(`/admin/profiles/students/${id}`) });
   const [timelineOffset, setTimelineOffset] = useState(0);
@@ -232,7 +232,7 @@ function StudentTimeline({ id, onClose }: { id: string; onClose: () => void }) {
   const attendanceLabel: Record<string, string> = { UNCONFIRMED: '待确认', PRESENT: '到课', EXCUSED: '请假', ABSENT: '缺课', MAKEUP: '补课', CANCELLED: '取消' };
   return <Modal label="学生动态档案" onClose={onClose}>
     {q.isLoading ? <Loading /> : q.isError ? <div className="card" role="alert" style={{ padding: 16, color: '#B42A22' }}>学生档案暂时无法读取，请稍后重试。</div> : q.data ? <>
-      <h2 style={{ fontSize: 24, fontWeight: 900 }}>{q.data.student.name}<span className="note" style={{ fontSize: 15, marginLeft: 8 }}>{q.data.student.login} · {q.data.classes.map((c: any) => c.name).join('、') || '未加入班级'}</span></h2>
+      <div className="spread" style={{ alignItems: 'start', gap: 12 }}><h2 style={{ fontSize: 24, fontWeight: 900, minWidth: 0 }}>{q.data.student.name}<span className="note" style={{ fontSize: 15, marginLeft: 8 }}>{q.data.student.login} · {q.data.classes.map((c: any) => c.name).join('、') || '未加入班级'}</span></h2><button type="button" className="iconbtn" aria-label="关闭学生动态档案" onClick={onClose}>×</button></div>
       <section className="card col" style={{ padding: 14, gap: 10, margin: '10px 0' }}>
         <div className="spread" style={{ flexWrap: 'wrap' }}><b className="big">基础资料</b><button className="btn btn-w btn-sm" onClick={() => { setDetails({ grade: q.data.student.grade ?? '', guardianName: q.data.student.guardianName ?? '', guardianPhone: q.data.student.guardianPhone ?? '', reason: '信息核对' }); setDetailsError(''); setEditingDetails(!editingDetails); }}>编辑基础资料</button></div>
         {!editingDetails ? <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}><span className="pill p-gray">年级：{q.data.student.grade || '未记录'}</span><span className="pill p-gray">监护人：{q.data.student.guardianName || '未记录'}</span><span className="pill p-gray">联系电话：{q.data.student.guardianPhone || '未记录'}</span></div> : <form className="col" style={{ gap: 10 }} onSubmit={(event) => { event.preventDefault(); saveDetails.mutate(); }}>

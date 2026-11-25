@@ -40,6 +40,8 @@ type PracticeFollowupInsight = { id: string; studentId: string; student: string;
 type PracticeFollowup = { id: string; studentId: string; student: string; triggerType: 'CONSECUTIVE_ABSENCE'; issue: string; action: string; status: 'OPEN' | 'WAITING' | 'RESOLVED' | 'CLOSED'; result: string | null; nextFollowupAt: string | null; createdAt: string; assignee: string; triggerRefs: string[] };
 const practiceFollowupStudent = { id: 'practice-followup-student', name: '练习学员一' };
 const practiceFollowup = { insights: [] as PracticeFollowupInsight[], records: [] as PracticeFollowup[] };
+const practiceProfileStudentId = 'practice-profile-student';
+let practiceProfileDetails: { grade: string | null; guardianName: string | null; guardianPhone: string | null; detailsUpdatedAt: string | null } = { grade: '三年级', guardianName: '练习监护人', guardianPhone: null, detailsUpdatedAt: null };
 const practicePoints = {
   classId: 'practice-points-class', className: '登分练习班', granted: 0, dailyLimit: 100,
   students: [
@@ -86,6 +88,9 @@ export function resetPracticeFollowups() {
   }];
   practiceFollowup.records = [];
 }
+export function resetPracticeStudentProfile() {
+  practiceProfileDetails = { grade: '三年级', guardianName: '练习监护人', guardianPhone: null, detailsUpdatedAt: null };
+}
 export function resetPracticeClassroom() {
   practiceSession.status = 'IN_PROGRESS';
   for (const row of practiceSession.roster) row.status = 'UNCONFIRMED';
@@ -104,6 +109,50 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   const scheduleStop = route.match(/^\/admin\/schedule-rules\/([^/]+)\/stop$/);
   const sessionCancel = route.match(/^\/admin\/sessions\/([^/]+)\/cancel$/);
   const practiceFollowupRecord = route.match(/^\/admin\/followups\/([^/]+)$/);
+  const practiceProfileTimeline = route.match(/^\/admin\/profiles\/students\/([^/]+)\/timeline$/);
+  const practiceDynamicProfile = route.match(/^\/admin\/profiles\/students\/([^/]+)$/);
+  const practiceProfileDetailsRoute = route.match(/^\/admin\/profiles\/students\/([^/]+)\/details$/);
+  if (method === 'GET' && practiceDynamicProfile?.[1] === practiceProfileStudentId) {
+    const now = Date.now(), at = (daysAgo: number) => new Date(now - daysAgo * 86400_000).toISOString();
+    return structuredClone({
+      student: { id: practiceProfileStudentId, login: 'practice-profile-001', name: '练习学员 · 林小悦', status: 'ACTIVE', createdAt: at(90), updatedAt: at(7), ...practiceProfileDetails },
+      classes: [{ id: 'practice-profile-class', name: '练习书法班', role: 'STUDENT' }],
+      memberships: [{ classId: 'practice-profile-class', className: '练习书法班', role: 'STUDENT', fromAt: at(90), untilAt: null, source: 'V2' }],
+      enrollments: [{ id: 'practice-profile-enrollment', courseType: '书法基础', enrolledAt: at(90), status: 'ACTIVE', note: '仅供操作练习' }],
+      packages: [{ id: 'practice-profile-package', name: '练习课包', purchasedCredits: 4, giftedCredits: 0, paidAmountCents: 48000, purchasedAt: at(90), validFrom: at(90), expiresAt: null, status: 'ACTIVE', balance: 3 }],
+      creditLedger: [
+        { id: 'practice-profile-credit-purchase', packageId: 'practice-profile-package', packageName: '练习课包', kind: 'PURCHASE', creditsDelta: 4, amountCents: 48000, reason: '练习样例', referenceType: 'ENROLLMENT', referenceId: 'practice-profile-enrollment', at: at(90), actor: '练习管理员' },
+        { id: 'practice-profile-credit-consume', packageId: 'practice-profile-package', packageName: '练习课包', kind: 'CONSUME', creditsDelta: -1, amountCents: null, reason: null, referenceType: 'LESSON', referenceId: 'practice-profile-session-1', at: at(7), actor: '练习老师' },
+      ],
+      attendance: [
+        { sessionId: 'practice-profile-session-1', startsAt: at(7), endsAt: at(7), sessionStatus: 'COMPLETED', source: 'SCHEDULED', status: 'PRESENT', classId: 'practice-profile-class', studentName: '练习学员 · 林小悦', attendanceNote: null, className: '练习书法班' },
+        { sessionId: 'practice-profile-session-2', startsAt: at(14), endsAt: at(14), sessionStatus: 'COMPLETED', source: 'SCHEDULED', status: 'ABSENT', classId: 'practice-profile-class', studentName: '练习学员 · 林小悦', attendanceNote: null, className: '练习书法班' },
+      ],
+      attendanceSummary: { totalRecorded: 2, present: 1, makeup: 0, excused: 0, absent: 1, last7Days: 1, last30Days: 2, last90Days: 2, nextSession: null, lastSession: null },
+      points: { balance: 42, held: 0, available: 42, ledger: [] }, orders: [], wishlist: [],
+    });
+  }
+  if (method === 'GET' && practiceProfileTimeline?.[1] === practiceProfileStudentId) {
+    const now = Date.now(), at = (daysAgo: number) => new Date(now - daysAgo * 86400_000).toISOString();
+    const items = [
+      { type: 'ATTENDANCE', referenceId: 'practice-profile-session-1', at: at(7), label: '课堂到课', detail: '练习书法班 · 正常到课' },
+      { type: 'COURSE_CREDIT', referenceId: 'practice-profile-credit-consume', at: at(7), label: '课包消耗', detail: '练习课包 · -1 节' },
+      { type: 'POINTS', referenceId: 'practice-profile-points-1', at: at(8), label: '获得积分', detail: '课堂练习 · +7 分' },
+      { type: 'ATTENDANCE', referenceId: 'practice-profile-session-2', at: at(14), label: '课堂缺课', detail: '练习书法班 · 已记录缺课' },
+      { type: 'ENROLLMENT', referenceId: 'practice-profile-enrollment', at: at(90), label: '报名记录', detail: '书法基础 · 仅供操作练习' },
+    ];
+    const params = new URLSearchParams(path.split('?')[1] ?? ''), limit = Math.min(100, Math.max(1, Number(params.get('limit')) || 50)), offset = Math.max(0, Number(params.get('offset')) || 0);
+    return { items: items.slice(offset, offset + limit), total: items.length, limit, offset, hasPrevious: offset > 0, hasMore: offset + limit < items.length };
+  }
+  if (method === 'PATCH' && practiceProfileDetailsRoute?.[1] === practiceProfileStudentId) {
+    const input = body as { grade?: string | null; guardianName?: string | null; guardianPhone?: string | null; reason?: string };
+    if (!input || !['信息核对', '年级更新', '联系信息更正', '隐私删除', '其他'].includes(input.reason ?? '') || ['grade', 'guardianName', 'guardianPhone'].some((key) => typeof input[key as keyof typeof input] === 'string' && (input[key as keyof typeof input] as string).length > (key === 'grade' ? 20 : key === 'guardianName' ? 60 : 40))) throw new ApiErr(400, 'PRACTICE_INVALID', '请检查练习资料和修改原因。');
+    if (input.grade !== undefined) practiceProfileDetails.grade = input.grade?.trim() || null;
+    if (input.guardianName !== undefined) practiceProfileDetails.guardianName = input.guardianName?.trim() || null;
+    if (input.guardianPhone !== undefined) practiceProfileDetails.guardianPhone = input.guardianPhone?.trim() || null;
+    practiceProfileDetails.detailsUpdatedAt = new Date().toISOString();
+    return { ok: true, updatedAt: practiceProfileDetails.detailsUpdatedAt, practiceOnly: true };
+  }
   if (followupsPractice && method === 'GET' && route === '/admin/followups/insights') return { generatedAt: new Date().toISOString(), items: structuredClone(practiceFollowup.insights) };
   if (followupsPractice && method === 'GET' && route === '/admin/followups/metrics') return {
     total: practiceFollowup.records.length,
