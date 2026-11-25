@@ -6,7 +6,7 @@ Updated: 2026-11-26 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Latest implementation commit: `ac8227c` (administrator catalog practice acceptance); current changes add isolated teacher redemption practice and fix a picker border-style warning. PR #11 remains open and draft.
+- Latest implementation commit: `0eb8635` (isolated teacher redemption practice), on `feat/taiyue-v2-platform`. PR #11 remains open and draft.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: teacher onboarding links to isolated redemption practice at `/practice/teacher/redemption`. It reuses the real four-step flow with fictitious students, models, favorites, designs, shared design validation and quote math, while redemption stays in browser memory. Browser verified favorites/goal, a new seal design, quote and simulated reservation, insufficient-points feedback, refresh reset, live-page separation, and only `/auth/me` reaching the local Worker. At 390×844 and 1280×800 there was no horizontal overflow; clean reload had zero console errors/warnings. Screenshot evidence is recorded below.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; its head matched the pushed branch during final verification. Production remains undeployed.
