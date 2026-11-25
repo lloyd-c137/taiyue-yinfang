@@ -6,10 +6,10 @@ Updated: 2026-11-25 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Latest code commit: `886e3f8 Record student import and UI acceptance`; this turn's security hardening is validated locally and awaiting its milestone commit.
+- Latest code commit: `e017516 Scope gateway model writes to active validation`; model-file writes now require the exact generated handle asset and an active validation command for the Gateway's store.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: printer upload reads now require an exact UPLOAD operation and same-store printer; unrecognized private file types fail closed. Previous milestones include isolated administrator enrollment/course-package practice, isolated teacher classroom practice, authenticated session-bound realtime channels, minimized/versioned telemetry (`6e16f30`), and administrator-only student basics with encrypted guardian phone (`2a33474`). Earlier scenario coverage includes class transfer (`aaada89`) and teacher-mediated redemption/cancellation (`80ddb98`).
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft, now includes commit `5150323`. Includes course profile reconciliation, historical class transfer verification, recurring and one-off schedule workflows, redemption/cancellation, and simulated production fulfillment. GitHub reports no CI checks. Production remains undeployed.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft, pending push of `e017516`. Includes course profile reconciliation, historical class transfer verification, recurring and one-off schedule workflows, redemption/cancellation, and simulated production fulfillment. GitHub reports no CI checks. Production remains undeployed.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
