@@ -1,6 +1,7 @@
 import { FormEvent, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiErr, api } from '../../lib/api';
+import { ApiErr, api, inPracticeMode } from '../../lib/api';
 import { Icon, Loading, Toast } from '../../components/ui';
 
 type Student = { id: string; name: string; login: string; classes: string | null };
@@ -12,6 +13,8 @@ const localDate = (value: string) => `${value}T00:00:00+08:00`;
 const dateLabel = (value: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: 'long', day: 'numeric' }).format(new Date(value));
 
 export function CoursePackages() {
+  const practice = inPracticeMode();
+  const scope = practice ? 'practice' : 'live';
   const [studentId, setStudentId] = useState(''), [search, setSearch] = useState(''), [notice, setNotice] = useState('');
   const [courseType, setCourseType] = useState('书法课'), [enrolledAt, setEnrolledAt] = useState(today()), [enrollmentNote, setEnrollmentNote] = useState('');
   const [packageName, setPackageName] = useState(''), [purchasedCredits, setPurchasedCredits] = useState('10'), [giftedCredits, setGiftedCredits] = useState('0'), [paidYuan, setPaidYuan] = useState(''), [purchasedAt, setPurchasedAt] = useState(today()), [validFrom, setValidFrom] = useState(today()), [expiresAt, setExpiresAt] = useState(''), [packageNote, setPackageNote] = useState('');
@@ -19,10 +22,12 @@ export function CoursePackages() {
   const [refundCredits, setRefundCredits] = useState(''), [refundYuan, setRefundYuan] = useState(''), [refundReason, setRefundReason] = useState('');
   const packageRequest = useRef({ fingerprint: '', key: crypto.randomUUID() });
   const client = useQueryClient();
-  const students = useQuery({ queryKey: ['course-student-search', search], queryFn: () => api<{ items: Student[] }>(`/students?q=${encodeURIComponent(search)}`) });
-  const profile = useQuery({ queryKey: ['course-profile', studentId], enabled: !!studentId, queryFn: () => api<{ enrollments: Enrollment[]; packages: CoursePackage[]; ledger: CreditEntry[] }>(`/admin/courses/students/${encodeURIComponent(studentId)}`) });
+  const studentsKey = ['course-student-search', scope, search];
+  const profileKey = ['course-profile', scope, studentId];
+  const students = useQuery({ queryKey: studentsKey, queryFn: () => api<{ items: Student[] }>(`/students?q=${encodeURIComponent(search)}`) });
+  const profile = useQuery({ queryKey: profileKey, enabled: !!studentId, queryFn: () => api<{ enrollments: Enrollment[]; packages: CoursePackage[]; ledger: CreditEntry[] }>(`/admin/courses/students/${encodeURIComponent(studentId)}`) });
   const selectedStudent = useMemo(() => students.data?.items.find((item) => item.id === studentId), [students.data, studentId]);
-  const refresh = async () => { await Promise.all([client.invalidateQueries({ queryKey: ['course-profile', studentId] }), client.invalidateQueries({ queryKey: ['course-student-search'] })]); };
+  const refresh = async () => { await Promise.all([client.invalidateQueries({ queryKey: profileKey }), client.invalidateQueries({ queryKey: ['course-student-search', scope] })]); };
   const enroll = useMutation({ mutationFn: (body: unknown) => api('/admin/courses/enrollments', { body }), onSuccess: async () => { setNotice('报名记录已保存'); setEnrollmentNote(''); await refresh(); }, onError: (error) => setNotice(error instanceof Error ? error.message : '保存失败') });
   const createPackage = useMutation({ mutationFn: ({ body, key }: { body: unknown; key: string }) => api('/admin/courses/packages', { body, idempotencyKey: key }), onSuccess: async () => { setNotice('课包和课时流水已保存'); packageRequest.current = { fingerprint: '', key: crypto.randomUUID() }; setPackageName(''); setPackageNote(''); await refresh(); }, onError: (error) => setNotice(error instanceof Error ? error.message : '保存失败') });
   const adjust = useMutation({ mutationFn: ({ packageId, body, key }: { packageId: string; body: unknown; key: string }) => api(`/admin/courses/packages/${encodeURIComponent(packageId)}/entries`, { body, idempotencyKey: key }), onSuccess: async () => { setNotice('课时纠正已记入流水'); setAdjustDelta(''); setAdjustReason(''); await refresh(); }, onError: (error) => setNotice(error instanceof Error ? error.message : '保存失败') });
@@ -46,6 +51,7 @@ export function CoursePackages() {
   }
 
   return <div className="col" style={{ gap: 18 }} data-tour="admin-packages">
+    {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构学生与课包</b><p className="note" style={{ margin: 0 }}>报名、课包和流水只保存在当前浏览器内存，不会写入正式档案、课时账本或经营统计。刷新页面会重新开始。</p><Link to="/a/courses" className="note">退出练习</Link></section>}
     <div className="spread" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><div><h1 style={{ fontSize: 32, fontWeight: 900 }}>报名与课包</h1><p className="note">记录报名和付款事实；课时余额根据独立流水计算，积分不会自动变成课时。</p></div></div>
     <section className="card col" style={{ gap: 12 }}>
       <h2 style={{ fontSize: 21, fontWeight: 850 }}>选择学生</h2>

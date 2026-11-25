@@ -18,11 +18,12 @@ const NAV = [
   { to: '/a/catalog', icon: 'cube', label: '模型和价格' }, { to: '/a/printers', icon: 'wrench', label: '打印机' }, { to: '/a/accounts', icon: 'users', label: '账号和设置' },
 ];
 
-const useToday = () => useQuery({ queryKey: ['today'], queryFn: () => api<any>('/admin/today'), refetchInterval: 30_000 });
+const useToday = (enabled = true) => useQuery({ queryKey: ['today'], queryFn: () => api<any>('/admin/today'), refetchInterval: 30_000, enabled });
 
-export function AdminShell({ children }: { children: ReactNode }) {
+export function AdminShell({ children, practice = false }: { children: ReactNode; practice?: boolean }) {
   const me = useMe();
-  const t = useToday();
+  const t = useToday(!practice);
+  if (practice) return <div className="ty adminshell"><main className="adminmain" style={{ maxWidth: 1280, width: '100%', margin: '0 auto' }}>{children}</main></div>;
   return (
     <div className="ty adminshell">
       <aside className="side" aria-label="管理后台导航">

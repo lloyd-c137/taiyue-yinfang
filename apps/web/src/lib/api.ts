@@ -22,14 +22,59 @@ const practiceSession = {
     { studentId: 'practice-student-3', studentName: '练习学员三', status: 'UNCONFIRMED' },
   ] as PracticeRosterRow[],
 };
+const practiceStudent = { id: 'practice-student-1', name: '练习学员一', login: 'practice-student', classes: '练习班' };
+const practiceAdmin = {
+  enrollments: [] as { id: string; courseType: string; enrolledAt: string; status: string; note: string | null }[],
+  packages: [] as { id: string; enrollmentId: string | null; name: string; purchasedCredits: number; giftedCredits: number; paidAmountCents: number | null; purchasedAt: string; validFrom: string; expiresAt: string | null; status: string; note: string | null; balance: number }[],
+  ledger: [] as { id: string; packageId: string; kind: string; creditsDelta: number; reason: string | null; actorId: string; createdAt: string; reversesId: string | null }[],
+};
+const practiceId = () => `practice-${crypto.randomUUID()}`;
 export function resetPracticeClassroom() {
   practiceSession.status = 'IN_PROGRESS';
   for (const row of practiceSession.roster) row.status = 'UNCONFIRMED';
 }
 
 async function practiceApi(path: string, method: string, body?: unknown) {
+  const route = path.split('?')[0];
   const attendance = path.match(/^\/teacher\/sessions\/([^/]+)\/attendance$/);
+  const practiceProfile = route.match(/^\/admin\/courses\/students\/([^/]+)$/);
+  const packageEntry = route.match(/^\/admin\/courses\/packages\/([^/]+)\/entries$/);
+  const packageStatus = route.match(/^\/admin\/courses\/packages\/([^/]+)\/status$/);
   if (method === 'GET' && path === '/teacher/sessions/today') return { sessions: [structuredClone(practiceSession)], timezone: 'Asia/Singapore' };
+  if (method === 'GET' && route === '/students') return { items: [structuredClone(practiceStudent)] };
+  if (method === 'GET' && practiceProfile?.[1] === practiceStudent.id) return structuredClone({ enrollments: practiceAdmin.enrollments, packages: practiceAdmin.packages, ledger: practiceAdmin.ledger });
+  if (method === 'POST' && route === '/admin/courses/enrollments') {
+    const input = body as { studentId?: string; courseType?: string; enrolledAt?: string; note?: string } | undefined;
+    if (input?.studentId !== practiceStudent.id || !input.courseType?.trim() || !input.enrolledAt) throw new ApiErr(400, 'PRACTICE_INVALID', '请填写练习报名信息。');
+    const enrollment = { id: practiceId(), courseType: input.courseType.trim(), enrolledAt: input.enrolledAt, status: 'ACTIVE', note: input.note?.trim() || null };
+    practiceAdmin.enrollments.unshift(enrollment);
+    return { enrollment };
+  }
+  if (method === 'POST' && route === '/admin/courses/packages') {
+    const input = body as { studentId?: string; enrollmentId?: string; name?: string; purchasedCredits?: number; giftedCredits?: number; paidAmountCents?: number | null; purchasedAt?: string; validFrom?: string; expiresAt?: string | null; note?: string } | undefined;
+    if (input?.studentId !== practiceStudent.id || !input.name?.trim() || !Number.isSafeInteger(input.purchasedCredits) || !Number.isSafeInteger(input.giftedCredits) || (input.purchasedCredits ?? -1) < 0 || (input.giftedCredits ?? -1) < 0 || !input.purchasedAt || !input.validFrom) throw new ApiErr(400, 'PRACTICE_INVALID', '请核对练习课包信息。');
+    const item = { id: practiceId(), enrollmentId: input.enrollmentId ?? null, name: input.name.trim(), purchasedCredits: input.purchasedCredits!, giftedCredits: input.giftedCredits!, paidAmountCents: input.paidAmountCents ?? null, purchasedAt: input.purchasedAt, validFrom: input.validFrom, expiresAt: input.expiresAt ?? null, status: 'ACTIVE', note: input.note?.trim() || null, balance: input.purchasedCredits! + input.giftedCredits! };
+    practiceAdmin.packages.unshift(item);
+    for (const [kind, credits] of [['PURCHASE', item.purchasedCredits], ['GIFT', item.giftedCredits]] as const) if (credits > 0) practiceAdmin.ledger.unshift({ id: practiceId(), packageId: item.id, kind, creditsDelta: credits, reason: null, actorId: 'practice-admin', createdAt: new Date().toISOString(), reversesId: null });
+    return { package: item };
+  }
+  if (method === 'POST' && packageEntry) {
+    const item = practiceAdmin.packages.find((row) => row.id === packageEntry[1]);
+    const input = body as { kind?: string; creditsDelta?: number; amountCents?: number; reason?: string } | undefined;
+    if (!item || !['ACTIVE', 'PAUSED'].includes(item.status) || !Number.isSafeInteger(input?.creditsDelta) || !input?.creditsDelta || !input.reason?.trim() || !['ADJUSTMENT', 'REFUND'].includes(input.kind ?? '')) throw new ApiErr(400, 'PRACTICE_INVALID', '请核对练习课时纠正记录。');
+    if (item.balance + input.creditsDelta! < 0) throw new ApiErr(409, 'PRACTICE_INSUFFICIENT_CREDITS', '练习课包余额不足，不能扣减这么多课时。');
+    if (input.kind === 'REFUND' && input.creditsDelta! >= 0) throw new ApiErr(400, 'PRACTICE_INVALID', '练习退款课时必须为负数。');
+    item.balance += input.creditsDelta!;
+    practiceAdmin.ledger.unshift({ id: practiceId(), packageId: item.id, kind: input.kind!, creditsDelta: input.creditsDelta!, reason: input.reason.trim(), actorId: 'practice-admin', createdAt: new Date().toISOString(), reversesId: null });
+    return { ok: true };
+  }
+  if (method === 'POST' && packageStatus) {
+    const item = practiceAdmin.packages.find((row) => row.id === packageStatus[1]);
+    const status = (body as { status?: string } | undefined)?.status;
+    if (!item || !['ACTIVE', 'PAUSED', 'COMPLETED'].includes(status ?? '')) throw new ApiErr(400, 'PRACTICE_INVALID', '练习课包状态无效。');
+    item.status = status!;
+    return { package: item };
+  }
   if (attendance?.[1] === practiceSession.id && method === 'POST') {
     const records = (body as { records?: { studentId: string; status: string }[] } | undefined)?.records ?? [];
     for (const record of records) {

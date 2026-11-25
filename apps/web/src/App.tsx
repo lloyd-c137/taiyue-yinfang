@@ -48,6 +48,7 @@ export function App() {
         <Route path="/a/pickup" element={<AdminShell><Pickup /></AdminShell>} />
         <Route path="/a/points" element={<AdminShell><Points /></AdminShell>} />
         <Route path="/a/courses" element={<AdminShell><CoursePackages /></AdminShell>} />
+        <Route path="/practice/admin/courses" element={<AdminShell practice><CoursePackages /></AdminShell>} />
         <Route path="/a/schedule" element={<AdminShell><ScheduleAdmin /></AdminShell>} />
         <Route path="/a/followups" element={<AdminShell><Followups /></AdminShell>} />
         <Route path="/a/points/grant" element={<AdminShell><TeacherPoints embedded /></AdminShell>} />
