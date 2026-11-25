@@ -6,7 +6,7 @@ Updated: 2026-11-25 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current code commit: `930d7a9 Implement guided onboarding spotlight` on `feat/taiyue-v2-platform`.
+- Current branch HEAD: `c55d583 Record onboarding spotlight acceptance` on `feat/taiyue-v2-platform`.
 - Latest functional code commit: `930d7a9 Implement guided onboarding spotlight`; it follows `2a33474 Add admin student profile basics` and `10258b4 Paginate student timelines and reconcile close races`. Earlier onboarding milestones: `dce9078` and `6100378`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: administrator-only student basics with encrypted guardian phone (`2a33474`); previous milestone: paginated student timelines and concurrent lesson-credit reconciliation (`10258b4`). Earlier scenario coverage includes class transfer (`aaada89`) and teacher-mediated redemption/cancellation (`80ddb98`).
