@@ -504,11 +504,11 @@ export function Points() {
 // ---------------- 模型和价格（A-03 / A-04）----------------
 export function Catalog() {
   const [sp, setSp] = useSearchParams();
-  const tab = sp.get('tab') ?? 'models';
+  const practice = inPracticeMode(), tab = practice ? 'price' : sp.get('tab') ?? 'models';
   return (
     <>
       <Head title="模型和价格" tour="admin-catalog" />
-      <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['models', '把手（模型）'], ['price', '价格'], ['fonts', '字体']]} />
+      {!practice && <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['models', '把手（模型）'], ['price', '价格'], ['fonts', '字体']]} />}
       {tab === 'price' ? <PricingTab /> : tab === 'models' ? <ModelsTab /> : <FontsTab />}
     </>
   );
@@ -516,11 +516,12 @@ export function Catalog() {
 
 function PricingTab() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['pricing'], queryFn: () => api<{ version: number; rule: PricingRule; examples: any }>('/pricing') });
+  const practice = inPracticeMode(), key = practice ? ['pricing', 'practice'] : ['pricing'];
+  const q = useQuery({ queryKey: key, queryFn: () => api<{ version: number; rule: PricingRule; examples: any }>('/pricing') });
   const [rule, setRule] = useState<PricingRule | null>(null), [toast, setToast] = useState<string | null>(null);
   useEffect(() => { if (q.data && !rule) setRule(q.data.rule); }, [q.data, rule]);
-  const prev = useQuery({ queryKey: ['pricing-preview', JSON.stringify(rule)], queryFn: () => api<any>('/admin/pricing/preview', { body: rule, idem: false }), enabled: !!rule });
-  const save = useMutation({ mutationFn: () => api('/admin/pricing', { method: 'PUT', body: rule }), onSuccess: () => { setToast('保存好了，新的打印按新价格算'); qc.invalidateQueries(); } });
+  const prev = useQuery({ queryKey: practice ? ['pricing-preview', 'practice', JSON.stringify(rule)] : ['pricing-preview', JSON.stringify(rule)], queryFn: () => api<any>('/admin/pricing/preview', { body: rule, idem: false }), enabled: !!rule });
+  const save = useMutation({ mutationFn: () => api('/admin/pricing', { method: 'PUT', body: rule }), onSuccess: () => { setToast('保存好了，新的打印按新价格算'); if (practice) qc.invalidateQueries({ queryKey: key }); else qc.invalidateQueries(); } });
   if (!rule) return <Loading />;
   const ex = prev.data?.after;
   const Row = ({ name, value, unit, onChange, example }: any) => (

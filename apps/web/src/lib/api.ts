@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import i18n from '../i18n';
-import { onboardingStepsForOperation, OnboardingRole } from '@taiyue/shared';
+import { basePointsFor, DEFAULT_RULE, handlePointsFor, onboardingStepsForOperation, OnboardingRole, PricingRule, PricingSaveReq } from '@taiyue/shared';
 
 let apiActorRole: OnboardingRole | null = null;
 export const setApiActorRole = (role: OnboardingRole | null) => { apiActorRole = role; };
@@ -44,6 +44,8 @@ const practiceProfileStudentId = 'practice-profile-student';
 let practiceProfileDetails: { grade: string | null; guardianName: string | null; guardianPhone: string | null; detailsUpdatedAt: string | null } = { grade: '三年级', guardianName: '练习监护人', guardianPhone: null, detailsUpdatedAt: null };
 const practiceProfileTeacherId = 'practice-profile-teacher';
 const practicePickups = { items: [] as any[] };
+let practicePricingRule: PricingRule = structuredClone(DEFAULT_RULE);
+let practicePricingVersion = 1;
 const practicePoints = {
   classId: 'practice-points-class', className: '登分练习班', granted: 0, dailyLimit: 100,
   students: [
@@ -104,6 +106,17 @@ export function resetPracticePickup() {
     { id: 'practice-pickup-2', studentId: 'practice-pickup-student-2', studentName: '练习学员二', studentLogin: 'practice-student-2', studentClasses: '练习班', handle: { title: '练习姓名章', color: '#8bb6cd', coverKey: null }, base: null, quantity: 1, finishedAt: new Date(Date.now() - 5 * 3600_000).toISOString(), proofKey: null },
   ];
 }
+export function resetPracticePricing() {
+  practicePricingRule = structuredClone(DEFAULT_RULE);
+  practicePricingVersion = 1;
+}
+function practicePricingExamples(rule: PricingRule) {
+  const models = [{ title: '练习山水章', est_grams: 10, points: null }, { title: '练习姓名章', est_grams: 16, points: 40 }];
+  return {
+    handles: models.map((model) => ({ title: model.title, grams: model.est_grams, points: handlePointsFor(rule, model.est_grams, 'PLA', model.points), custom: model.points != null })),
+    bases: [{ label: '3 厘米方章底座', widthMm: 32 }, { label: '5 厘米方章底座', widthMm: 50 }].map((base) => ({ label: base.label, points: basePointsFor(rule, { widthMm: base.widthMm, heightMm: base.widthMm, baseMm: 5, reliefMm: 1.5 }) })),
+  };
+}
 export function resetPracticeClassroom() {
   practiceSession.status = 'IN_PROGRESS';
   for (const row of practiceSession.roster) row.status = 'UNCONFIRMED';
@@ -114,6 +127,7 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   const pointsPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/teacher/points';
   const followupsPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/followups';
   const pickupPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/delivery';
+  const pricingPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/catalog';
   const attendance = path.match(/^\/teacher\/sessions\/([^/]+)\/attendance$/);
   const practiceProfile = route.match(/^\/admin\/courses\/students\/([^/]+)$/);
   const practiceAccount = route.match(/^\/admin\/accounts\/([^/]+)$/);
@@ -183,6 +197,22 @@ async function practiceApi(path: string, method: string, body?: unknown) {
     const ids = taskIds;
     practicePickups.items = practicePickups.items.filter((task) => !ids.includes(task.id));
     return { done: ids, practiceOnly: true };
+  }
+  if (pricingPractice && method === 'GET' && route === '/pricing') {
+    return { version: practicePricingVersion, rule: structuredClone(practicePricingRule), examples: practicePricingExamples(practicePricingRule) };
+  }
+  if (pricingPractice && method === 'POST' && route === '/admin/pricing/preview') {
+    const parsed = PricingSaveReq.safeParse(body);
+    if (!parsed.success) throw new ApiErr(400, 'PRACTICE_INVALID', '价格规则不正确。');
+    const next = parsed.data;
+    return { before: practicePricingExamples(practicePricingRule), after: practicePricingExamples(next), practiceOnly: true };
+  }
+  if (pricingPractice && method === 'PUT' && route === '/admin/pricing') {
+    const parsed = PricingSaveReq.safeParse(body);
+    if (!parsed.success) throw new ApiErr(400, 'PRACTICE_INVALID', '价格规则不正确。');
+    practicePricingRule = structuredClone(parsed.data);
+    practicePricingVersion += 1;
+    return { version: practicePricingVersion, practiceOnly: true };
   }
   if (method === 'PATCH' && practiceProfileDetailsRoute?.[1] === practiceProfileStudentId) {
     const input = body as { grade?: string | null; guardianName?: string | null; guardianPhone?: string | null; reason?: string };

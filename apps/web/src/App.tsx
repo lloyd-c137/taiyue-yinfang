@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './lib/auth';
-import { connectRealtime, resetPracticeDirectory, resetPracticeFollowups, resetPracticePickup, resetPracticePoints, resetPracticeSchedule, resetPracticeStudentProfile, resetPracticeTeacherProfile } from './lib/api';
+import { connectRealtime, resetPracticeDirectory, resetPracticeFollowups, resetPracticePickup, resetPracticePoints, resetPracticePricing, resetPracticeSchedule, resetPracticeStudentProfile, resetPracticeTeacherProfile } from './lib/api';
 import { Loading } from './components/ui';
 import { Login, ChangePassword } from './pages/Auth';
 import { Account } from './pages/shared/Account';
@@ -55,6 +55,7 @@ export function App() {
         <Route path="/practice/admin/schedule" element={<PracticeAdminSchedule />} />
         <Route path="/practice/admin/followups" element={<PracticeAdminFollowups />} />
         <Route path="/practice/admin/delivery" element={<PracticeAdminDelivery />} />
+        <Route path="/practice/admin/catalog" element={<PracticeAdminPricing />} />
         <Route path="/practice/admin/profile" element={<PracticeAdminStudentProfile />} />
         <Route path="/practice/admin/teacher-profile" element={<PracticeAdminTeacherProfile />} />
         <Route path="/a/schedule" element={<AdminShell><ScheduleAdmin /></AdminShell>} />
@@ -145,6 +146,18 @@ function PracticeAdminDelivery() {
     setReady(true);
   }, [client]);
   return <AdminShell practice>{ready ? <><section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, marginBottom: 16, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构成品交付</b><p className="note" style={{ margin: 0 }}>成品、学生和交付操作只存在当前浏览器内存。不会调用真实交付接口、修改订单或写入审计数据；刷新页面会重新开始。</p><Link to="/a/pickup" className="note">退出练习</Link></section><Pickup /></> : <Loading />}</AdminShell>;
+}
+
+function PracticeAdminPricing() {
+  const client = useQueryClient();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    resetPracticePricing();
+    client.removeQueries({ queryKey: ['pricing', 'practice'] });
+    client.removeQueries({ queryKey: ['pricing-preview', 'practice'] });
+    setReady(true);
+  }, [client]);
+  return <AdminShell practice>{ready ? <><section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, marginBottom: 16, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构定价</b><p className="note" style={{ margin: 0 }}>示例把手和价格只存在当前浏览器内存。你可以调整规则、查看练习报价并保存；不会修改正式价格或商品，也不会写入审计记录。刷新页面会恢复初始示例。</p><Link to="/a/catalog?tab=price" className="note">退出练习</Link></section><Catalog /></> : <Loading />}</AdminShell>;
 }
 
 function PracticeTeacherPoints() {
