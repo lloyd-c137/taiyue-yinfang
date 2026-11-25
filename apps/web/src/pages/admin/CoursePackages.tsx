@@ -53,7 +53,7 @@ export function CoursePackages() {
   return <div className="col" style={{ gap: 18 }} data-tour="admin-packages">
     {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构学生与课包</b><p className="note" style={{ margin: 0 }}>报名、课包和流水只保存在当前浏览器内存，不会写入正式档案、课时账本或经营统计。刷新页面会重新开始。</p><Link to="/a/courses" className="note">退出练习</Link></section>}
     <div className="spread" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><div><h1 style={{ fontSize: 32, fontWeight: 900 }}>报名与课包</h1><p className="note">记录报名和付款事实；课时余额根据独立流水计算，积分不会自动变成课时。</p></div></div>
-    <section className="card col" style={{ gap: 12 }}>
+    <section className="card col" style={{ padding: 18, gap: 12 }}>
       <h2 style={{ fontSize: 21, fontWeight: 850 }}>选择学生</h2>
       <input className="input" aria-label="搜索学生" placeholder="输入姓名、账号或拼音首字母" value={search} onChange={(event) => { setSearch(event.target.value); setStudentId(''); }} />
       <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
@@ -66,14 +66,14 @@ export function CoursePackages() {
     {selectedStudent && <>
       <div className="card row" style={{ padding: 16, gap: 10 }}><Icon n="users" /><b>{selectedStudent.name}</b><span className="note">{selectedStudent.classes || '暂未加入班级'}</span></div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(390px, 100%), 1fr))', gap: 16 }}>
-        <form className="card col" style={{ gap: 12 }} onSubmit={submitEnrollment}>
+        <form className="card col" style={{ padding: 18, gap: 12 }} onSubmit={submitEnrollment}>
           <h2 style={{ fontSize: 21, fontWeight: 850 }}>记录报名</h2>
           <label className="col">课程类型<input className="input" required maxLength={80} value={courseType} onChange={(event) => setCourseType(event.target.value)} /></label>
           <label className="col">报名日期<input className="input" type="date" required value={enrolledAt} onChange={(event) => setEnrolledAt(event.target.value)} /></label>
           <label className="col">备注（可选）<textarea className="input" rows={2} maxLength={1000} value={enrollmentNote} onChange={(event) => setEnrollmentNote(event.target.value)} /></label>
           <button className="btn btn-b" disabled={enroll.isPending}>保存报名</button>
         </form>
-        <form className="card col" style={{ gap: 12 }} onSubmit={submitPackage}>
+        <form className="card col" style={{ padding: 18, gap: 12 }} onSubmit={submitPackage}>
           <h2 style={{ fontSize: 21, fontWeight: 850 }}>新建课包</h2>
           <label className="col">课包名称<input className="input" required maxLength={100} placeholder="例如：周末书法 10 次课" value={packageName} onChange={(event) => setPackageName(event.target.value)} /></label>
           <div className="row" style={{ flexWrap: 'wrap' }}><label className="col" style={{ flex: 1 }}>购买课时<input className="input" type="number" min="0" max="10000" required value={purchasedCredits} onChange={(event) => setPurchasedCredits(event.target.value)} /></label><label className="col" style={{ flex: 1 }}>赠送课时<input className="input" type="number" min="0" max="10000" required value={giftedCredits} onChange={(event) => setGiftedCredits(event.target.value)} /></label></div>
@@ -85,7 +85,7 @@ export function CoursePackages() {
         </form>
       </div>
 
-      <section className="card col" style={{ gap: 12 }}>
+      <section className="card col" style={{ padding: 18, gap: 12 }}>
         <h2 style={{ fontSize: 21, fontWeight: 850 }}>报名与课包记录</h2>
         {profile.isLoading ? <Loading /> : profile.isError ? <p className="note" role="alert">{profile.error instanceof ApiErr ? profile.error.message : '档案加载失败'}</p> : <>
           <h3 className="sec">报名记录</h3>
