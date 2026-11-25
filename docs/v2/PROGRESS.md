@@ -6,10 +6,10 @@ Updated: 2026-11-25 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current Git commit: this progress record is committed at the current `feat/taiyue-v2-platform` HEAD; the branch is pushed and synchronized with draft PR #11.
+- Current Git commit: latest work is committed and pushed to `feat/taiyue-v2-platform`; the GitHub PR API still reports the previous head `8f49559` for PR #11, so PR-head synchronization is not confirmed.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: attendance-credit billing for makeup, excused, and absent status is configurable and saved per completed lesson. Policy deductions for absences/excuses are reported separately from effective attended-session consumption; the fresh-D1 Worker integration verifies the distinction. Student-picker spacing was re-audited against the served CSS bundle and verified at desktop and mobile sizes.
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; this branch is synchronized through the current HEAD. Includes course profile reconciliation, historical class transfer verification, recurring and one-off schedule workflows, redemption/cancellation, simulated production fulfillment, and configurable attendance-credit policy. Production remains undeployed.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft. The remote branch advanced, but the PR API continues to report its prior head `8f49559`; reconcile this before claiming PR synchronization. Production remains undeployed.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
@@ -150,4 +150,4 @@ Updated: 2026-11-25 (Asia/Singapore)
 1. Continue security route/object/field-scope review for deployed CDN/cache behavior and the remaining cross-role/object/field paths; runtime session, class-list, and profile isolation now pass on two local Workers, but edge CDN behavior remains NOT_TESTED.
 2. Extend `scripts/test-v2-course-flow.sh` into the wider A–N API integration suite; scenario C now verifies configurable absence/makeup billing, immutable session policy snapshots, corrections, and migration backfill. Existing coverage includes scenario K follow-up and synthetic 30-day observation, two-store Worker isolation, attendance correction concurrency, no-credit outcomes, and export authorization/caps.
 3. Extend the isolated onboarding practice slices through the remaining administrator and teacher chapters, with complete target coverage; continue profile, incentive, and follow-up flywheel work.
-4. Expand browser matrix and acceptance evidence, keep PR #11 as draft, and update it with each coherent milestone without merging or deploying.
+4. Reconcile the PR #11 head reference with the pushed branch, then continue the browser matrix and acceptance evidence. Keep the PR draft; do not merge or deploy.
