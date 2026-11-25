@@ -51,7 +51,7 @@ catalog.get('/models', requireRole('TEACHER', 'ADMIN'), async (c) => {
     ORDER BY CASE grade_band WHEN 'LOW' THEN 0 WHEN 'HIGH' THEN 1 ELSE 2 END, COALESCE(source_rank, 9999), title`);
   // 真实热度（不造假）：近 30 天兑换次数；选了学生时再算「同班几人换过（近 90 天）」和「他自己换过几次」
   const since30 = new Date(Date.now() - 30 * 86400_000).toISOString(), since90 = new Date(Date.now() - 90 * 86400_000).toISOString();
-  const pop = new Map((await all<{ m: string; n: number }>(c.env.DB, `SELECT handle_model_id AS m, COUNT(*) AS n FROM print_tasks WHERE created_at >= ? AND status NOT IN ('CANCELLED','REJECTED') GROUP BY 1`, since30)).map((r) => [r.m, r.n]));
+  const pop = new Map((await all<{ m: string; n: number }>(c.env.DB, `SELECT handle_model_id AS m, COUNT(*) AS n FROM print_tasks WHERE store_id=? AND created_at >= ? AND status NOT IN ('CANCELLED','REJECTED') GROUP BY 1`, a.storeId, since30)).map((r) => [r.m, r.n]));
   const sid = c.req.query('forStudent');
   let mates = new Map<string, number>(), mine = new Map<string, number>();
   if (sid) {

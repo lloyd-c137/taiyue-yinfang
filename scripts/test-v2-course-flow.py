@@ -138,6 +138,16 @@ secondary_class, _ = ok('POST', '/admin/classes', {'name': '隔离门店班级'}
 secondary_student, _ = ok('POST', '/admin/accounts', {
     'login': f'foreign-{suffix}', 'displayName': '隔离门店学生', 'role': 'STUDENT', 'classIds': [secondary_class['id']],
 }, secondary_admin, base_url=secondary_base)
+pop_snapshot = json.dumps({'handle': {'title': '隔离热门测试'}}, ensure_ascii=False).replace("'", "''")
+d1(f"INSERT INTO print_tasks(id,task_no,store_id,student_id,created_by,created_by_role,handle_model_id,handle_color,base_color,snapshot_json,quantity,handle_points,base_points,points_total,rule_version,status,status_changed_at,created_at,updated_at) "
+   f"VALUES('cross-pop-{suffix}','CROSS-POP-{suffix}','main','{setup['id']}','{setup['id']}','ADMIN','mw-1218053','red',NULL,'{pop_snapshot}',1,20,0,20,1,'PENDING_REVIEW','{now.isoformat()}','{now.isoformat()}','{now.isoformat()}');")
+main_catalog, _ = ok('GET', '/models', token=admin)
+secondary_catalog, _ = ok('GET', '/models', token=secondary_admin, base_url=secondary_base)
+main_fixture_model = next((item for item in main_catalog['items'] if item['id'] == 'mw-1218053'), None)
+secondary_fixture_model = next((item for item in secondary_catalog['items'] if item['id'] == 'mw-1218053'), None)
+check(main_fixture_model is not None and secondary_fixture_model is not None and
+      main_fixture_model['popular30'] == secondary_fixture_model['popular30'] + 1,
+      'cross-store catalog popularity counts only each runtime store’s own redemptions')
 
 main_me_status, main_me_with_secondary_cookie, _, _ = call('GET', '/auth/me', token=secondary_admin)
 secondary_me_status, secondary_me_with_main_cookie, _, _ = call('GET', '/auth/me', token=admin, base_url=secondary_base)
