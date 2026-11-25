@@ -1,6 +1,6 @@
 # V2.0 Data Model
 
-**Status: partial implementation.** Migrations `0024`–`0037` add enrollments, packages, an independent append-only course-credit ledger, recurring schedules, lesson instances, attendance snapshots, correction history, forward-only class relationship history, follow-ups, domain events, teacher-mediated wishlists, onboarding progress, durable per-student lesson-credit outcomes, and optional administrator-only student contact details. Existing V1.2 tables remain authoritative for users, current classes, points, catalog, print tasks, audit, and product events. Legacy class relationship dates remain unknown and are not backfilled.
+**Status: partial implementation.** Migrations `0024`–`0038` add enrollments, packages, an independent append-only course-credit ledger, recurring schedules, lesson instances, attendance snapshots, correction history, forward-only class relationship history, follow-ups, domain events, teacher-mediated wishlists, onboarding progress, durable per-student lesson-credit outcomes, optional administrator-only student contact details, and schema versioning for minimized product events. Existing V1.2 tables remain authoritative for users, current classes, points, catalog, print tasks, audit, and product events. Legacy class relationship dates remain unknown and are not backfilled.
 
 ## Proposed entities
 
@@ -21,6 +21,7 @@
 | `lesson_credit_outcomes` | One durable consumed/no-valid-credit decision per attended student and completed lesson; retries recover unfinished decisions and migration backfills prior completed sessions |
 | `admin/analytics/lessons` | Recomputable attendance and credit-coverage metrics from sessions, roster snapshots, outcomes, and ledger; never inferred from points |
 | `domain_events` | Only reliable cross-domain events that need durable correlation; not full event sourcing |
+| `events` | Product behavior evidence with per-version property allowlists; no new student identifiers or client timestamps |
 | `experiments` / assignments | Optional stable cohorts, exposure, primary and guardrail metrics |
 
 ## Invariants
@@ -33,6 +34,7 @@
 - Corrections append reversal/adjustment rows with actor, reason, and original reference.
 - Domain events accompany the V2 enrollment, package/credit, schedule/session, attendance, and follow-up writes in the same D1 batch; they contain identifiers, enums, and numeric facts only, with request correlation where available.
 - Domain events supplement authoritative rows and audit logs; they are not a read model, analytics source of truth, or complete event-sourcing stream. No generic event API is exposed.
+- Product behavior events store schema version 1 or 2; V2 server-side parsing drops unknown properties, student IDs, and client timestamps, and omits contact-like search terms. Event metrics remain supplementary to authoritative business rows.
 - Time ranges use the store timezone and store event UTC timestamps; schedule rule changes do not rewrite past sessions.
 - Relationships are historically attributable at event time even after teacher/class changes.
 - A lesson-session consumption reference is unique per store and student, preventing a second package from consuming the same lesson for that student.

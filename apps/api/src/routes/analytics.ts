@@ -47,8 +47,8 @@ analytics.post('/events', requireRole('TEACHER', 'ADMIN'), async (c) => {
   const b = EventsReq.parse(await c.req.json());
   const t = now();
   await c.env.DB.batch(b.events.map((e) => stmt(c.env.DB,
-    'INSERT INTO events (id, store_id, user_id, role, session_id, name, student_id, model_id, props_json, client_ts, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-    id(), a.storeId, a.id, a.role, e.sessionId ?? null, e.name, e.studentId ?? null, e.modelId ?? null, JSON.stringify(e.props ?? {}), e.ts ?? null, t)));
+    'INSERT INTO events (id, store_id, user_id, role, session_id, name, student_id, model_id, props_json, client_ts, created_at, schema_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+    id(), a.storeId, a.id, a.role, e.sessionId ?? null, e.name, null, e.modelId ?? null, JSON.stringify(e.props), null, t, e.schemaVersion)));
   return c.json({ ok: true, n: b.events.length });
 });
 
@@ -275,10 +275,10 @@ analytics.get('/admin/analytics/export', async (c) => {
     lines = ['任务号,学生,学号,兑换时间,上一次兑换时间,间隔天数,积分,状态,物品,经手人', ...rows.map((r) => { const s = JSON.parse(r.snapshot_json); return [r.task_no, r.display_name, r.login, r.created_at, r.prev_at, days(r.prev_at, r.created_at), r.points_total, r.status, `${s.handle.title}${s.base ? '+底座' : ''}`, r.by_name].map(csvCell).join(','); })];
     rowCount = lines.length - 1;
   } else {
-    const rows = await all<any>(db, `SELECT e.created_at, e.name, u.display_name, e.session_id, s.display_name AS student, m.title, e.props_json FROM events e LEFT JOIN users u ON u.id=e.user_id AND u.store_id=e.store_id LEFT JOIN users s ON s.id=e.student_id AND s.store_id=e.store_id LEFT JOIN models m ON m.id=e.model_id
+    const rows = await all<any>(db, `SELECT e.created_at, e.schema_version, e.name, u.display_name, e.session_id, s.display_name AS student, m.title, e.props_json FROM events e LEFT JOIN users u ON u.id=e.user_id AND u.store_id=e.store_id LEFT JOIN users s ON s.id=e.student_id AND s.store_id=e.store_id LEFT JOIN models m ON m.id=e.model_id
       WHERE e.store_id=? AND e.created_at >= ? AND e.created_at < ? ORDER BY e.created_at LIMIT ?`, a.storeId, from, to, MAX_EXPORT_ROWS + 1);
     if (rows.length > MAX_EXPORT_ROWS) return c.json({ code: 'EXPORT_TOO_LARGE', message: '记录超过导出上限，请缩短时间范围后重试' }, 413);
-    lines = ['时间,事件,操作人,流程ID,学生,模型,参数', ...rows.map((r) => [r.created_at, r.name, r.display_name, r.session_id, r.student, r.title, r.props_json].map(csvCell).join(','))];
+    lines = ['时间,版本,事件,操作人,流程ID,学生,模型,参数', ...rows.map((r) => [r.created_at, r.schema_version, r.name, r.display_name, r.session_id, r.student, r.title, r.props_json].map(csvCell).join(','))];
     rowCount = rows.length;
   }
   await db.batch([auditStmt(db, a.id, 'data.export', 'analytics', type, { from, to, rowCount }, c.req.header('cf-connecting-ip'))]);

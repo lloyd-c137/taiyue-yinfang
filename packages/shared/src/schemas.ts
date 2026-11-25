@@ -88,13 +88,41 @@ export const SettingsReq = z.object({
 
 /** 埋点（前端批量上报） */
 export const TRACK_EVENTS = ['shop_open', 'shop_filter', 'shop_search', 'shop_more', 'model_pick', 'base_step', 'base_choice', 'confirm_view', 'redeem_submit', 'redeem_fail', 'flow_back', 'classroom_open', 'classroom_attendance_saved', 'classroom_completed', 'classroom_failed'] as const;
-export const EventsReq = z.object({
-  events: z.array(z.object({
-    name: z.enum(TRACK_EVENTS),
-    sessionId: z.string().max(40).optional(),
-    studentId: z.string().max(40).optional(),
-    modelId: z.string().max(40).optional(),
-    props: z.record(z.union([z.string().max(200), z.number(), z.boolean(), z.null()])).optional(),
-    ts: z.string().max(40).optional(),
-  })).min(1).max(50),
+export const EVENT_SCHEMA_VERSION = 2 as const;
+const EVENT_PROP_ALLOWLIST: Record<typeof TRACK_EVENTS[number], readonly string[]> = {
+  shop_open: [], shop_filter: ['kind', 'value'], shop_search: ['q', 'results'], shop_more: ['shown'],
+  model_pick: ['position', 'tag', 'sort', 'price', 'affordable', 'classmates', 'popular30'],
+  base_step: [], base_choice: ['choice'], confirm_view: ['withBase'], redeem_submit: ['total', 'withBase', 'qty'],
+  redeem_fail: ['code'], flow_back: ['fromStep'], classroom_open: ['rosterSize'],
+  classroom_attendance_saved: ['rosterSize'], classroom_completed: ['durationSeconds', 'rosterSize', 'consumedCredits', 'noValidCredits'],
+  classroom_failed: ['rosterSize', 'stage'],
+};
+const EVENT_PROP_TYPES: Record<string, 'string' | 'number' | 'boolean'> = {
+  kind: 'string', value: 'string', q: 'string', tag: 'string', sort: 'string', choice: 'string', code: 'string', stage: 'string',
+  results: 'number', shown: 'number', position: 'number', price: 'number', classmates: 'number', popular30: 'number', total: 'number', qty: 'number',
+  fromStep: 'number', rosterSize: 'number', durationSeconds: 'number', consumedCredits: 'number', noValidCredits: 'number',
+  affordable: 'boolean', withBase: 'boolean',
+};
+const directContactLike = /(?:[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|(?:\+?86[- ]?)?1[3-9]\d{9})/u;
+const piiLikeSearch = /(?:[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|(?:\+?86[- ]?)?1[3-9]\d{9}|(?:\d[\s-]*){8,})/u;
+const eventInput = z.object({
+  schemaVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+  name: z.enum(TRACK_EVENTS),
+  sessionId: z.string().refine((value) => /^\d{13}-[A-Za-z0-9_-]{4,20}$/.test(value) || (/^[A-Za-z0-9_-]{8,40}$/.test(value) && !directContactLike.test(value))).optional(),
+  modelId: z.string().max(40).optional(),
+  // studentId and clientTs from older clients are intentionally ignored.
+  studentId: z.string().max(40).optional(),
+  ts: z.string().max(40).optional(),
+  props: z.record(z.string().max(40), z.union([z.string().max(200), z.number().finite(), z.boolean(), z.null()])).optional(),
+}).transform((event) => {
+  const props: Record<string, string | number | boolean | null> = {};
+  for (const [key, value] of Object.entries(event.props ?? {})) {
+    if (!EVENT_PROP_ALLOWLIST[event.name].includes(key) || value == null || typeof value !== EVENT_PROP_TYPES[key]) continue;
+    if (typeof value === 'string') {
+      if (key === 'q' && piiLikeSearch.test(value)) continue;
+      props[key] = value.slice(0, key === 'q' ? 40 : key === 'tag' ? 80 : 60);
+    } else props[key] = value;
+  }
+  return { schemaVersion: event.schemaVersion ?? 1, name: event.name, sessionId: event.sessionId, modelId: event.modelId, props };
 });
+export const EventsReq = z.object({ events: z.array(eventInput).min(1).max(50) });

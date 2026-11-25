@@ -58,13 +58,13 @@ export function TeacherClassroom() {
   const [selectedId, setSelectedId] = useState(''), [statuses, setStatuses] = useState<Record<string, string>>({}), [message, setMessage] = useState('');
   const current = query.data?.sessions.find((session) => session.id === selectedId) ?? query.data?.sessions[0];
   useEffect(() => { if (current) { setSelectedId(current.id); setStatuses(Object.fromEntries(current.roster.map((row) => [row.studentId, row.status]))); setMessage(''); } }, [current?.id]);
-  useEffect(() => { if (!current || current.status === 'COMPLETED') return; const flowId = newFlowId(); flowRef.current.set(current.id, { flowId, startedAt: Date.now() }); track('classroom_open', { sessionId: flowId, props: { schemaVersion: 1, rosterSize: current.roster.length } }); }, [current?.id]);
-  const save = useMutation({ mutationFn: (session: LessonSession) => api('/teacher/sessions/' + encodeURIComponent(session.id) + '/attendance', { body: { records: session.roster.filter((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED').map((row) => ({ studentId: row.studentId, status: statuses[row.studentId] })) } }), onSuccess: (_, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_attendance_saved', { sessionId: flow.flowId, props: { schemaVersion: 1, rosterSize: session.roster.length } }); qc.invalidateQueries({ queryKey: ['teacher-sessions-today'] }); }, onError: (_, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_failed', { sessionId: flow.flowId, props: { schemaVersion: 1, stage: 'attendance' } }); } });
+  useEffect(() => { if (!current || current.status === 'COMPLETED') return; const flowId = newFlowId(); flowRef.current.set(current.id, { flowId, startedAt: Date.now() }); track('classroom_open', { sessionId: flowId, props: { rosterSize: current.roster.length } }); }, [current?.id]);
+  const save = useMutation({ mutationFn: (session: LessonSession) => api('/teacher/sessions/' + encodeURIComponent(session.id) + '/attendance', { body: { records: session.roster.filter((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED').map((row) => ({ studentId: row.studentId, status: statuses[row.studentId] })) } }), onSuccess: (_, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_attendance_saved', { sessionId: flow.flowId, props: { rosterSize: session.roster.length } }); qc.invalidateQueries({ queryKey: ['teacher-sessions-today'] }); }, onError: (_, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_failed', { sessionId: flow.flowId, props: { stage: 'attendance' } }); } });
   const close = useMutation({ mutationFn: async (session: LessonSession) => {
     const records = session.roster.filter((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED').map((row) => ({ studentId: row.studentId, status: statuses[row.studentId] }));
     if (records.length) await api('/teacher/sessions/' + encodeURIComponent(session.id) + '/attendance', { body: { records } });
     return api<{ creditResults: { studentId: string; status: string }[] }>('/teacher/sessions/' + encodeURIComponent(session.id) + '/close', { body: {} });
-  }, onSuccess: (result, session) => { const missing = result.creditResults.filter((row) => row.status === 'NO_VALID_CREDITS').length, flow = flowRef.current.get(session.id); if (flow) { track('classroom_completed', { sessionId: flow.flowId, props: { schemaVersion: 1, durationSeconds: Math.max(0, Math.round((Date.now() - flow.startedAt) / 1000)), rosterSize: session.roster.length, consumedCredits: result.creditResults.filter((row) => ['CONSUMED','ALREADY_RECORDED'].includes(row.status)).length, noValidCredits: missing } }); flowRef.current.delete(session.id); } setMessage(missing ? `课堂已保存；${missing} 位到课学生没有可用课时，请管理员核对课包。` : '课堂和课时记录已保存。'); qc.invalidateQueries({ queryKey: ['teacher-sessions-today'] }); }, onError: (error: any, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_failed', { sessionId: flow.flowId, props: { schemaVersion: 1, stage: 'close' } }); setMessage(error.message); } });
+  }, onSuccess: (result, session) => { const missing = result.creditResults.filter((row) => row.status === 'NO_VALID_CREDITS').length, flow = flowRef.current.get(session.id); if (flow) { track('classroom_completed', { sessionId: flow.flowId, props: { durationSeconds: Math.max(0, Math.round((Date.now() - flow.startedAt) / 1000)), rosterSize: session.roster.length, consumedCredits: result.creditResults.filter((row) => ['CONSUMED','ALREADY_RECORDED'].includes(row.status)).length, noValidCredits: missing } }); flowRef.current.delete(session.id); } setMessage(missing ? `课堂已保存；${missing} 位到课学生没有可用课时，请管理员核对课包。` : '课堂和课时记录已保存。'); qc.invalidateQueries({ queryKey: ['teacher-sessions-today'] }); }, onError: (error: any, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_failed', { sessionId: flow.flowId, props: { stage: 'close' } }); setMessage(error.message); } });
   if (query.isLoading) return <div className="ty phone"><Topbar title="课堂" /><main className="page"><Loading /></main><Tabbar items={TEACHER_TABS} /></div>;
   return <div className="ty phone"><Topbar title="今天的课堂" />
     <main className="page" style={{ gap: 14 }}>
@@ -194,10 +194,10 @@ function HandlePicker({ value, onChange, available, studentId, flow }: { value: 
   const filtered = inGrade.filter((m) => (cat === '全部' || m.category === cat) && (!kw || m.title.toLowerCase().includes(kw)));
   // 热门：同班换过的人多 → 近 30 天换得多 → 原清单评分；评分高：原清单顺序
   const items = sort === 'hot' ? [...filtered].sort((x, y) => (y.classmates - x.classmates) || (y.popular30 - x.popular30) || ((x.sourceRank ?? 9999) - (y.sourceRank ?? 9999))) : filtered;
-  const ev = { sessionId: flow, studentId };
+  const ev = { sessionId: flow };
   const wishByModel = new Map((wishlist.data?.items ?? []).map((item) => [item.modelId, item]));
   const goal = wishlist.data?.items.find((item) => item.isGoal);
-  useEffect(() => { if (models.data) track('shop_open', { ...ev, props: { grade, listed: all.length, withSocial: all.filter((m) => socialTag(m).tag !== 'none').length } }); }, [!!models.data]);
+  useEffect(() => { if (models.data) track('shop_open', ev); }, [!!models.data]);
   useEffect(() => { if (!kw) return; const t = setTimeout(() => track('shop_search', { ...ev, props: { q: kw.slice(0, 40), results: items.length } }), 800); return () => clearTimeout(t); }, [kw]);
   const setG = (g: 'LOW' | 'HIGH' | 'ALL') => { setGrade(g); setCat('全部'); setShown(PAGE); track('shop_filter', { ...ev, props: { kind: 'grade', value: g } }); try { localStorage.setItem(GRADE_KEY, g); } catch { /* 隐私模式 */ } };
   if (models.isLoading) return <Loading />;
@@ -281,20 +281,20 @@ export function TeacherPrint() {
   });
   const submit = useMutation({
     mutationFn: () => api<{ id: string }>('/tasks', { body: { studentId: stu!.id, handleModelId: handle, handleColor: hc, baseDesignId: design, baseColor: design ? bc : null, quantity: qty, expectedTotal: quote.data.total } }),
-    onSuccess: (r) => { setDone(r.id); track('redeem_submit', { sessionId: flow, studentId: stu?.id, modelId: handle ?? undefined, props: { total: quote.data.total, withBase: !!design, qty, taskId: r.id } }); qc.invalidateQueries({ queryKey: ['students'] }); qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['models'] }); },
-    onError: (e: any) => { setErr(e.message); track('redeem_fail', { sessionId: flow, studentId: stu?.id, modelId: handle ?? undefined, props: { code: e.code ?? 'ERROR' } }); quote.refetch(); },
+    onSuccess: (r) => { setDone(r.id); track('redeem_submit', { sessionId: flow, modelId: handle ?? undefined, props: { total: quote.data.total, withBase: !!design, qty } }); qc.invalidateQueries({ queryKey: ['students'] }); qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['models'] }); },
+    onError: (e: any) => { setErr(e.message); track('redeem_fail', { sessionId: flow, modelId: handle ?? undefined, props: { code: e.code ?? 'ERROR' } }); quote.refetch(); },
   });
   const m = models.data?.items.find((x) => x.id === handle);
   const d = designs.data?.items.find((x) => x.id === design);
   const noFonts = !!fonts.data && fonts.data.items.length === 0;
   const nameHint = stu ? (stu.name.length > 1 && stu.name.length <= 3 ? stu.name.slice(-2) : stu.name.slice(0, 4)) : '';
   useEffect(() => {
-    if (step === 2) track('base_step', { sessionId: flow, studentId: stu?.id, modelId: handle ?? undefined });
-    if (step === 3) track('confirm_view', { sessionId: flow, studentId: stu?.id, modelId: handle ?? undefined, props: { withBase: !!design } });
+    if (step === 2) track('base_step', { sessionId: flow, modelId: handle ?? undefined });
+    if (step === 3) track('confirm_view', { sessionId: flow, modelId: handle ?? undefined, props: { withBase: !!design } });
   }, [step]);
   const next = () => {
     if (step === 2) {
-      if (base) track('base_choice', { sessionId: flow, studentId: stu?.id, props: { choice: base.kind } });
+      if (base) track('base_choice', { sessionId: flow, props: { choice: base.kind } });
       if (base?.kind === 'new') return saveDesign.mutate();
       setDesign(base?.kind === 'old' ? base.id : null);
     }
@@ -303,7 +303,7 @@ export function TeacherPrint() {
   const canNext = (step === 0 && !!stu) || (step === 1 && !!handle) || (step === 2 && !!base && (base.kind !== 'new' || (textOk && !!styleId)));
   return (
     <div className="ty phone">
-      <Topbar title="帮学生兑换" onBack={() => { track('flow_back', { sessionId: flow, studentId: stu?.id, props: { fromStep: step } }); if (step) setStep(step - 1); else nav('/t'); }} />
+      <Topbar title="帮学生兑换" onBack={() => { track('flow_back', { sessionId: flow, props: { fromStep: step } }); if (step) setStep(step - 1); else nav('/t'); }} />
       <main className="page" style={{ gap: 14 }}>
         <Steps names={['学生', '把手', '底座', '确认']} cur={step} />
         {stu && step > 0 && <div className="card row" style={{ padding: '12px 14px' }}><Avatar name={stu.name} s={44} /><b style={{ flex: 1, fontSize: 17 }}>{stu.name}</b><span className="note">有 {stu.available} 分</span></div>}

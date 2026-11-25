@@ -2,7 +2,9 @@
 """Real Worker + isolated D1 integration for enrollment, package, attendance, and credit idempotency."""
 import argparse
 import concurrent.futures
+import csv
 import http.cookies
+import io
 import json
 import secrets
 import urllib.error
@@ -120,6 +122,20 @@ catalog, _ = ok('GET', f"/models?forStudent={student['id']}", token=teacher_toke
 model = next((item for item in catalog['items'] if item['id'] == 'mw-1218053'), None)
 check(bool(model and model['status'] == 'LISTED' and model['price'] == 20),
       'isolated synthetic catalog fixture is listed with its configured price')
+flow_id = f'v2-flow-{suffix}'
+ok('POST', '/events', {'events': [
+    {'schemaVersion': 2, 'name': 'shop_open', 'sessionId': flow_id, 'studentId': student['id'], 'ts': now.isoformat(), 'props': {'email': 'child@example.test', 'taskId': 'private-order-id'}},
+    {'schemaVersion': 2, 'name': 'shop_search', 'sessionId': flow_id, 'props': {'q': '13800138000', 'results': 0}},
+    {'schemaVersion': 2, 'name': 'redeem_submit', 'sessionId': flow_id, 'modelId': model['id'], 'studentId': student['id'], 'props': {'total': 20, 'withBase': False, 'qty': 1, 'taskId': 'private-order-id'}},
+]}, teacher_token)
+events_csv, _ = ok('GET', '/admin/analytics/export?type=events', token=admin)
+event_rows = list(csv.DictReader(io.StringIO(events_csv.lstrip('\ufeff'))))
+flow_rows = [row for row in event_rows if row['流程ID'] == flow_id]
+by_name = {row['事件']: row for row in flow_rows}
+check(len(flow_rows) == 3 and all(row['版本'] == '2' for row in flow_rows) and by_name['shop_open']['学生'] == '' and
+      json.loads(by_name['shop_open']['参数']) == {} and json.loads(by_name['shop_search']['参数']) == {'results': 0} and
+      'taskId' not in by_name['redeem_submit']['参数'] and student['id'] not in events_csv,
+      'behavior events version the contract and omit student, client-time, contact, and order identifiers')
 ok('POST', '/points/grants', {
     'studentIds': [student['id']], 'direction': 'ADD', 'amount': 100, 'reason': '心愿兑换测试奖励',
 }, teacher_token, extra={'idempotency-key': f'wishlist-points-{suffix}'})

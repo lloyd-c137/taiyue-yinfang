@@ -17,6 +17,8 @@ Normal teacher/admin use → minimal, versioned business and product records →
 
 Separate authoritative facts, product behavior, device telemetry, and recomputable projections. Define schema version, actor/role, entity, student/teacher references only when needed, occurred/recorded time, correlation/source, and an allowlisted payload. No secrets, screen contents, or unnecessary child/parent details.
 
+Product behavior `events` use schema versions 1–2. V2 persists only event-specific allowlisted properties, server recording time, random flow correlation, and the optional product model reference. Student IDs and client clocks from old clients are discarded on ingestion; order IDs, contact fields, and other unknown property keys are not stored. Search queries that resemble a phone number or email are omitted. Exports include the stored schema version. The API tests cover both legacy compatibility and V2 field minimization. Existing historical rows are retained as recorded.
+
 `domain_events` currently accompanies enrollment/package/credit, schedule/session, attendance, follow-up, and wishlist writes. It is deliberately not a complete event stream and has no generic public read endpoint.
 
 ## Metric contract
