@@ -6,7 +6,9 @@ import csv
 import http.cookies
 import io
 import json
+import os
 import secrets
+import subprocess
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -14,7 +16,10 @@ from datetime import datetime, timedelta, timezone
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', required=True)
-BASE = parser.parse_args().base_url.rstrip('/')
+parser.add_argument('--d1-persist', required=True)
+args = parser.parse_args()
+BASE = args.base_url.rstrip('/')
+D1_PERSIST = args.d1_persist
 suffix = secrets.token_hex(4)
 
 
@@ -279,6 +284,78 @@ balance_after_retry = next(item['balance'] for item in unfunded_profile['package
 check(unfunded_retry['creditResults'][0]['status'] == 'NO_VALID_CREDITS' and balance_after_retry == 1 and
       not any(item['kind'] == 'CONSUME' for item in unfunded_profile['ledger']),
       'later package does not retroactively debit a completed no-credit lesson')
+
+followup_student, _ = ok('POST', '/admin/accounts', {
+    'login': f'followup-{suffix}', 'displayName': '连续缺课测试学生', 'role': 'STUDENT', 'classIds': [klass['id']],
+}, admin)
+for days_ago in (45, 42):
+    starts_at = now - timedelta(days=days_ago)
+    absent_session, _ = ok('POST', '/admin/sessions', {
+        'classId': klass['id'], 'startsAt': starts_at.isoformat(),
+        'endsAt': (starts_at + timedelta(hours=1)).isoformat(), 'source': 'EXTRA',
+    }, admin)
+    ok('POST', f"/teacher/sessions/{absent_session['id']}/attendance", {
+        'records': [
+            {'studentId': student['id'], 'status': 'EXCUSED'},
+            {'studentId': unfunded['id'], 'status': 'EXCUSED'},
+            {'studentId': followup_student['id'], 'status': 'ABSENT'},
+        ],
+    }, teacher_token)
+    ok('POST', f"/teacher/sessions/{absent_session['id']}/close", None, teacher_token)
+
+insight_list, _ = ok('GET', '/admin/followups/insights', token=admin)
+absence_insight = next(item for item in insight_list['items']
+                       if item['studentId'] == followup_student['id'] and item['type'] == 'CONSECUTIVE_ABSENCE')
+followup_status, followup, _, _ = call('POST', '/admin/followups', {
+    'insightId': absence_insight['id'], 'action': '联系学生，了解近期上课困难并商量合适安排',
+    'assigneeId': setup['id'], 'nextFollowupAt': (now + timedelta(days=2)).isoformat(),
+}, admin)
+duplicate_followup_status, duplicate_followup, _, _ = call('POST', '/admin/followups', {
+    'insightId': absence_insight['id'], 'action': '重复创建的跟进', 'assigneeId': setup['id'],
+}, admin)
+open_followups, _ = ok('GET', '/admin/followups?status=OPEN', token=admin)
+teacher_followup_status, _, _, _ = call('GET', '/admin/followups/insights', token=teacher_token)
+waiting_followup, _ = ok('PATCH', f"/admin/followups/{followup['id']}", {'status': 'WAITING'}, admin)
+missing_result_status, missing_result, _, _ = call('PATCH', f"/admin/followups/{followup['id']}", {'status': 'RESOLVED'}, admin)
+resolved_followup, _ = ok('PATCH', f"/admin/followups/{followup['id']}", {
+    'status': 'RESOLVED', 'result': '已联系并记录学生可接受的后续安排',
+}, admin)
+followup_metrics, _ = ok('GET', '/admin/followups/metrics', token=admin)
+followup_audit, _ = ok('GET', '/admin/audit', token=admin)
+followup_events = [item for item in followup_audit['items'] if item['entityType'] == 'followup' and item['entityId'] == followup['id']]
+check(len(absence_insight['refs']) == 2 and followup_status == 201 and followup['status'] == 'OPEN' and
+      duplicate_followup_status == 409 and duplicate_followup['code'] == 'FOLLOWUP_ALREADY_OPEN' and
+      teacher_followup_status == 403 and
+      any(item['id'] == followup['id'] and item['triggerRefs'] == absence_insight['refs'] for item in open_followups['items']),
+      'two completed absences create one explainable follow-up, deny teacher access, and prevent duplicate open work')
+check(waiting_followup['status'] == 'WAITING' and missing_result_status == 400 and missing_result['code'] == 'RESULT_REQUIRED' and
+      resolved_followup['status'] == 'RESOLVED' and followup_metrics['total'] == 1 and followup_metrics['resolved'] == 1 and
+      followup_metrics['absenceFollowupsWithFullWindow'] == 0 and '样本不足' in followup_metrics['evidence'] and
+      len(followup_events) >= 3,
+      'follow-up requires a result to resolve and reports insufficient outcome evidence before a full 30-day window')
+repo_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+resolved_timestamp = (now - timedelta(days=31)).strftime('%Y-%m-%d %H:%M:%S')
+subprocess.run([
+    'pnpm', 'exec', 'wrangler', 'd1', 'execute', 'DB', '--local', '--persist-to', D1_PERSIST,
+    '--command', f"UPDATE followup_records SET resolved_at='{resolved_timestamp}' WHERE id='{followup['id']}' AND store_id='main' AND status='RESOLVED';",
+], cwd=os.path.join(repo_dir, 'apps', 'api'), check=True, stdout=subprocess.DEVNULL)
+resumed_at = now - timedelta(days=20)
+resumed_session, _ = ok('POST', '/admin/sessions', {
+    'classId': klass['id'], 'startsAt': resumed_at.isoformat(),
+    'endsAt': (resumed_at + timedelta(hours=1)).isoformat(), 'source': 'MAKEUP',
+}, admin)
+ok('POST', f"/teacher/sessions/{resumed_session['id']}/attendance", {
+    'records': [
+        {'studentId': student['id'], 'status': 'EXCUSED'},
+        {'studentId': unfunded['id'], 'status': 'EXCUSED'},
+        {'studentId': followup_student['id'], 'status': 'MAKEUP'},
+    ],
+}, teacher_token)
+ok('POST', f"/teacher/sessions/{resumed_session['id']}/close", None, teacher_token)
+observed_metrics, _ = ok('GET', '/admin/followups/metrics', token=admin)
+check(observed_metrics['absenceFollowupsWithFullWindow'] == 1 and observed_metrics['resumedWithin30Days'] == 1 and
+      '不证明因果' in observed_metrics['evidence'],
+      'a completed makeup in the synthetic 30-day observation window is counted without causal claims')
 
 csv_status, csv_body, _, csv_headers = call('GET', '/admin/analytics/export?type=classes&from=2000-01-01T00%3A00%3A00Z&to=2099-01-01T00%3A00%3A00Z', token=admin)
 check(csv_status == 200 and csv_headers.get('content-type', '').startswith('text/csv') and csv_body.startswith('\ufeff学生,学号'),
