@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './lib/auth';
-import { connectRealtime } from './lib/api';
+import { connectRealtime, resetPracticeDirectory } from './lib/api';
 import { Loading } from './components/ui';
 import { Login, ChangePassword } from './pages/Auth';
 import { Account } from './pages/shared/Account';
@@ -49,6 +50,7 @@ export function App() {
         <Route path="/a/points" element={<AdminShell><Points /></AdminShell>} />
         <Route path="/a/courses" element={<AdminShell><CoursePackages /></AdminShell>} />
         <Route path="/practice/admin/courses" element={<AdminShell practice><CoursePackages /></AdminShell>} />
+        <Route path="/practice/admin/classes" element={<PracticeAdminDirectory />} />
         <Route path="/a/schedule" element={<AdminShell><ScheduleAdmin /></AdminShell>} />
         <Route path="/a/followups" element={<AdminShell><Followups /></AdminShell>} />
         <Route path="/a/points/grant" element={<AdminShell><TeacherPoints embedded /></AdminShell>} />
@@ -60,4 +62,20 @@ export function App() {
       <Route path="*" element={<Navigate to={home} replace />} />
     </Routes>{!isPracticePath && <OnboardingGuide me={me} />}</>
   );
+}
+
+function PracticeAdminDirectory() {
+  const client = useQueryClient();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    resetPracticeDirectory();
+    client.removeQueries({ queryKey: ['accounts', 'practice'] });
+    client.removeQueries({ queryKey: ['classes', 'practice'] });
+    setReady(true);
+  }, [client]);
+  return <AdminShell practice><section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, marginBottom: 16, border: '2px solid #3280a8', background: '#eef8fc' }}>
+    <b>练习模式 · 创建虚构班级与成员</b>
+    <p className="note" style={{ margin: 0 }}>操作只保存在当前浏览器内存。学生和老师都是虚构名单，不会创建真实账号、登录密码、班级关系或经营数据；刷新页面会清空，练习也不会自动完成新手引导。</p>
+    <Link to="/a/accounts?tab=classes" className="note">退出练习</Link>
+  </section>{ready ? <Accounts /> : <Loading />}</AdminShell>;
 }

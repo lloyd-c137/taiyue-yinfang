@@ -28,7 +28,16 @@ const practiceAdmin = {
   packages: [] as { id: string; enrollmentId: string | null; name: string; purchasedCredits: number; giftedCredits: number; paidAmountCents: number | null; purchasedAt: string; validFrom: string; expiresAt: string | null; status: string; note: string | null; balance: number }[],
   ledger: [] as { id: string; packageId: string; kind: string; creditsDelta: number; reason: string | null; actorId: string; createdAt: string; reversesId: string | null }[],
 };
+type PracticeDirectoryUser = { id: string; login: string; name: string; role: 'STUDENT' | 'TEACHER'; status: 'ACTIVE' | 'DISABLED'; classIds: string[] };
+const practiceDirectory = {
+  classes: [] as { id: string; name: string }[],
+  users: [] as PracticeDirectoryUser[],
+};
 const practiceId = () => `practice-${crypto.randomUUID()}`;
+export function resetPracticeDirectory() {
+  practiceDirectory.classes = [];
+  practiceDirectory.users = [];
+}
 export function resetPracticeClassroom() {
   practiceSession.status = 'IN_PROGRESS';
   for (const row of practiceSession.roster) row.status = 'UNCONFIRMED';
@@ -38,10 +47,53 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   const route = path.split('?')[0];
   const attendance = path.match(/^\/teacher\/sessions\/([^/]+)\/attendance$/);
   const practiceProfile = route.match(/^\/admin\/courses\/students\/([^/]+)$/);
+  const practiceAccount = route.match(/^\/admin\/accounts\/([^/]+)$/);
   const packageEntry = route.match(/^\/admin\/courses\/packages\/([^/]+)\/entries$/);
   const packageStatus = route.match(/^\/admin\/courses\/packages\/([^/]+)\/status$/);
   if (method === 'GET' && path === '/teacher/sessions/today') return { sessions: [structuredClone(practiceSession)], timezone: 'Asia/Singapore' };
   if (method === 'GET' && route === '/students') return { items: [structuredClone(practiceStudent)] };
+  if (method === 'GET' && route === '/classes') return { items: practiceDirectory.classes.map((klass) => ({
+    ...klass,
+    students: practiceDirectory.users.filter((user) => user.role === 'STUDENT' && user.classIds.includes(klass.id)).length,
+    teachers: practiceDirectory.users.filter((user) => user.role === 'TEACHER' && user.classIds.includes(klass.id)).map((user) => user.name).join('、') || null,
+  })) };
+  if (method === 'GET' && route === '/admin/accounts') {
+    const params = new URLSearchParams(path.split('?')[1] ?? ''), q = (params.get('q') ?? '').trim().toLowerCase(), role = params.get('role') ?? '';
+    return { items: practiceDirectory.users.filter((user) => (!q || `${user.name} ${user.login}`.toLowerCase().includes(q)) && (!role || user.role === role || user.status === role)).map((user) => ({
+      ...user, classes: practiceDirectory.classes.filter((klass) => user.classIds.includes(klass.id)).map((klass) => klass.name).join('、') || null,
+      lastLoginAt: null, mustChange: user.role === 'TEACHER',
+    })) };
+  }
+  if (method === 'POST' && route === '/admin/classes') {
+    const input = body as { name?: string } | undefined, name = input?.name?.trim();
+    if (!name || practiceDirectory.classes.some((klass) => klass.name.toLowerCase() === name.toLowerCase())) throw new ApiErr(400, 'PRACTICE_INVALID', '请填写没有重复的练习班级名称。');
+    const klass = { id: practiceId(), name };
+    practiceDirectory.classes.unshift(klass);
+    return { id: klass.id, practiceOnly: true };
+  }
+  if (method === 'POST' && route === '/admin/accounts') {
+    const input = body as { login?: string; displayName?: string; role?: string; classIds?: string[] } | undefined;
+    const login = input?.login?.trim(), name = input?.displayName?.trim(), classIds = input?.classIds ?? [];
+    if (!login || !name || !['STUDENT', 'TEACHER'].includes(input?.role ?? '') || new Set(classIds).size !== classIds.length || classIds.some((classId) => !practiceDirectory.classes.some((klass) => klass.id === classId))) {
+      throw new ApiErr(400, 'PRACTICE_INVALID', '练习中只能创建虚构学生或老师，并选择当前练习班级。');
+    }
+    if (practiceDirectory.users.some((user) => user.login.toLowerCase() === login.toLowerCase())) throw new ApiErr(409, 'PRACTICE_DUPLICATE', '练习名单里已有这个账号。');
+    const user: PracticeDirectoryUser = { id: practiceId(), login, name, role: input!.role as PracticeDirectoryUser['role'], status: 'ACTIVE', classIds };
+    practiceDirectory.users.unshift(user);
+    return { id: user.id, tempPassword: null, practiceOnly: true };
+  }
+  if (method === 'PATCH' && practiceAccount) {
+    const user = practiceDirectory.users.find((entry) => entry.id === practiceAccount[1]);
+    const input = body as { role?: string; status?: string; classIds?: string[] } | undefined;
+    if (!user) throw new ApiErr(404, 'PRACTICE_NOT_FOUND', '练习名单里没有找到这个人。');
+    if (input?.role !== undefined && !['STUDENT', 'TEACHER'].includes(input.role)) throw new ApiErr(400, 'PRACTICE_INVALID', '练习账号只支持学生或老师。');
+    if (input?.status !== undefined && !['ACTIVE', 'DISABLED'].includes(input.status)) throw new ApiErr(400, 'PRACTICE_INVALID', '练习状态无效。');
+    if (input?.classIds && (new Set(input.classIds).size !== input.classIds.length || input.classIds.some((classId) => !practiceDirectory.classes.some((klass) => klass.id === classId)))) throw new ApiErr(400, 'PRACTICE_INVALID', '班级必须来自当前练习名单。');
+    if (input?.role !== undefined) user.role = input.role as PracticeDirectoryUser['role'];
+    if (input?.status !== undefined) user.status = input.status as PracticeDirectoryUser['status'];
+    if (input?.classIds !== undefined) user.classIds = [...input.classIds];
+    return { ok: true, practiceOnly: true };
+  }
   if (method === 'GET' && practiceProfile?.[1] === practiceStudent.id) return structuredClone({ enrollments: practiceAdmin.enrollments, packages: practiceAdmin.packages, ledger: practiceAdmin.ledger });
   if (method === 'POST' && route === '/admin/courses/enrollments') {
     const input = body as { studentId?: string; courseType?: string; enrolledAt?: string; note?: string } | undefined;
