@@ -1,4 +1,13 @@
-import { all, id, now } from '../lib/core';
+import { all, bad, id, now } from '../lib/core';
+
+export async function validateActiveStoreClasses(db: D1Database, storeId: string, classIds: string[]) {
+  const ids = [...new Set(classIds)];
+  if (!ids.length) return ids;
+  const classes = await all<{ id: string }>(db,
+    `SELECT id FROM classes WHERE store_id=? AND status='ACTIVE' AND id IN (${ids.map(() => '?').join(',')})`, storeId, ...ids);
+  if (classes.length !== ids.length) throw bad('班级不存在、已停用或不属于当前门店', 'ACCOUNT_CLASS_INVALID');
+  return ids;
+}
 
 export function listStoreClasses(db: D1Database, storeId: string, actorId: string, isAdmin: boolean) {
   return isAdmin
@@ -36,12 +45,14 @@ export async function replaceAccountMemberships(db: D1Database, input: {
 }) {
   const { storeId, actorId, userId, role, classIds } = input;
   const memberRole = role === 'TEACHER' ? 'TEACHER' : 'STUDENT';
-  const targetClassIds = role === 'ADMIN' ? [] : classIds;
+  const targetClassIds = role === 'ADMIN' ? [] : await validateActiveStoreClasses(db, storeId, classIds);
   const timestamp = input.timestamp ?? now();
   const oldMemberships = await all<any>(db, `SELECT m.class_id,m.member_role FROM class_members m
     JOIN classes c ON c.id=m.class_id WHERE m.user_id=? AND c.store_id=?`, userId, storeId);
-  const statements: D1PreparedStatement[] = [db.prepare(`DELETE FROM class_members WHERE user_id=?
-    AND class_id IN (SELECT id FROM classes WHERE store_id=?)`).bind(userId, storeId)];
+  const statements: D1PreparedStatement[] = targetClassIds.map((classId) => db.prepare(`INSERT INTO guard_fail(x)
+    SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=? AND status='ACTIVE')`).bind(classId, storeId));
+  statements.push(db.prepare(`DELETE FROM class_members WHERE user_id=?
+    AND class_id IN (SELECT id FROM classes WHERE store_id=?)`).bind(userId, storeId));
   for (const old of oldMemberships) if (!targetClassIds.includes(old.class_id) || old.member_role !== memberRole) {
     statements.push(db.prepare(`UPDATE class_membership_history SET valid_until=?
       WHERE store_id=? AND class_id=? AND user_id=? AND member_role=? AND valid_until IS NULL`)
@@ -49,10 +60,10 @@ export async function replaceAccountMemberships(db: D1Database, input: {
   }
   for (const classId of targetClassIds) {
     statements.push(db.prepare(`INSERT INTO class_members (class_id,user_id,member_role)
-      SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=?)`)
+      SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=? AND status='ACTIVE')`)
       .bind(classId, userId, memberRole, classId, storeId));
     statements.push(db.prepare(`INSERT INTO class_membership_history(id,store_id,class_id,user_id,member_role,valid_from,source,created_by,created_at)
-      SELECT ?,?,?,?,?,?,'V2',?,? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=?)
+      SELECT ?,?,?,?,?,?,'V2',?,? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=? AND status='ACTIVE')
       AND NOT EXISTS (SELECT 1 FROM class_membership_history WHERE store_id=? AND class_id=? AND user_id=? AND member_role=? AND valid_until IS NULL)`)
       .bind(id(), storeId, classId, userId, memberRole, timestamp, actorId, timestamp,
         classId, storeId, storeId, classId, userId, memberRole));

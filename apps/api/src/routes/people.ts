@@ -7,7 +7,7 @@ import { pinyinInitials } from '../lib/pinyin';
 import { ledgerStmts, reversiblePointLedger, runBatch } from '../services/ledger';
 import { invalidate } from '../lib/hub';
 import { walletPointHistory } from '../services/profile';
-import { listAdminAccounts, listStoreClasses, replaceAccountMemberships } from '../services/accounts';
+import { listAdminAccounts, listStoreClasses, replaceAccountMemberships, validateActiveStoreClasses } from '../services/accounts';
 import { CsvParseError, parseCsvRows } from '../lib/csv';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
@@ -137,9 +137,10 @@ async function createUser(db: D1Database, storeId: string, actorId: string, logi
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, uid, storeId, login, name, pinyinInitials(name), role, h.hash, h.salt, h.iter, student ? 0 : 1, t, t),
     stmt(db, 'INSERT INTO wallets (user_id, updated_at) VALUES (?,?)', uid, t),
     ...classIds.flatMap((cid) => [
-      stmt(db, 'INSERT INTO class_members (class_id, user_id, member_role) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=?)', cid, uid, memberRole, cid, storeId),
+      stmt(db, 'INSERT INTO guard_fail(x) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=? AND status=\'ACTIVE\')', cid, storeId),
+      stmt(db, 'INSERT INTO class_members (class_id, user_id, member_role) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=? AND status=\'ACTIVE\')', cid, uid, memberRole, cid, storeId),
       stmt(db, `INSERT INTO class_membership_history(id,store_id,class_id,user_id,member_role,valid_from,source,created_by,created_at)
-        SELECT ?,?,?,?,?,?,'V2',?,? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=?)`, id(), storeId, cid, uid, memberRole, t, actorId, t, cid, storeId),
+        SELECT ?,?,?,?,?,?,'V2',?,? WHERE EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=? AND status='ACTIVE')`, id(), storeId, cid, uid, memberRole, t, actorId, t, cid, storeId),
     ]),
     auditStmt(db, actorId, 'account.create', 'user', uid, { login, role }),
   ];
@@ -150,8 +151,13 @@ people.post('/admin/accounts', requireRole('ADMIN'), async (c) => {
   const a = c.get('actor');
   const b = AccountCreateReq.parse(await c.req.json());
   if (b.role === 'ADMIN' && b.classIds.length) throw bad('管理员不用分班');
-  const u = await createUser(c.env.DB, a.storeId, a.id, b.login, b.displayName, b.role, b.classIds);
-  try { await c.env.DB.batch(u.stmts); } catch (e) { if (/UNIQUE/.test(String(e))) throw unprocessable('这个账号已经有人用了'); throw e; }
+  const classIds = await validateActiveStoreClasses(c.env.DB, a.storeId, b.classIds);
+  const u = await createUser(c.env.DB, a.storeId, a.id, b.login, b.displayName, b.role, classIds);
+  try { await c.env.DB.batch(u.stmts); } catch (e) {
+    if (isGuardFailure(e)) throw conflict('班级状态已变化，请重新选择班级', 'ACCOUNT_CLASS_CHANGED');
+    if (/UNIQUE/.test(String(e))) throw unprocessable('这个账号已经有人用了');
+    throw e;
+  }
   return c.json({ id: u.uid, login: b.login, tempPassword: u.pwd });
 });
 
@@ -190,7 +196,6 @@ people.post('/admin/accounts/import', requireRole('ADMIN'), async (c) => {
   const created: { login: string; name: string }[] = [];
   const stmts: D1PreparedStatement[] = [];
   for (const r of out) {
-    if (r.classId) stmts.push(stmt(c.env.DB, "INSERT INTO guard_fail(x) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=? AND status='ACTIVE')", r.classId, a.storeId));
     const u = await createUser(c.env.DB, a.storeId, a.id, r.login, r.name, 'STUDENT', r.classId ? [r.classId] : []);
     stmts.push(...u.stmts); created.push({ login: r.login, name: r.name });
   }
@@ -217,13 +222,16 @@ people.patch('/admin/accounts/:id', requireRole('ADMIN'), async (c) => {
   const revokedSessions = shouldRevoke ? await all<{ id: string }>(db, 'SELECT id FROM sessions WHERE user_id=? AND revoked_at IS NULL', u.id) : [];
   const stmts: D1PreparedStatement[] = [stmt(db, 'UPDATE users SET display_name=COALESCE(?,display_name), pinyin_initials=COALESCE(?,pinyin_initials), role=COALESCE(?,role), status=COALESCE(?,status), updated_at=? WHERE id=?',
     b.displayName ?? null, b.displayName ? pinyinInitials(b.displayName) : null, b.role ?? null, b.status ?? null, now(), u.id)];
-  if (b.classIds) {
+  if (b.classIds || b.role) {
     stmts.push(...await replaceAccountMemberships(db, { storeId: a.storeId, actorId: a.id, userId: u.id,
-      role: b.role ?? u.role, classIds: b.classIds }));
+      role: b.role ?? u.role, classIds: b.role === 'ADMIN' ? [] : b.classIds ?? [] }));
   }
   if (shouldRevoke) stmts.push(revokeUserSessions(db, u.id));
   stmts.push(auditStmt(db, a.id, 'account.update', 'user', u.id, b));
-  await db.batch(stmts);
+  try { await db.batch(stmts); } catch (error) {
+    if (isGuardFailure(error)) throw conflict('班级状态已变化，请重新选择班级', 'ACCOUNT_CLASS_CHANGED');
+    throw error;
+  }
   if (revokedSessions.length) c.executionCtx.waitUntil(closeRealtimeSessions(c.env, a.storeId, revokedSessions.map((session) => session.id)));
   return c.json({ ok: true });
 });

@@ -6,13 +6,15 @@ Updated: 2026-11-26 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Latest implementation commit: `d52eecf` (student-picker spacing follow-up), on `feat/taiyue-v2-platform`. PR #11 remains open and draft.
+- Latest implementation commit: `99a18a3` (account/class assignment integrity), on `feat/taiyue-v2-platform`. PR #11 remains open and draft.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
-- Latest functional milestone: the teacher classroom now has an attendance-aware reward block after a session closes. It defaults to PRESENT/MAKEUP students, allows individual or batch selection, reason and amount templates, displays remaining quota, and reports balances after reward; attendance and points remain separate records. The same block runs through the isolated classroom adapter during practice. The latest UI follow-up also makes student-picker padding explicit at the component level.
+- Latest functional milestone: account creation and membership changes now reject missing, inactive, or cross-store classes rather than silently leaving an unassigned account; role-only changes close historical membership and clear stale class links. The previous teacher classroom reward milestone remains described below.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; its head matched the pushed branch during final verification. Production remains undeployed.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
+
+- Closed an account/class-integrity gap in the administrator API. Class IDs are now checked against active classes in the current store before creating or updating membership, and the write batch rechecks active ownership with a database guard to handle concurrent changes. Invalid account creation no longer leaves an unassigned user; invalid reassignment preserves existing memberships; role-only changes reconcile membership history. Worker integration verified missing and cross-store class rejection, no partial user creation, unchanged membership after invalid reassignment, and role-change history closure on isolated D1. `pnpm test` passed (9 shared + 67 API), `pnpm typecheck` passed, and `scripts/test-v2-course-flow.sh` passed all scenarios. Production/shared D1 untouched.
 
 - Re-audited the reported border/text mismatch in the admin student picker. The previous inset depended only on stylesheet rules, so the panel now owns its responsive padding (`clamp(24px, 3vw, 32px)`) and spacing inline; title, search field, and student chips share one inset and maintain the same 16px vertical rhythm. A browser preview using the production-built stylesheet was checked at 390×844 and 1280×800 with 0 console errors/warnings. Screenshots: `output/playwright/student-picker-spacing-mobile.png` and `output/playwright/student-picker-spacing-desktop.png`. Typecheck and web build pass. The authenticated route was not re-opened in this pass; the existing route-level browser evidence is recorded below.
 

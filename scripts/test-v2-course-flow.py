@@ -274,6 +274,21 @@ check(tech_login_status == 200 and tech_me_status == 200 and tech_me.get('user',
       f"business-table-status={tech_users_status}/{tech_points_status})")
 
 klass, _ = ok('POST', '/admin/classes', {'name': '课时集成班'}, admin)
+invalid_class_login = f'invalid-class-{suffix}'
+invalid_class_status, invalid_class_result, _, _ = call('POST', '/admin/accounts', {
+    'login': invalid_class_login, 'displayName': '无效班级', 'role': 'STUDENT',
+    'classIds': [f'missing-class-{suffix}'],
+}, admin)
+invalid_class_accounts, _ = ok('GET', f'/admin/accounts?q={invalid_class_login}', token=admin)
+foreign_class_login = f'foreign-class-{suffix}'
+foreign_class_status, foreign_class_result, _, _ = call('POST', '/admin/accounts', {
+    'login': foreign_class_login, 'displayName': '跨店班级', 'role': 'STUDENT',
+    'classIds': [secondary_class['id']],
+}, admin)
+check(invalid_class_status == 400 and invalid_class_result.get('code') == 'ACCOUNT_CLASS_INVALID' and
+      not invalid_class_accounts['items'] and foreign_class_status == 400 and
+      foreign_class_result.get('code') == 'ACCOUNT_CLASS_INVALID',
+      'account creation rejects missing and cross-store classes without creating an unassigned account')
 teacher, _ = ok('POST', '/admin/accounts', {
     'login': f'teacher-{suffix}', 'displayName': '集成老师', 'role': 'TEACHER', 'classIds': [],
 }, admin)
@@ -281,7 +296,24 @@ student, _ = ok('POST', '/admin/accounts', {
     'login': f'student-{suffix}', 'displayName': '集成学生', 'role': 'STUDENT', 'classIds': [klass['id']],
 }, admin)
 ok('PATCH', f"/admin/accounts/{teacher['id']}", {'classIds': [klass['id']]}, admin)
+invalid_patch_status, invalid_patch_result, _, _ = call('PATCH', f"/admin/accounts/{teacher['id']}", {
+    'classIds': [secondary_class['id']],
+}, admin)
+teacher_after_invalid_patch, _ = ok('GET', f"/admin/accounts?q={teacher['login']}", token=admin)
+check(invalid_patch_status == 400 and invalid_patch_result.get('code') == 'ACCOUNT_CLASS_INVALID' and
+      teacher_after_invalid_patch['items'][0]['classIds'] == [klass['id']],
+      'invalid class reassignment is rejected without deleting the teacher’s valid membership')
 check(bool(teacher.get('id') and student.get('id')), 'create teacher, student, and historical class relationships')
+
+role_change_teacher, _ = ok('POST', '/admin/accounts', {
+    'login': f'role-change-{suffix}', 'displayName': '身份变更老师', 'role': 'TEACHER', 'classIds': [klass['id']],
+}, admin)
+role_change_status, _, _, _ = call('PATCH', f"/admin/accounts/{role_change_teacher['id']}", {'role': 'STUDENT'}, admin)
+role_change_account, _ = ok('GET', f"/admin/accounts?q={role_change_teacher['login']}", token=admin)
+role_change_history = d1("SELECT COUNT(*) AS n FROM class_membership_history WHERE user_id='{}' AND store_id='main' AND class_id='{}' AND member_role='TEACHER' AND valid_until IS NOT NULL;".format(role_change_teacher['id'], klass['id']))
+check(role_change_status == 200 and role_change_account['items'][0]['role'] == 'STUDENT' and
+      not role_change_account['items'][0]['classIds'] and '"n":1' in role_change_history.replace(' ', ''),
+      'role-only change clears stale class membership and closes its historical teacher assignment')
 
 rule_start = now.date() + timedelta(days=1)
 rule_weekday = (rule_start.weekday() + 1) % 7
