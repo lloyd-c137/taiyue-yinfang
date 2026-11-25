@@ -77,6 +77,14 @@ def d1(sql):
     ], cwd=os.path.join(repo_dir, 'apps', 'api'), check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
+def d1_rows(sql):
+    output = d1(sql)
+    start = output.find('[\n')
+    if start < 0:
+        raise AssertionError(f'could not parse local D1 result: {output}')
+    return json.loads(output[start:])[0]['results']
+
+
 def start_store_worker(store_id):
     global secondary_process, secondary_base
     with socket.socket() as server:
@@ -176,6 +184,35 @@ check(main_me_status == 200 and secondary_me_status == 200 and
       f"cross-session-status={main_foreign_session_status}/{secondary_foreign_session_status}, "
       f"class-counts={len(main_class_list['items'])}/{len(secondary_class_list['items'])}, "
       f"foreign-profile={foreign_profile_status})")
+
+foreign_task_id = f'cross-pop-{suffix}'
+task_side_effect_sql = (f"SELECT (SELECT COUNT(*) FROM issues WHERE task_id='{foreign_task_id}') AS issues, "
+                        f"(SELECT COUNT(*) FROM task_events WHERE task_id='{foreign_task_id}') AS events, "
+                        f"(SELECT COUNT(*) FROM audit_logs WHERE entity_id='{foreign_task_id}') AS audits;")
+foreign_task_baseline = d1_rows(task_side_effect_sql)
+secondary_task_list_status, secondary_task_list, _, _ = call('GET', '/tasks', token=secondary_admin, base_url=secondary_base)
+foreign_task_read_status, foreign_task_read, _, _ = call('GET', f'/tasks/{foreign_task_id}',
+                                                         token=secondary_admin, base_url=secondary_base)
+foreign_task_cancel_status, _, _, _ = call('POST', f'/tasks/{foreign_task_id}/cancel',
+                                           {'reason': 'cross-store authorization probe'},
+                                           secondary_admin, base_url=secondary_base)
+foreign_task_issue_status, _, _, _ = call('POST', f'/tasks/{foreign_task_id}/issues',
+                                          {'type': 'OTHER', 'description': 'cross-store authorization probe'},
+                                          secondary_admin, base_url=secondary_base)
+foreign_task_pickup_status, _, _, _ = call('POST', '/pickups/confirm', {'taskIds': [foreign_task_id]},
+                                           secondary_admin, base_url=secondary_base)
+foreign_task_after = d1_rows(task_side_effect_sql)
+check(secondary_task_list_status == 200 and
+      not any(item.get('id') == foreign_task_id or item.get('taskNo') == f'CROSS-POP-{suffix}'
+              for item in secondary_task_list.get('items', [])) and
+      [foreign_task_read_status, foreign_task_cancel_status, foreign_task_issue_status,
+       foreign_task_pickup_status] == [404, 404, 404, 404] and
+      '隔离门店学生' not in json.dumps(foreign_task_read, ensure_ascii=False) and
+      foreign_task_baseline == foreign_task_after,
+      f"secondary-store administrator cannot list, read, cancel, report, or pick up another store's print task "
+      f"(list={secondary_task_list_status}, detail/cancel/issue/pickup="
+      f"{foreign_task_read_status}/{foreign_task_cancel_status}/{foreign_task_issue_status}/{foreign_task_pickup_status}, "
+      f"side-effects-unchanged={foreign_task_baseline == foreign_task_after})")
 
 tech_owner_id = f'tech-{suffix}'
 tech_login = f'tech-owner-{suffix}'
