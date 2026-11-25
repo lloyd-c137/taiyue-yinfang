@@ -6,10 +6,10 @@ Updated: 2026-11-25 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current Git commit: `HEAD` on `feat/taiyue-v2-platform`; a TECH_OWNER route-order regression fix is being verified before commit. Browser and Gateway private file responses have local no-store runtime evidence, with edge CDN behavior still explicitly untested.
+- Current Git commit: `HEAD` on `feat/taiyue-v2-platform`; functional commit `69eae19 Fix TECH_OWNER authentication route isolation` is pushed. Browser and Gateway private file responses have local no-store runtime evidence, with edge CDN behavior still explicitly untested.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: administrator onboarding now has isolated in-memory class/member practice, with scoped query caches cleared before each practice entry. Previous milestones include course-package and teacher-classroom practice, printer upload/file security, authenticated session-bound realtime, minimized/versioned telemetry (`6e16f30`), and administrator-only student basics with encrypted guardian phone (`2a33474`). Earlier scenario coverage includes class transfer (`aaada89`) and teacher-mediated redemption/cancellation (`80ddb98`).
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; latest pushed functional commit is `79e595a` with session isolation. Current TECH_OWNER boundary regression fix is local pending final verification. Includes course profile reconciliation, historical class transfer verification, recurring and one-off schedule workflows, redemption/cancellation, and simulated production fulfillment. GitHub previously reported no CI checks. Production remains undeployed.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; latest pushed functional commit is `69eae19` with TECH_OWNER route isolation. Includes course profile reconciliation, historical class transfer verification, recurring and one-off schedule workflows, redemption/cancellation, and simulated production fulfillment. GitHub previously reported no CI checks. Production remains undeployed.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
