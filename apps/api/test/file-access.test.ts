@@ -5,7 +5,8 @@ import type { Actor } from '../src/lib/core';
 const teacher: Actor = { id: 'teacher-1', role: 'TEACHER', displayName: 'Teacher', storeId: 'store-1', mustChangePassword: false, sessionId: 'session-1' };
 const admin: Actor = { ...teacher, id: 'admin-1', role: 'ADMIN' };
 
-function fakeDb({ taskStudent = 'student-1', visibleStudents = ['student-1'], owner = true, printerUploadStore = 'store-1', printerUploadOperation = true, modelReference = true } = {}) {
+function fakeDb({ taskStudent = 'student-1', visibleStudents = ['student-1'], owner = true, printerUploadStore = 'store-1', printerUploadOperation = true, modelReference = true,
+  taskAssetKeys = ['tasks/task-1/handle.stl', 'tasks/task-1/base.stl', 'tasks/task-1/plate.3mf'] } = {}) {
   return {
     prepare(sql: string) {
       return {
@@ -13,7 +14,7 @@ function fakeDb({ taskStudent = 'student-1', visibleStudents = ['student-1'], ow
           return {
             async first() {
               if (sql.includes('FROM print_tasks WHERE proof_key')) return args[0] === 'proofs/task-1.png' && args[1] === 'store-1' && taskStudent !== 'student-other-store' ? { student_id: taskStudent } : null;
-              if (sql.includes('FROM print_tasks WHERE store_id')) return args[1] === 'tasks/task-1/handle.stl' && args[0] === 'store-1' ? { id: 'task-1' } : null;
+              if (sql.includes('FROM print_tasks WHERE store_id')) return taskAssetKeys.includes(String(args[1])) && args[0] === 'store-1' ? { id: 'task-1' } : null;
               if (sql.includes('FROM printer_file_operations o')) return printerUploadOperation && printerUploadStore === args[3] && args[0] === `printer-uploads/${args[2]}/${args[1]}/payload` ? { id: args[1] } : null;
               if (sql.includes('FROM models WHERE source_key')) return modelReference && args[0] === 'models/model-1/source.stl' ? { id: 'model-1' } : null;
               if (sql.includes('FROM models WHERE handle_stl_key')) return modelReference && args[0] === 'models/model-1/handle.stl' ? { id: 'model-1' } : null;
@@ -70,12 +71,18 @@ describe('R2 file object authorization', () => {
     await expect(assertCanReadFile(fakeDb(), teacher, file)).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
     await expect(assertCanReadFile(fakeDb({ owner: false }), admin, file)).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
     await expect(assertCanReadFile(fakeDb(), admin, file)).resolves.toBeUndefined();
+    const exportFile = { key: 'exports/report.csv', kind: 'export', createdBy: 'teacher-1' };
+    await expect(assertCanReadFile(fakeDb(), teacher, exportFile)).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertCanReadFile(fakeDb({ owner: false }), admin, exportFile)).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    await expect(assertCanReadFile(fakeDb(), admin, exportFile)).resolves.toBeUndefined();
   });
 
   it('checks private task production assets against task store ownership', async () => {
-    await expect(assertCanReadFile(fakeDb(), admin, { key: 'tasks/task-1/handle.stl', kind: 'handle_stl', createdBy: 'gateway:gw-1' })).resolves.toBeUndefined();
-    await expect(assertCanReadFile(fakeDb(), teacher, { key: 'tasks/task-1/handle.stl', kind: 'handle_stl', createdBy: 'gateway:gw-1' }))
-      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    for (const [key, kind] of [['tasks/task-1/handle.stl', 'handle_stl'], ['tasks/task-1/base.stl', 'base_stl'], ['tasks/task-1/plate.3mf', 'sliced']]) {
+      await expect(assertCanReadFile(fakeDb(), admin, { key, kind, createdBy: 'gateway:gw-1' })).resolves.toBeUndefined();
+      await expect(assertCanReadFile(fakeDb(), teacher, { key, kind, createdBy: 'gateway:gw-1' }))
+        .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    }
     await expect(assertCanReadFile(fakeDb(), admin, { key: 'tasks/task-x/handle.stl', kind: 'handle_stl', createdBy: 'gateway:gw-1' }))
       .rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
   });

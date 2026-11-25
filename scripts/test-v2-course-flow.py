@@ -617,4 +617,15 @@ d1(f"UPDATE gateway_commands SET status='DONE' WHERE id='{other_store_command}';
 completed_model_write, _, _, _ = call('PUT', model_handle_path, {'synthetic': 'completed-command'}, extra=gateway_headers)
 check(foreign_model_write == 403 and authorized_model_write == 200 and bool(authorized_model_body.get('sha256')) and completed_model_write == 403,
       f'gateway model writes require a same-store active validation command (statuses {foreign_model_write}/{authorized_model_write}/{completed_model_write}, body {authorized_model_body})')
+
+cache_probe_key = f"tasks/{order['id']}/cache-probe.bin"
+cache_probe_write, _, _, _ = call('PUT', '/gateway/files/' + cache_probe_key, {'synthetic': 'cache-control-probe'}, extra=gateway_headers)
+d1(f"UPDATE print_tasks SET base_stl_key='{cache_probe_key}' WHERE id='{order['id']}' AND store_id='main';")
+gateway_file_status, _, _, gateway_file_headers = call('GET', '/gateway/files/' + cache_probe_key, extra=gateway_headers)
+browser_file_status, _, _, browser_file_headers = call('GET', '/files/' + cache_probe_key, token=admin)
+anonymous_gateway_status, _, _, anonymous_gateway_headers = call('GET', '/gateway/files/' + cache_probe_key)
+check(cache_probe_write == 200 and gateway_file_status == 200 and gateway_file_headers.get('cache-control') == 'no-store' and
+      browser_file_status == 200 and browser_file_headers.get('cache-control') == 'no-store' and
+      anonymous_gateway_status == 401 and anonymous_gateway_headers.get('cache-control') == 'no-store',
+      'successful private browser and Gateway file reads, plus unauthenticated Gateway failures, all return no-store')
 print('PASS isolated D1 migration chain and Worker API flow through course consumption')

@@ -30,7 +30,7 @@ app.use('*', async (c, next) => {
   c.header('x-request-id', c.get('requestId'));
   c.header('x-content-type-options', 'nosniff');
   c.header('referrer-policy', 'same-origin');
-  if (c.req.path.startsWith('/api/')) c.header('cache-control', 'no-store');
+  if (c.req.path.startsWith('/api/') || c.req.path.startsWith('/gateway/')) c.header('cache-control', 'no-store');
   if (c.req.path.startsWith('/api/')) {
     let errorCode: string | null = null;
     if (c.res.status >= 400) {
