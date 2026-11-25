@@ -3,7 +3,7 @@ import { getCookie } from 'hono/cookie';
 import { LoginReq, ChangePasswordReq } from '@taiyue/shared';
 import { Env, Actor, ApiError, one, all, stmt, now, id, bad, auditStmt, unprocessable } from '../lib/core';
 import { hashPassword, verifyPassword, PBKDF2_ITER, timingSafeEqual } from '../lib/crypto';
-import { createSession, endSession, requireAuth, revokeUserSessions, loadSession, COOKIE } from '../lib/auth';
+import { createSession, endSession, requireAuth, revokeUserSessions, closeRealtimeSessions, loadSession, COOKIE } from '../lib/auth';
 import { pinyinInitials } from '../lib/pinyin';
 import { currentStoreClasses } from '../services/profile';
 
@@ -66,11 +66,13 @@ auth.post('/password', requireAuth({ allowMustChange: true }), async (c) => {
   if (b.newPassword === b.oldPassword) throw unprocessable('新密码要和原来的不一样');
   if (u.role === 'ADMIN' && b.newPassword.length < 10) throw unprocessable('管理员密码至少 10 位');
   const h = await hashPassword(b.newPassword);
+  const revoked = await all<{ id: string }>(c.env.DB, 'SELECT id FROM sessions WHERE user_id=? AND id<>? AND revoked_at IS NULL', a.id, a.sessionId);
   await c.env.DB.batch([
     stmt(c.env.DB, 'UPDATE users SET password_hash=?, password_salt=?, password_iter=?, must_change_password=0, updated_at=? WHERE id=?', h.hash, h.salt, h.iter, now(), a.id),
     stmt(c.env.DB, 'UPDATE sessions SET revoked_at=? WHERE user_id=? AND id<>? AND revoked_at IS NULL', now(), a.id, a.sessionId),
     auditStmt(c.env.DB, a.id, 'auth.password_changed', 'user', a.id),
   ]);
+  if (revoked.length) c.executionCtx.waitUntil(closeRealtimeSessions(c.env, a.storeId, revoked.map((session) => session.id)));
   return c.json({ ok: true });
 });
 

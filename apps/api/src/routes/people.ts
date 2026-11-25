@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { GrantReq, AccountCreateReq, AccountPatchReq } from '@taiyue/shared';
 import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, unprocessable, auditStmt, notifyStmt, getSettings, storeDate, storeTz } from '../lib/core';
-import { requireAuth, requireRole, teacherStudentSubquery, assertCanActOnStudent, revokeUserSessions } from '../lib/auth';
+import { requireAuth, requireRole, teacherStudentSubquery, assertCanActOnStudent, revokeUserSessions, closeRealtimeSessions } from '../lib/auth';
 import { hashPassword, tempPassword } from '../lib/crypto';
 import { pinyinInitials } from '../lib/pinyin';
 import { ledgerStmts, reversiblePointLedger, runBatch } from '../services/ledger';
@@ -195,15 +195,18 @@ people.patch('/admin/accounts/:id', requireRole('ADMIN'), async (c) => {
     const n = await one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM users WHERE store_id=? AND role='ADMIN' AND status='ACTIVE'", a.storeId);
     if ((n?.n ?? 0) <= 1) throw unprocessable('至少要留一个管理员');
   }
+  const shouldRevoke = !!b.role || b.status === 'DISABLED';
+  const revokedSessions = shouldRevoke ? await all<{ id: string }>(db, 'SELECT id FROM sessions WHERE user_id=? AND revoked_at IS NULL', u.id) : [];
   const stmts: D1PreparedStatement[] = [stmt(db, 'UPDATE users SET display_name=COALESCE(?,display_name), pinyin_initials=COALESCE(?,pinyin_initials), role=COALESCE(?,role), status=COALESCE(?,status), updated_at=? WHERE id=?',
     b.displayName ?? null, b.displayName ? pinyinInitials(b.displayName) : null, b.role ?? null, b.status ?? null, now(), u.id)];
   if (b.classIds) {
     stmts.push(...await replaceAccountMemberships(db, { storeId: a.storeId, actorId: a.id, userId: u.id,
       role: b.role ?? u.role, classIds: b.classIds }));
   }
-  if (b.role || b.status === 'DISABLED') stmts.push(revokeUserSessions(db, u.id));
+  if (shouldRevoke) stmts.push(revokeUserSessions(db, u.id));
   stmts.push(auditStmt(db, a.id, 'account.update', 'user', u.id, b));
   await db.batch(stmts);
+  if (revokedSessions.length) c.executionCtx.waitUntil(closeRealtimeSessions(c.env, a.storeId, revokedSessions.map((session) => session.id)));
   return c.json({ ok: true });
 });
 
@@ -213,11 +216,13 @@ people.post('/admin/accounts/:id/reset-password', requireRole('ADMIN'), async (c
   if (!u) throw notFound();
   if (u.role === 'STUDENT') throw unprocessable('学生不用登录，没有密码');
   const pwd = tempPassword(); const h = await hashPassword(pwd);
+  const revokedSessions = await all<{ id: string }>(c.env.DB, 'SELECT id FROM sessions WHERE user_id=? AND revoked_at IS NULL', u.id);
   await c.env.DB.batch([
     stmt(c.env.DB, 'UPDATE users SET password_hash=?, password_salt=?, password_iter=?, must_change_password=1, failed_logins=0, locked_until=NULL, updated_at=? WHERE id=?', h.hash, h.salt, h.iter, now(), u.id),
     revokeUserSessions(c.env.DB, u.id),
     auditStmt(c.env.DB, a.id, 'account.reset_password', 'user', u.id),
   ]);
+  if (revokedSessions.length) c.executionCtx.waitUntil(closeRealtimeSessions(c.env, a.storeId, revokedSessions.map((session) => session.id)));
   return c.json({ tempPassword: pwd });
 });
 

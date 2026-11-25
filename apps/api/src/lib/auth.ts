@@ -3,6 +3,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { Role } from '@taiyue/shared';
 import { ApiError, Env, Actor, AppCtx, one, all, now, forbidden } from './core';
 import { randomToken, sha256Hex } from './crypto';
+import { hubCall } from './hub';
 
 export const COOKIE = '__Host-ty_sid';
 const IDLE_MS: Record<Role, number> = { STUDENT: 7 * 86400_000, TEACHER: 7 * 86400_000, ADMIN: 8 * 3600_000 };
@@ -20,8 +21,19 @@ export async function createSession(c: AppCtx, userId: string) {
 
 export async function endSession(c: AppCtx) {
   const token = getCookie(c, COOKIE);
-  if (token) await c.env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE id=?').bind(now(), await sha256Hex(token)).run();
+  if (token) {
+    const sid = await sha256Hex(token);
+    const session = await one<{ store_id: string }>(c.env.DB, 'SELECT u.store_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=?', sid);
+    await c.env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE id=? AND revoked_at IS NULL').bind(now(), sid).run();
+    if (session) c.executionCtx.waitUntil(hubCall(c.env, session.store_id, '/kick-sessions', { sessionIds: [sid] }).catch(() => undefined));
+  }
   deleteCookie(c, COOKIE, { path: '/', secure: true });
+}
+
+export async function closeRealtimeSessions(env: Env, storeId: string, sessionIds: string[]) {
+  for (let i = 0; i < sessionIds.length; i += 200) {
+    await hubCall(env, storeId, '/kick-sessions', { sessionIds: sessionIds.slice(i, i + 200) }).catch(() => undefined);
+  }
 }
 
 export const revokeUserSessions = (db: D1Database, userId: string) =>

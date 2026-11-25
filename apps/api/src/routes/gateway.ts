@@ -57,6 +57,6 @@ realtime.get('/', async (c) => {
   if (!sameOriginRequest(c.req.raw, c.env.APP_ENV)) throw new ApiError(403, 'CSRF', '请求来源不对');
   const s = await loadSession(c.env, getCookie(c, COOKIE));
   if (!s) throw new ApiError(401, 'UNAUTHENTICATED', '请先登录');
-  const req = new Request('https://hub/ws/browser', { headers: { upgrade: 'websocket', 'x-user-id': s.user_id, 'x-user-role': s.role, 'x-store-id': s.store_id } });
+  const req = new Request('https://hub/ws/browser', { headers: { upgrade: 'websocket', 'x-user-id': s.user_id, 'x-user-role': s.role, 'x-session-id': s.id, 'x-store-id': s.store_id } });
   return hubStub(c.env, s.store_id).fetch(req);
 });

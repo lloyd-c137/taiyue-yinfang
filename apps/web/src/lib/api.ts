@@ -68,7 +68,12 @@ export function connectRealtime() {
         }
       } catch { /* ignore */ }
     };
-    ws.onclose = () => { clearInterval(ping); if (!stop) setTimeout(open, delay); delay = Math.min(30_000, delay * 2); };
+    ws.onclose = (event) => {
+      clearInterval(ping);
+      if (event.code === 4001) { window.dispatchEvent(new CustomEvent('taiyue:auth', { detail: 'UNAUTHENTICATED' })); return; }
+      if (!stop) setTimeout(open, delay);
+      delay = Math.min(30_000, delay * 2);
+    };
   };
   open();
   return () => { stop = true; clearInterval(ping); ws?.close(); };

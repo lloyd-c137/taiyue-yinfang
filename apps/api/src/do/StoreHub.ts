@@ -12,11 +12,18 @@ type Invalidate = { users?: string[]; roles?: string[]; keys: string[] };
 
 export class StoreHub extends DurableObject<Env> {
   private lock: Promise<unknown> = Promise.resolve();
+  private socketLock: Promise<unknown> = Promise.resolve();
   private storeId = 'main';
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.lock.then(fn, fn);
     this.lock = run.catch(() => undefined);
+    return run;
+  }
+
+  private socketSerial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.socketLock.then(fn, fn);
+    this.socketLock = run.catch(() => undefined);
     return run;
   }
 
@@ -26,9 +33,17 @@ export class StoreHub extends DurableObject<Env> {
     try {
       switch (url.pathname) {
         case '/ws/browser': {
-          const pair = new WebSocketPair();
-          this.ctx.acceptWebSocket(pair[1], [`u:${req.headers.get('x-user-id')}`, `r:${req.headers.get('x-user-role')}`]);
-          return new Response(null, { status: 101, webSocket: pair[0] });
+          const sessionId = req.headers.get('x-session-id');
+          const userId = req.headers.get('x-user-id'), role = req.headers.get('x-user-role'), storeId = req.headers.get('x-store-id');
+          if (!sessionId || !userId || !role || !storeId) return Response.json({ code: 'UNAUTHENTICATED' }, { status: 401 });
+          return this.socketSerial(async () => {
+            const active = await one(this.env.DB, `SELECT 1 AS active FROM sessions s JOIN users u ON u.id=s.user_id
+              WHERE s.id=? AND s.user_id=? AND u.role=? AND u.store_id=? AND u.status='ACTIVE' AND s.revoked_at IS NULL AND s.expires_at>?`, sessionId, userId, role, storeId, now());
+            if (!active) return Response.json({ code: 'UNAUTHENTICATED' }, { status: 401 });
+            const pair = new WebSocketPair();
+            this.ctx.acceptWebSocket(pair[1], [`u:${userId}`, `r:${role}`, `s:${sessionId}`]);
+            return new Response(null, { status: 101, webSocket: pair[0] });
+          });
         }
         case '/ws/gateway': {
           const gid = req.headers.get('x-gateway-id')!;
@@ -38,6 +53,18 @@ export class StoreHub extends DurableObject<Env> {
           return new Response(null, { status: 101, webSocket: pair[0] });
         }
         case '/notify': { this.broadcast(await req.json()); return Response.json({ ok: true }); }
+        case '/kick-sessions': {
+          const body = await req.json<{ sessionIds?: unknown }>();
+          if (!Array.isArray(body.sessionIds) || body.sessionIds.length > 200 || body.sessionIds.some((id) => typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id))) {
+            return Response.json({ code: 'INVALID_SESSION_IDS' }, { status: 400 });
+          }
+          await this.socketSerial(async () => {
+            for (const sessionId of new Set(body.sessionIds as string[])) {
+              for (const ws of this.ctx.getWebSockets(`s:${sessionId}`)) ws.close(4001, 'session revoked');
+            }
+          });
+          return Response.json({ ok: true });
+        }
         case '/kick': { await this.serial(() => this.pump()); return Response.json({ ok: true }); }
         case '/start': {
           const b = await req.json<{ taskId: string; printerId: string; actorId: string }>();
@@ -156,7 +183,21 @@ export class StoreHub extends DurableObject<Env> {
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     const tags = this.ctx.getTags(ws);
-    if (!tags.includes('gw')) { if (raw === 'ping') ws.send('pong'); return; }
+    if (!tags.includes('gw')) {
+      if (raw === 'ping') {
+        const sessionId = tags.find((tag) => tag.startsWith('s:'))?.slice(2);
+        const session = sessionId ? await one<any>(this.env.DB, `SELECT s.last_seen_at,s.expires_at,s.revoked_at,u.role,u.status,u.store_id
+          FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=?`, sessionId) : null;
+        const idleMs = session?.role === 'ADMIN' ? 8 * 60 * 60_000 : 7 * 24 * 60 * 60_000;
+        if (!session || session.revoked_at || session.status !== 'ACTIVE' || session.store_id !== this.storeId || Date.parse(session.expires_at) <= Date.now()
+          || Date.parse(session.last_seen_at) + idleMs <= Date.now()) {
+          ws.close(4001, 'session expired');
+          return;
+        }
+        ws.send('pong');
+      }
+      return;
+    }
     const gid = tags.find((t) => t.startsWith('gw:'))!.slice(3);
     let msg: any;
     try { msg = JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw)); } catch { return; }

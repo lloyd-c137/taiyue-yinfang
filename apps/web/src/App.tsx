@@ -17,7 +17,8 @@ import { OnboardingGuide } from './components/OnboardingGuide';
 export function App() {
   const { me, loading } = useAuth();
   const loc = useLocation();
-  useEffect(() => { if (!loc.pathname.startsWith('/tech') && me && !me.mustChangePassword) return connectRealtime(); }, [me?.id, me?.mustChangePassword, loc.pathname]);
+  const isTechPath = loc.pathname.startsWith('/tech');
+  useEffect(() => { if (!isTechPath && me && !me.mustChangePassword) return connectRealtime(); }, [me?.id, me?.mustChangePassword, isTechPath]);
   useEffect(() => { window.scrollTo(0, 0); }, [loc.pathname]);
   if (loc.pathname.startsWith('/tech')) return <TechApp />;
   if (loading) return <div className="ty phone"><Loading /></div>;
