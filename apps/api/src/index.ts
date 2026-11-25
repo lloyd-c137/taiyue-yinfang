@@ -62,13 +62,15 @@ app.use('/api/v1/*', idempotencyMiddleware());
 app.get('/api/v1/health', (c) => c.json({ ok: true, env: c.env.APP_ENV }));
 app.route('/api/v1/auth', auth);
 app.route('/api/v1/realtime', realtime);
+// Mount the separate TECH_OWNER console before the /api/v1 analytics router,
+// whose wildcard authentication middleware is scoped to the whole API prefix.
+app.route('/api/v1/tech', tech);
 app.route('/api/v1', analytics);
 app.route('/api/v1/admin/profiles', profiles);
 app.route('/api/v1/admin/followups', followups);
 app.route('/api/v1/wishlist', wishlists);
 app.route('/api/v1/onboarding', onboarding);
 app.route('/api/v1/admin', admin);
-app.route('/api/v1/tech', tech);
 app.route('/api/v1/admin/courses', courses);
 app.route('/api/v1', schedule);
 app.route('/api/v1', people);

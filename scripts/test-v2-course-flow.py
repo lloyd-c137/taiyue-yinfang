@@ -2,8 +2,10 @@
 """Real Worker + isolated D1 integration for enrollment, package, attendance, and credit idempotency."""
 import argparse
 import atexit
+import base64
 import concurrent.futures
 import csv
+import hashlib
 import http.cookies
 import io
 import json
@@ -30,10 +32,10 @@ secondary_process = None
 secondary_base = None
 
 
-def call(method, path, body=None, token=None, extra=None, base_url=None):
+def call(method, path, body=None, token=None, extra=None, base_url=None, cookie_name='__Host-ty_sid'):
     headers = {'content-type': 'application/json', 'x-requested-with': 'taiyue'}
     if token:
-        headers['cookie'] = '__Host-ty_sid=' + token
+        headers['cookie'] = cookie_name + '=' + token
     if extra:
         headers.update(extra)
     root = (base_url or BASE).rstrip('/')
@@ -46,7 +48,7 @@ def call(method, path, body=None, token=None, extra=None, base_url=None):
             data = json.loads(raw) if raw and is_json else raw.decode('utf-8') if raw else None
             cookie = http.cookies.SimpleCookie()
             cookie.load(response.headers.get('set-cookie') or '')
-            token_out = cookie['__Host-ty_sid'].value if '__Host-ty_sid' in cookie else None
+            token_out = cookie[cookie_name].value if cookie_name in cookie else None
             return response.status, data, token_out, {key.lower(): value for key, value in response.headers.items()}
     except urllib.error.HTTPError as error:
         raw = error.read()
@@ -55,8 +57,8 @@ def call(method, path, body=None, token=None, extra=None, base_url=None):
         return error.code, data, None, {key.lower(): value for key, value in error.headers.items()}
 
 
-def ok(method, path, body=None, token=None, extra=None, base_url=None):
-    status, data, token_out, _ = call(method, path, body, token, extra, base_url)
+def ok(method, path, body=None, token=None, extra=None, base_url=None, cookie_name='__Host-ty_sid'):
+    status, data, token_out, _ = call(method, path, body, token, extra, base_url, cookie_name)
     if status >= 400:
         raise AssertionError(f'{method} {path}: HTTP {status}: {data}')
     return data, token_out
@@ -164,6 +166,29 @@ check(main_me_status == 200 and secondary_me_status == 200 and
       f"cross-session-status={main_foreign_session_status}/{secondary_foreign_session_status}, "
       f"class-counts={len(main_class_list['items'])}/{len(secondary_class_list['items'])}, "
       f"foreign-profile={foreign_profile_status})")
+
+tech_owner_id = f'tech-{suffix}'
+tech_login = f'tech-owner-{suffix}'
+tech_password = secrets.token_urlsafe(24)
+tech_salt = secrets.token_bytes(16)
+tech_hash = hashlib.pbkdf2_hmac('sha256', tech_password.encode(), tech_salt, 210_000, 32)
+d1(f"INSERT INTO tech_owners(id,login,display_name,password_hash,password_salt,password_iter,status,created_at,updated_at) "
+   f"VALUES('{tech_owner_id}','{tech_login}','隔离技术所有者','{base64.b64encode(tech_hash).decode()}',"
+   f"'{base64.b64encode(tech_salt).decode()}',210000,'ACTIVE','{now.isoformat()}','{now.isoformat()}');")
+tech_cookie = '__Host-ty_tech_sid'
+tech_origin = BASE.split('/api/v1', 1)[0]
+tech_login_status, tech_login_data, tech_session, _ = call('POST', '/tech/auth/login', {
+    'login': tech_login, 'password': tech_password,
+}, extra={'origin': tech_origin}, base_url=BASE, cookie_name=tech_cookie)
+tech_me_status, tech_me, _, _ = call('GET', '/tech/auth/me', token=tech_session, cookie_name=tech_cookie)
+tech_business_status, _, _, _ = call('GET', f"/admin/profiles/students/{secondary_student['id']}",
+                                     token=tech_session, cookie_name=tech_cookie)
+business_tech_status, _, _, _ = call('GET', '/tech/printers', token=admin)
+check(tech_login_status == 200 and tech_me_status == 200 and tech_me.get('user', {}).get('role') == 'TECH_OWNER' and
+      tech_business_status == 401 and business_tech_status == 401,
+      f"TECH_OWNER and business administrator sessions cannot cross role-specific API boundaries "
+      f"(login={tech_login_status}:{tech_login_data}, me={tech_me_status}:{tech_me}, "
+      f"tech-to-business={tech_business_status}, business-to-tech={business_tech_status})")
 
 klass, _ = ok('POST', '/admin/classes', {'name': '课时集成班'}, admin)
 teacher, _ = ok('POST', '/admin/accounts', {
