@@ -159,26 +159,39 @@ schedule.post('/admin/sessions', requireAuth(), requireRole('ADMIN'), async (c) 
         WHERE m.class_id=? AND m.member_role='STUDENT' AND u.store_id=? AND u.status='ACTIVE' ORDER BY u.display_name,u.id`, body.classId, actor.storeId)
     : await all<any>(db, "SELECT id,display_name FROM users WHERE id=? AND store_id=? AND role='STUDENT' AND status='ACTIVE'", body.studentId, actor.storeId);
   if (!students.length) throw bad('这个课程没有可加入名单的学生', 'EMPTY_ROSTER');
-  const overlapping = await one<any>(db, `WITH target_students AS (
+  const targetStudentsCte = `WITH target_students AS (
       SELECT m.user_id FROM class_members m JOIN users u ON u.id=m.user_id AND u.store_id=? AND u.status='ACTIVE'
       WHERE m.class_id=? AND m.member_role='STUDENT' AND ? IS NOT NULL
       UNION SELECT ? WHERE ? IS NOT NULL
-    ) SELECT s.id FROM lesson_sessions s WHERE s.store_id=? AND s.status IN ('SCHEDULED','IN_PROGRESS')
+    )`;
+  const overlapSql = `SELECT s.id FROM lesson_sessions s WHERE s.store_id=? AND s.status IN ('SCHEDULED','IN_PROGRESS')
       AND s.starts_at<? AND s.ends_at>? AND (
         s.class_id=? OR s.student_id IN (SELECT user_id FROM target_students) OR
         EXISTS (SELECT 1 FROM lesson_roster r WHERE r.lesson_session_id=s.id AND r.store_id=s.store_id AND r.student_id IN (SELECT user_id FROM target_students))
-      ) LIMIT 1`, actor.storeId, body.classId ?? null, body.classId ?? null, body.studentId ?? null, body.studentId ?? null,
-    actor.storeId, endsAt, startsAt, body.classId ?? null);
+      ) LIMIT 1`;
+  const overlapBindings = [actor.storeId, body.classId ?? null, body.classId ?? null, body.studentId ?? null, body.studentId ?? null,
+    actor.storeId, endsAt, startsAt, body.classId ?? null];
+  const overlapping = await one<any>(db, `${targetStudentsCte} ${overlapSql}`, ...overlapBindings);
   if (overlapping) throw conflict('这个时段与该班级或学生的其他课堂重叠，请调整时间', 'SCHEDULE_CONFLICT');
-  await db.batch([
-    db.prepare(`INSERT INTO lesson_sessions(id,store_id,class_id,student_id,schedule_rule_id,starts_at,ends_at,source,note,created_by,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).bind(sessionId, actor.storeId, body.classId ?? null, body.studentId ?? null, body.scheduleRuleId ?? null, startsAt, endsAt, body.source, body.note ?? null, actor.id, timestamp, timestamp),
+  try {
+    await db.batch([
+    db.prepare(`${targetStudentsCte}
+      INSERT INTO lesson_sessions(id,store_id,class_id,student_id,schedule_rule_id,starts_at,ends_at,source,note,created_by,created_at,updated_at)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (${overlapSql})`)
+      .bind(actor.storeId, body.classId ?? null, body.classId ?? null, body.studentId ?? null, body.studentId ?? null,
+        sessionId, actor.storeId, body.classId ?? null, body.studentId ?? null, body.scheduleRuleId ?? null, startsAt, endsAt, body.source, body.note ?? null, actor.id, timestamp, timestamp,
+        ...overlapBindings.slice(5)),
+    db.prepare('INSERT INTO guard_fail(x) SELECT 0 WHERE changes()=0'),
     ...students.map((student) => db.prepare(`INSERT INTO lesson_roster(lesson_session_id,store_id,student_id,snapshot_class_id,snapshot_student_name)
       VALUES(?,?,?,?,?)`).bind(sessionId, actor.storeId, student.id, body.classId ?? null, student.display_name)),
     auditStmt(db, actor.id, 'lesson_session.created', 'lesson_session', sessionId, { classId: body.classId ?? null, studentId: body.studentId ?? null, scheduleRuleId: body.scheduleRuleId ?? null, rosterSize: students.length }),
     domainEventStmt(db, { actor, type: 'schedule.session.created', entityType: 'lesson_session', entityId: sessionId, studentId: body.studentId ?? null,
       occurredAt: startsAt, correlationId: c.get('requestId'), payload: { classId: body.classId ?? null, scheduleRuleId: body.scheduleRuleId ?? null, source: body.source, rosterSize: students.length } }),
   ]);
+  } catch (error) {
+    if (isGuardFailure(error)) throw conflict('这个时段刚刚被其他课堂占用，请刷新课程列表后重试', 'SCHEDULE_CONFLICT');
+    throw error;
+  }
   return c.json({ id: sessionId, rosterSize: students.length }, 201);
 });
 

@@ -181,6 +181,28 @@ check(all(status in (200, 409) for status in http_cancel_results) and changed_ca
       '"result": "PASS"' in cancel_rows and all(item['id'] != one_off['id'] for item in after_cancel['sessions']),
       'concurrent one-off cancellation is atomic, audited once, idempotent, and removed from upcoming')
 
+concurrent_body = {'classId': klass['id'], 'source': 'EXTRA', 'localDate': (now.date() + timedelta(days=6)).isoformat(),
+                   'startsLocal': '17:00', 'durationMinutes': 45, 'note': '并发冲突集成验证'}
+with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+    create_results = [future.result() for future in [
+        pool.submit(call, 'POST', '/admin/sessions', concurrent_body, admin, {'idempotency-key': f'concurrent-create-a-{suffix}'}),
+        pool.submit(call, 'POST', '/admin/sessions', concurrent_body, admin, {'idempotency-key': f'concurrent-create-b-{suffix}'}),
+    ]]
+created_results = [result for result in create_results if result[0] == 201]
+concurrent_conflicts = [result for result in create_results if result[0] == 409 and result[1].get('code') == 'SCHEDULE_CONFLICT']
+created_session_id = created_results[0][1]['id'] if created_results else ''
+concurrent_create_rows = d1(
+    "SELECT CASE WHEN COUNT(*)=1 AND MIN(s.status)='SCHEDULED' AND MIN(roster.roster_size)=1 AND "
+    "(SELECT COUNT(*) FROM audit_logs a WHERE a.entity_id=s.id AND a.action='lesson_session.created')=1 AND "
+    "(SELECT COUNT(*) FROM domain_events e WHERE e.entity_id=s.id AND e.type='schedule.session.created')=1 "
+    f"THEN 'PASS' ELSE 'FAIL' END AS result FROM lesson_sessions s JOIN (SELECT lesson_session_id,COUNT(*) AS roster_size FROM lesson_roster GROUP BY lesson_session_id) roster ON roster.lesson_session_id=s.id WHERE s.id='{created_session_id}';"
+) if created_session_id else ''
+check(len(created_results) == 1 and len(concurrent_conflicts) == 1 and
+      '"result": "PASS"' in concurrent_create_rows,
+      'concurrent distinct-key requests for one time slot create only one lesson, roster, audit, and event')
+if created_session_id:
+    ok('POST', f"/admin/sessions/{created_session_id}/cancel", {}, admin)
+
 enrollment, _ = ok('POST', '/admin/courses/enrollments', {
     'studentId': student['id'], 'courseType': '书法基础', 'enrolledAt': (now - timedelta(days=20)).isoformat(),
 }, admin)
