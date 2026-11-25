@@ -8,7 +8,12 @@ type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 export const schedule = new Hono<H>();
 
 const ruleInput = z.object({ classId: z.string().min(1).optional(), studentId: z.string().min(1).optional(), weekday: z.number().int().min(0).max(6), startsLocal: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), durationMinutes: z.number().int().min(15).max(480), validFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), validUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(), note: z.string().trim().max(500).optional() }).strict().refine((v) => Boolean(v.classId) !== Boolean(v.studentId), '请选择班级或单个学生').refine((v) => !v.validUntil || v.validUntil >= v.validFrom, '结束日期不能早于开始日期');
-const sessionInput = z.object({ classId: z.string().min(1).optional(), studentId: z.string().min(1).optional(), scheduleRuleId: z.string().min(1).optional(), startsAt: z.string().datetime({ offset: true }), endsAt: z.string().datetime({ offset: true }), source: z.enum(['SCHEDULE','EXTRA','MAKEUP']).default('EXTRA'), note: z.string().trim().max(500).optional() }).strict().refine((v) => Date.parse(v.endsAt) > Date.parse(v.startsAt), '结束时间需要晚于开始时间').refine((v) => Boolean(v.classId) !== Boolean(v.studentId), '请选择班级或单个学生');
+const sessionTarget = { classId: z.string().min(1).optional(), studentId: z.string().min(1).optional(), scheduleRuleId: z.string().min(1).optional(), source: z.enum(['SCHEDULE','EXTRA','MAKEUP']).default('EXTRA'), note: z.string().trim().max(500).optional() };
+const sessionInput = z.union([
+  z.object({ ...sessionTarget, startsAt: z.string().datetime({ offset: true }), endsAt: z.string().datetime({ offset: true }) }).strict()
+    .refine((v) => Date.parse(v.endsAt) > Date.parse(v.startsAt), '结束时间需要晚于开始时间'),
+  z.object({ ...sessionTarget, localDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), startsLocal: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), durationMinutes: z.number().int().min(15).max(480) }).strict(),
+]).refine((v) => Boolean(v.classId) !== Boolean(v.studentId), '请选择班级或单个学生');
 const attendanceInput = z.object({ records: z.array(z.object({ studentId: z.string().min(1), status: z.enum(['PRESENT','EXCUSED','ABSENT','MAKEUP','CANCELLED']), note: z.string().trim().max(500).optional() }).strict()).min(1).max(100) }).strict().refine((v) => new Set(v.records.map((x) => x.studentId)).size === v.records.length, '学生不能重复');
 const correctionInput = z.object({ studentId: z.string().min(1).max(80), status: z.enum(['PRESENT','EXCUSED','ABSENT','MAKEUP','CANCELLED']), reason: z.string().trim().min(2).max(500) }).strict();
 const isAttended = (status: string) => status === 'PRESENT' || status === 'MAKEUP';
@@ -129,6 +134,20 @@ schedule.post('/admin/schedule-rules/:id/generate', requireAuth(), requireRole('
 
 schedule.post('/admin/sessions', requireAuth(), requireRole('ADMIN'), async (c) => {
   const body = sessionInput.parse(await c.req.json()), actor = c.get('actor'), db = c.env.DB, sessionId = id(), timestamp = now();
+  let startsAt: string, endsAt: string;
+  if ('localDate' in body) {
+    const validDate = new Date(`${body.localDate}T00:00:00.000Z`);
+    if (!Number.isFinite(validDate.getTime()) || validDate.toISOString().slice(0, 10) !== body.localDate) throw bad('日期无效', 'INVALID_LOCAL_DATE');
+    const timezone = await storeTz(db, actor.storeId);
+    startsAt = localTimeUtc(body.localDate, body.startsLocal, timezone);
+    const localParts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(startsAt)).map((part) => [part.type, part.value]));
+    if (`${localParts.year}-${localParts.month}-${localParts.day}` !== body.localDate || `${localParts.hour}:${localParts.minute}` !== body.startsLocal) throw bad('门店时区没有这个时间，请选择其他时间', 'INVALID_LOCAL_TIME');
+    endsAt = new Date(Date.parse(startsAt) + body.durationMinutes * 60_000).toISOString();
+    if (Date.parse(startsAt) <= Date.now()) throw bad('临时课程开始时间必须在未来', 'LESSON_START_NOT_FUTURE');
+  } else {
+    startsAt = body.startsAt;
+    endsAt = body.endsAt;
+  }
   if (body.classId) await assertClass(db, actor.storeId, body.classId);
   if (body.studentId) await assertCanActOnStudent(db, actor, body.studentId);
   if (body.scheduleRuleId) {
@@ -140,16 +159,73 @@ schedule.post('/admin/sessions', requireAuth(), requireRole('ADMIN'), async (c) 
         WHERE m.class_id=? AND m.member_role='STUDENT' AND u.store_id=? AND u.status='ACTIVE' ORDER BY u.display_name,u.id`, body.classId, actor.storeId)
     : await all<any>(db, "SELECT id,display_name FROM users WHERE id=? AND store_id=? AND role='STUDENT' AND status='ACTIVE'", body.studentId, actor.storeId);
   if (!students.length) throw bad('这个课程没有可加入名单的学生', 'EMPTY_ROSTER');
+  const overlapping = await one<any>(db, `WITH target_students AS (
+      SELECT m.user_id FROM class_members m JOIN users u ON u.id=m.user_id AND u.store_id=? AND u.status='ACTIVE'
+      WHERE m.class_id=? AND m.member_role='STUDENT' AND ? IS NOT NULL
+      UNION SELECT ? WHERE ? IS NOT NULL
+    ) SELECT s.id FROM lesson_sessions s WHERE s.store_id=? AND s.status IN ('SCHEDULED','IN_PROGRESS')
+      AND s.starts_at<? AND s.ends_at>? AND (
+        s.class_id=? OR s.student_id IN (SELECT user_id FROM target_students) OR
+        EXISTS (SELECT 1 FROM lesson_roster r WHERE r.lesson_session_id=s.id AND r.store_id=s.store_id AND r.student_id IN (SELECT user_id FROM target_students))
+      ) LIMIT 1`, actor.storeId, body.classId ?? null, body.classId ?? null, body.studentId ?? null, body.studentId ?? null,
+    actor.storeId, endsAt, startsAt, body.classId ?? null);
+  if (overlapping) throw conflict('这个时段与该班级或学生的其他课堂重叠，请调整时间', 'SCHEDULE_CONFLICT');
   await db.batch([
     db.prepare(`INSERT INTO lesson_sessions(id,store_id,class_id,student_id,schedule_rule_id,starts_at,ends_at,source,note,created_by,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).bind(sessionId, actor.storeId, body.classId ?? null, body.studentId ?? null, body.scheduleRuleId ?? null, body.startsAt, body.endsAt, body.source, body.note ?? null, actor.id, timestamp, timestamp),
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).bind(sessionId, actor.storeId, body.classId ?? null, body.studentId ?? null, body.scheduleRuleId ?? null, startsAt, endsAt, body.source, body.note ?? null, actor.id, timestamp, timestamp),
     ...students.map((student) => db.prepare(`INSERT INTO lesson_roster(lesson_session_id,store_id,student_id,snapshot_class_id,snapshot_student_name)
       VALUES(?,?,?,?,?)`).bind(sessionId, actor.storeId, student.id, body.classId ?? null, student.display_name)),
     auditStmt(db, actor.id, 'lesson_session.created', 'lesson_session', sessionId, { classId: body.classId ?? null, studentId: body.studentId ?? null, scheduleRuleId: body.scheduleRuleId ?? null, rosterSize: students.length }),
     domainEventStmt(db, { actor, type: 'schedule.session.created', entityType: 'lesson_session', entityId: sessionId, studentId: body.studentId ?? null,
-      occurredAt: body.startsAt, correlationId: c.get('requestId'), payload: { classId: body.classId ?? null, scheduleRuleId: body.scheduleRuleId ?? null, source: body.source, rosterSize: students.length } }),
+      occurredAt: startsAt, correlationId: c.get('requestId'), payload: { classId: body.classId ?? null, scheduleRuleId: body.scheduleRuleId ?? null, source: body.source, rosterSize: students.length } }),
   ]);
   return c.json({ id: sessionId, rosterSize: students.length }, 201);
+});
+
+schedule.get('/admin/sessions/upcoming', requireAuth(), requireRole('ADMIN'), async (c) => {
+  const days = z.coerce.number().int().min(1).max(60).default(14).parse(c.req.query('days') ?? '14');
+  const actor = c.get('actor'), db = c.env.DB, from = now(), through = new Date(Date.now() + days * 86400_000).toISOString();
+  const sessions = await all<any>(db, `SELECT s.id,s.class_id AS classId,s.student_id AS studentId,s.starts_at AS startsAt,s.ends_at AS endsAt,s.status,s.source,
+      c.name AS className,u.display_name AS studentName,
+      (SELECT COUNT(*) FROM lesson_roster r WHERE r.lesson_session_id=s.id AND r.store_id=s.store_id) AS rosterSize
+    FROM lesson_sessions s LEFT JOIN classes c ON c.id=s.class_id AND c.store_id=s.store_id
+    LEFT JOIN users u ON u.id=s.student_id AND u.store_id=s.store_id
+    WHERE s.store_id=? AND s.status IN ('SCHEDULED','IN_PROGRESS') AND s.starts_at>=? AND s.starts_at<?
+    ORDER BY s.starts_at,s.id LIMIT 500`, actor.storeId, from, through);
+  return c.json({ sessions, days });
+});
+
+schedule.post('/admin/sessions/:id/cancel', requireAuth(), requireRole('ADMIN'), async (c) => {
+  const actor = c.get('actor'), db = c.env.DB, sessionId = c.req.param('id'), session = await one<any>(db,
+    'SELECT id,status,starts_at FROM lesson_sessions WHERE id=? AND store_id=?', sessionId, actor.storeId);
+  if (!session) throw bad('找不到这节课', 'LESSON_NOT_FOUND');
+  if (session.status === 'CANCELLED') return c.json({ changed: false, status: 'CANCELLED' });
+  if (session.status !== 'SCHEDULED' || Date.parse(session.starts_at) <= Date.now()) throw conflict('只能取消尚未开始的课堂', 'LESSON_NOT_CANCELLABLE');
+  const timestamp = now(), reason = '管理员取消了尚未开始的单节课堂';
+  try {
+    await db.batch([
+      db.prepare(`UPDATE lesson_sessions SET status='CANCELLED',updated_at=?,note=CASE WHEN note IS NULL OR note='' THEN ? ELSE note || '；' || ? END
+        WHERE id=? AND store_id=? AND status='SCHEDULED' AND starts_at>?`)
+        .bind(timestamp, reason, reason, sessionId, actor.storeId, timestamp),
+      db.prepare('INSERT INTO guard_fail(x) SELECT 0 WHERE changes()=0'),
+      db.prepare(`INSERT INTO attendance_changes(id,store_id,lesson_session_id,student_id,from_status,to_status,reason,actor_id,created_at)
+        SELECT lower(hex(randomblob(16))),r.store_id,r.lesson_session_id,r.student_id,r.attendance_status,'CANCELLED',?,?,?
+        FROM lesson_roster r WHERE r.store_id=? AND r.lesson_session_id=? AND r.attendance_status<>'CANCELLED'`)
+        .bind(reason, actor.id, timestamp, actor.storeId, sessionId),
+      db.prepare(`UPDATE lesson_roster SET attendance_status='CANCELLED',marked_by=?,marked_at=?,note=CASE WHEN note IS NULL OR note='' THEN ? ELSE note || '；' || ? END
+        WHERE store_id=? AND lesson_session_id=? AND attendance_status<>'CANCELLED'`)
+        .bind(actor.id, timestamp, reason, reason, actor.storeId, sessionId),
+      auditStmt(db, actor.id, 'lesson_session.cancelled', 'lesson_session', sessionId, { reasonCode: 'ADMIN_CANCELLED' }),
+      domainEventStmt(db, { actor, type: 'schedule.session.cancelled', entityType: 'lesson_session', entityId: sessionId,
+        occurredAt: timestamp, correlationId: c.get('requestId'), payload: { source: 'ADMIN_CANCELLED' } }),
+    ]);
+  } catch (error) {
+    if (!isGuardFailure(error)) throw error;
+    const latest = await one<any>(db, 'SELECT status FROM lesson_sessions WHERE id=? AND store_id=?', sessionId, actor.storeId);
+    if (latest?.status === 'CANCELLED') return c.json({ changed: false, status: 'CANCELLED' });
+    throw conflict('课堂状态已经变化，请刷新后再查看', 'LESSON_STATE_CHANGED');
+  }
+  return c.json({ changed: true, status: 'CANCELLED' });
 });
 
 schedule.get('/admin/sessions/completed', requireAuth(), requireRole('ADMIN'), async (c) => {

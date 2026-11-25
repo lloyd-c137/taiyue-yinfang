@@ -136,6 +136,51 @@ check((generation_result[0] == 200 or (generation_result[0] == 400 and generatio
       stop_result[0] == 200 and '"result": "PASS"' in race_state,
       'concurrent schedule generation and stop leave no scheduled or unconfirmed future lesson behind')
 
+one_off_date = (now.date() + timedelta(days=5)).isoformat()
+snapshot_student, _ = ok('POST', '/admin/accounts', {
+    'login': f'snapshot-{suffix}', 'displayName': '历史名单测试学生', 'role': 'STUDENT', 'classIds': [klass['id']],
+}, admin)
+one_off_body = {'classId': klass['id'], 'source': 'MAKEUP', 'localDate': one_off_date,
+                'startsLocal': '15:00', 'durationMinutes': 60, 'note': '管理员补课流程集成验证'}
+one_off, _ = ok('POST', '/admin/sessions', one_off_body, admin,
+                {'idempotency-key': f'one-off-create-{suffix}'})
+transfer_class, _ = ok('POST', '/admin/classes', {'name': f'名单调整班-{suffix}'}, admin)
+ok('PATCH', f"/admin/accounts/{snapshot_student['id']}", {'classIds': [transfer_class['id']]}, admin)
+upcoming, _ = ok('GET', '/admin/sessions/upcoming?days=14', token=admin)
+listed_one_off = next((item for item in upcoming['sessions'] if item['id'] == one_off['id']), None)
+conflict_status, conflict_data, _, _ = call('POST', '/admin/sessions', {
+    **one_off_body, 'source': 'EXTRA', 'startsLocal': '15:30', 'note': '重叠冲突验证',
+}, admin, {'idempotency-key': f'one-off-conflict-{suffix}'})
+snapshot_conflict_status, snapshot_conflict, _, _ = call('POST', '/admin/sessions', {
+    'studentId': snapshot_student['id'], 'source': 'EXTRA', 'localDate': one_off_date,
+    'startsLocal': '15:15', 'durationMinutes': 30,
+}, admin, {'idempotency-key': f'one-off-snapshot-conflict-{suffix}'})
+check(one_off['rosterSize'] == 2 and listed_one_off and listed_one_off['source'] == 'MAKEUP' and
+      listed_one_off['rosterSize'] == 2 and conflict_status == 409 and conflict_data['code'] == 'SCHEDULE_CONFLICT' and
+      snapshot_conflict_status == 409 and snapshot_conflict['code'] == 'SCHEDULE_CONFLICT',
+      'one-off makeup uses store-local time, snapshots students, appears upcoming, blocks overlaps, and honors historical roster snapshots after a class transfer')
+with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+    cancel_results = [future.result() for future in [
+        pool.submit(call, 'POST', f"/admin/sessions/{one_off['id']}/cancel", {}, admin),
+        pool.submit(call, 'POST', f"/admin/sessions/{one_off['id']}/cancel", {}, admin),
+    ]]
+repeat_cancel, _ = ok('POST', f"/admin/sessions/{one_off['id']}/cancel", {}, admin)
+cancel_rows = d1(
+    "SELECT CASE WHEN s.status='CANCELLED' AND r.attendance_status='CANCELLED' AND "
+    "(SELECT COUNT(*) FROM attendance_changes ac WHERE ac.lesson_session_id=s.id AND ac.to_status='CANCELLED' "
+    "AND ac.reason='管理员取消了尚未开始的单节课堂')=(SELECT COUNT(*) FROM lesson_roster rr WHERE rr.lesson_session_id=s.id) AND "
+    "(SELECT COUNT(*) FROM audit_logs a WHERE a.entity_id=s.id AND a.action='lesson_session.cancelled')=1 AND "
+    "(SELECT COUNT(*) FROM domain_events e WHERE e.entity_id=s.id AND e.type='schedule.session.cancelled')=1 "
+    f"THEN 'PASS' ELSE 'FAIL' END AS result FROM lesson_sessions s JOIN lesson_roster r ON r.lesson_session_id=s.id WHERE s.id='{one_off['id']}';"
+)
+after_cancel, _ = ok('GET', '/admin/sessions/upcoming?days=14', token=admin)
+http_cancel_results = [result[0] for result in cancel_results]
+changed_cancel_results = [result[1].get('changed') for result in cancel_results if result[0] == 200]
+check(all(status in (200, 409) for status in http_cancel_results) and changed_cancel_results.count(True) == 1 and
+      repeat_cancel['changed'] is False and
+      '"result": "PASS"' in cancel_rows and all(item['id'] != one_off['id'] for item in after_cancel['sessions']),
+      'concurrent one-off cancellation is atomic, audited once, idempotent, and removed from upcoming')
+
 enrollment, _ = ok('POST', '/admin/courses/enrollments', {
     'studentId': student['id'], 'courseType': '书法基础', 'enrolledAt': (now - timedelta(days=20)).isoformat(),
 }, admin)
@@ -165,6 +210,8 @@ session, _ = ok('POST', '/admin/sessions', {
 }, admin)
 teacher_data, teacher_token = ok('POST', '/auth/login', {'login': teacher['login'], 'password': teacher['tempPassword']})
 check(teacher_data['mustChangePassword'] is True, 'teacher first login requires a password change')
+teacher_cancel_status, _, _, _ = call('POST', f"/admin/sessions/{one_off['id']}/cancel", {}, teacher_token)
+check(teacher_cancel_status == 403, 'teacher cannot cancel administrator-managed one-off lessons')
 ok('POST', '/auth/password', {
     'oldPassword': teacher['tempPassword'], 'newPassword': f'Local-Teacher-{suffix}-2026',
 }, teacher_token)
