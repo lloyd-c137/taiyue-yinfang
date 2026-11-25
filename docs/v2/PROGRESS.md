@@ -6,7 +6,7 @@ Updated: 2026-11-26 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current Git commit: the follow-up practice implementation and progress record are pushed to `feat/taiyue-v2-platform`; GitHub PR #11 is open and draft, with its head synchronized to the branch at the last check.
+- Latest implementation commit: `cf4daba` (isolated student-profile practice), pushed to `feat/taiyue-v2-platform`. The current branch head is authoritative in Git; PR #11 is open and draft.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: isolated administrator student-profile practice now reuses the production dynamic-profile modal with in-memory fictional records and edits. The guide links from 档案与经营; browser checks verified edit/reset, mobile/desktop overflow, accessible exit after closing the modal, live-data isolation, and zero profile writes to isolated D1.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; its head matched the pushed branch during final verification. Production remains undeployed.
