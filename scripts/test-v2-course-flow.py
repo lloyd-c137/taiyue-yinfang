@@ -184,11 +184,29 @@ tech_me_status, tech_me, _, _ = call('GET', '/tech/auth/me', token=tech_session,
 tech_business_status, _, _, _ = call('GET', f"/admin/profiles/students/{secondary_student['id']}",
                                      token=tech_session, cookie_name=tech_cookie)
 business_tech_status, _, _, _ = call('GET', '/tech/printers', token=admin)
+tech_schema_status, tech_schema, _, _ = call('GET', '/tech/data/schema', token=tech_session,
+                                              cookie_name=tech_cookie)
+tech_overview_status, tech_overview, _, _ = call('GET', '/tech/overview', token=tech_session,
+                                                  cookie_name=tech_cookie)
+tech_users_status, _, _, _ = call('GET', '/tech/data/users', token=tech_session,
+                                  cookie_name=tech_cookie)
+tech_points_status, _, _, _ = call('GET', '/tech/data/point_ledger', token=tech_session,
+                                   cookie_name=tech_cookie)
+tech_tables = {row.get('name') for row in tech_schema.get('items', [])}
+business_tables = {'users', 'classes', 'class_members', 'point_ledger', 'enrollments',
+                   'course_packages', 'course_credit_ledger', 'attendance_records'}
+overview_json = json.dumps(tech_overview, ensure_ascii=False).lower()
 check(tech_login_status == 200 and tech_me_status == 200 and tech_me.get('user', {}).get('role') == 'TECH_OWNER' and
-      tech_business_status == 401 and business_tech_status == 401,
-      f"TECH_OWNER and business administrator sessions cannot cross role-specific API boundaries "
+      tech_business_status == 401 and business_tech_status == 401 and
+      tech_schema_status == 200 and not (tech_tables & business_tables) and
+      tech_overview_status == 200 and not any(term in overview_json for term in
+          ('student', 'course', 'points', 'enrollment', 'revenue', 'payment')) and
+      tech_users_status == 404 and tech_points_status == 404,
+      f"TECH_OWNER data remains technical-only and business administrator sessions cannot enter tech routes "
       f"(login={tech_login_status}:{tech_login_data}, me={tech_me_status}:{tech_me}, "
-      f"tech-to-business={tech_business_status}, business-to-tech={business_tech_status})")
+      f"tech-to-business={tech_business_status}, business-to-tech={business_tech_status}, "
+      f"schema={tech_schema_status}:{sorted(tech_tables)}, overview={tech_overview_status}, "
+      f"business-table-status={tech_users_status}/{tech_points_status})")
 
 klass, _ = ok('POST', '/admin/classes', {'name': '课时集成班'}, admin)
 teacher, _ = ok('POST', '/admin/accounts', {
