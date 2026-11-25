@@ -214,6 +214,24 @@ check(secondary_task_list_status == 200 and
       f"{foreign_task_read_status}/{foreign_task_cancel_status}/{foreign_task_issue_status}/{foreign_task_pickup_status}, "
       f"side-effects-unchanged={foreign_task_baseline == foreign_task_after})")
 
+foreign_points_status, foreign_points_grant, _, _ = call('POST', '/points/grants', {
+    'studentIds': [secondary_student['id']], 'direction': 'ADD', 'amount': 7, 'reason': '隔离门店测试积分',
+}, secondary_admin, base_url=secondary_base)
+secondary_wallet_status, secondary_wallet, _, _ = call('GET', f"/wallet?studentId={secondary_student['id']}",
+                                                       token=secondary_admin, base_url=secondary_base)
+main_wallet_status, main_wallet, _, _ = call('GET', f"/wallet?studentId={secondary_student['id']}", token=admin)
+main_points_status, main_points, _, _ = call('GET', f"/points/ledger?studentId={secondary_student['id']}", token=admin)
+main_course_status, main_course, _, _ = call('GET', f"/admin/courses/students/{secondary_student['id']}", token=admin)
+main_timeline_status, main_timeline, _, _ = call('GET', f"/admin/profiles/students/{secondary_student['id']}/timeline", token=admin)
+check(foreign_points_status == 200 and secondary_wallet_status == 200 and secondary_wallet.get('balance') == 7 and
+      main_wallet_status in (403, 404) and main_points_status == 200 and not main_points.get('items') and
+      main_course_status in (400, 403, 404) and main_timeline_status == 404 and
+      all(name not in json.dumps(value, ensure_ascii=False) for name, value in
+          [('钱包', main_wallet), ('积分', main_points), ('课包', main_course), ('时间线', main_timeline)]),
+      f"secondary-store points, wallet, course package, and student timeline stay private from main-store admin "
+      f"(grant={foreign_points_status}, own-balance={secondary_wallet.get('balance')}, "
+      f"foreign-wallet/ledger/course/timeline={main_wallet_status}/{main_points_status}/{main_course_status}/{main_timeline_status})")
+
 tech_owner_id = f'tech-{suffix}'
 tech_login = f'tech-owner-{suffix}'
 tech_password = secrets.token_urlsafe(24)
