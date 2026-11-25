@@ -97,6 +97,15 @@ describe('R2 file object authorization', () => {
       .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
   });
 
+  it('allows only model source and handle files referenced by the catalog', async () => {
+    await expect(assertCanReadFile(fakeDb(), admin, { key: 'models/model-1/source.stl', kind: 'model_source', createdBy: 'admin-1' })).resolves.toBeUndefined();
+    await expect(assertCanReadFile(fakeDb(), admin, { key: 'models/model-1/handle.stl', kind: 'handle_stl', createdBy: 'gateway:gw-1' })).resolves.toBeUndefined();
+    await expect(assertCanReadFile(fakeDb({ modelReference: false }), admin, { key: 'models/orphan/source.stl', kind: 'model_source', createdBy: 'admin-1' }))
+      .rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    await expect(assertCanReadFile(fakeDb({ modelReference: false }), admin, { key: 'models/orphan/handle.stl', kind: 'handle_stl', createdBy: 'gateway:gw-1' }))
+      .rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+  });
+
   it('scopes gateway reads to referenced production assets and active validation work', async () => {
     const gateway = { id: 'gateway-1', store_id: 'store-1' };
     const printerId = 'A'.repeat(26), uploadId = 'B'.repeat(26);
