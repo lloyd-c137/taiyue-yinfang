@@ -30,7 +30,8 @@ def call(method, path, body=None, token=None, extra=None):
         headers['cookie'] = '__Host-ty_sid=' + token
     if extra:
         headers.update(extra)
-    request = urllib.request.Request(BASE + path, data=None if body is None else json.dumps(body).encode(), headers=headers, method=method)
+    request_url = BASE.split('/api/v1', 1)[0] + path if path.startswith('/gateway/') else BASE + path
+    request = urllib.request.Request(request_url, data=None if body is None else json.dumps(body).encode(), headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             raw = response.read()
@@ -563,4 +564,30 @@ check(len(imported_students['created']) == 1 and 'tempPassword' not in imported_
       imported_account['items'][0]['classes'] == f'导入验证班-{suffix}' and
       any(item['entityType'] == 'users' and json.loads(item['detail']) == {'rowCount': 1} for item in import_summary),
       'student import commits rows atomically, assigns the selected class, omits passwords, and records a minimal batch audit')
+
+# Exercise the export cap with a synthetic tenant-local dataset rather than a mocked query result.
+admin_id = setup['id']
+d1(f"""WITH RECURSIVE seq(x) AS (SELECT 0 UNION ALL SELECT x+1 FROM seq WHERE x<224)
+INSERT INTO events (id,store_id,user_id,role,name,props_json,created_at,schema_version)
+SELECT 'export-cap-'||printf('%08d',a.x*225+b.x),'main','{admin_id}','ADMIN','export_cap_fixture','{{}}','2026-11-25T12:00:00.000Z',2
+FROM seq a CROSS JOIN seq b WHERE a.x*225+b.x<50001;""")
+cap_status, cap_body, _, _ = call('GET', '/admin/analytics/export?type=events&from=2026-01-01T00:00:00Z&to=2027-01-01T00:00:00Z', token=admin)
+cap_audit_check = d1("SELECT CASE WHEN COUNT(*)=0 THEN 'PASS' ELSE 'FAIL' END AS result FROM audit_logs WHERE action='data.export' AND entity_type='analytics' AND entity_id='events' AND detail_json LIKE '%2026-01-01%' AND detail_json LIKE '%2027-01-01%';")
+check(cap_status == 413 and cap_body['code'] == 'EXPORT_TOO_LARGE' and 'PASS' in cap_audit_check,
+      'analytics event export enforces its 50,000-row cap and does not audit a rejected export')
+
+gateway_setup, _ = ok('POST', '/admin/gateways', {'name': f'文件权限测试网关-{suffix}'}, admin)
+gateway_headers = {'authorization': 'Bearer ' + gateway_setup['token']}
+other_store_command = secrets.token_hex(13).upper()
+d1("INSERT OR IGNORE INTO stores(id,name,timezone) VALUES('other','隔离测试门店','UTC');")
+d1("UPDATE models SET status='VALIDATING' WHERE id='mw-1218053';")
+d1(f"INSERT INTO gateway_commands(id,store_id,model_id,type,payload_json,status,created_at) VALUES('{other_store_command}','other','mw-1218053','model.validate','{{}}','SENT','2026-11-25T12:00:00.000Z');")
+model_handle_path = '/gateway/files/models/mw-1218053/handle.stl'
+foreign_model_write, _, _, _ = call('PUT', model_handle_path, {'synthetic': 'cross-store'}, extra=gateway_headers)
+d1(f"UPDATE gateway_commands SET store_id='main' WHERE id='{other_store_command}';")
+authorized_model_write, authorized_model_body, _, _ = call('PUT', model_handle_path, {'synthetic': 'same-store'}, extra=gateway_headers)
+d1(f"UPDATE gateway_commands SET status='DONE' WHERE id='{other_store_command}';")
+completed_model_write, _, _, _ = call('PUT', model_handle_path, {'synthetic': 'completed-command'}, extra=gateway_headers)
+check(foreign_model_write == 403 and authorized_model_write == 200 and bool(authorized_model_body.get('sha256')) and completed_model_write == 403,
+      f'gateway model writes require a same-store active validation command (statuses {foreign_model_write}/{authorized_model_write}/{completed_model_write}, body {authorized_model_body})')
 print('PASS isolated D1 migration chain and Worker API flow through course consumption')

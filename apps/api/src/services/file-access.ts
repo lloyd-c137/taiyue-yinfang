@@ -84,9 +84,12 @@ export async function assertGatewayCanReadFile(db: D1Database, gateway: GatewayI
 
 /** Gateway uploads may only target an existing model or task in its store. */
 export async function assertGatewayCanWriteFile(db: D1Database, gateway: GatewayIdentity, key: string) {
-  const model = /^models\/([0-9A-Z]{26}|mw-[0-9]{1,12})\/[A-Za-z0-9._-]{1,80}$/.exec(key);
+  const model = /^models\/([0-9A-Z]{26}|mw-[0-9]{1,12})\/handle\.stl$/.exec(key);
   if (model) {
-    if (!(await one(db, 'SELECT id FROM models WHERE id=? AND kind=\'HANDLE\'', model[1]))) throw forbidden();
+    const validation = await one(db, `SELECT m.id FROM models m JOIN gateway_commands c ON c.model_id=m.id
+      WHERE m.id=? AND m.kind='HANDLE' AND m.status='VALIDATING' AND c.store_id=? AND c.type='model.validate'
+        AND c.status IN ('PENDING','SENT','ACKED')`, model[1], gateway.store_id);
+    if (!validation) throw forbidden();
     return;
   }
   const task = /^tasks\/([0-9A-Z]{26})\/[A-Za-z0-9._-]{1,80}$/.exec(key);

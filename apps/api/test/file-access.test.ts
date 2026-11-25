@@ -28,13 +28,15 @@ function fakeDb({ taskStudent = 'student-1', visibleStudents = ['student-1'], ow
   } as any;
 }
 
-function gatewayDb({ task = true, model = true, printer = true, operation = true, validation = false, font = false, activeModel = false } = {}) {
+function gatewayDb({ task = true, model = true, printer = true, operation = true, validation = false, font = false, activeModel = false,
+  modelValidation = false, validationStore = 'store-1', modelStatus = 'VALIDATING', commandStatus = 'SENT' } = {}) {
   return {
     prepare(sql: string) {
       return {
         bind(...args: unknown[]) {
           return { async first() {
             if (sql.includes('FROM fonts WHERE file_key')) return font ? { id: 'font-1' } : null;
+            if (sql.includes("m.kind='HANDLE' AND m.status='VALIDATING'")) return modelValidation && args[0] === 'mw-1218053' && args[1] === validationStore && modelStatus === 'VALIDATING' && ['PENDING', 'SENT', 'ACKED'].includes(String(commandStatus)) ? { id: 'mw-1218053' } : null;
             if (sql.includes('JOIN gateway_commands')) return validation && args[1] === 'store-1' ? { id: 'model-1' } : null;
             if (sql.includes('FROM print_tasks t')) return activeModel && args[0] === 'store-1' ? { id: 'task-1' } : null;
             if (sql.includes('FROM print_tasks')) return task && args[1] === 'store-1' ? { id: args[0] } : null;
@@ -128,7 +130,15 @@ describe('R2 file object authorization', () => {
     await expect(assertGatewayCanReadFile(gatewayDb(), gateway, `printer-uploads/${printerId}/${uploadId}/payload`)).resolves.toBeUndefined();
     await expect(assertGatewayCanReadFile(gatewayDb({ operation: false }), gateway, `printer-uploads/${printerId}/${uploadId}/payload`))
       .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
-    await expect(assertGatewayCanWriteFile(gatewayDb(), gateway, 'models/01M00000000000000000000000/model.3mf')).resolves.toBeUndefined();
+    await expect(assertGatewayCanWriteFile(gatewayDb({ modelValidation: true }), gateway, 'models/mw-1218053/handle.stl')).resolves.toBeUndefined();
+    await expect(assertGatewayCanWriteFile(gatewayDb({ modelValidation: true }), gateway, 'models/mw-1218053/other-file.json'))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertGatewayCanWriteFile(gatewayDb(), gateway, 'models/mw-1218053/handle.stl'))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertGatewayCanWriteFile(gatewayDb({ modelValidation: true, validationStore: 'store-2' }), gateway, 'models/mw-1218053/handle.stl'))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertGatewayCanWriteFile(gatewayDb({ modelValidation: true, modelStatus: 'READY', commandStatus: 'DONE' }), gateway, 'models/mw-1218053/handle.stl'))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
     await expect(assertGatewayCanWriteFile(gatewayDb({ task: false }), gateway, 'tasks/01M00000000000000000000000/proof.png'))
       .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
   });
