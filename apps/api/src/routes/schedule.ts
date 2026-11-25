@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { Actor, Env, all, auditStmt, bad, conflict, domainEventStmt, forbidden, id, isGuardFailure, now, one } from '../lib/core';
+import { Actor, Env, all, auditStmt, bad, conflict, domainEventStmt, forbidden, id, isGuardFailure, now, one, storeDate, storeTz } from '../lib/core';
 import { assertCanActOnStudent, requireAuth, requireRole } from '../lib/auth';
 import { appendCourseCredit } from '../services/course-ledger';
 
@@ -53,6 +53,36 @@ schedule.post('/admin/schedule-rules', requireAuth(), requireRole('ADMIN'), asyn
   return c.json({ id: ruleId }, 201);
 });
 
+schedule.post('/admin/schedule-rules/:id/stop', requireAuth(), requireRole('ADMIN'), async (c) => {
+  const actor = c.get('actor'), db = c.env.DB, ruleId = c.req.param('id');
+  const rule = await one<any>(db, 'SELECT id,status,valid_from FROM schedule_rules WHERE id=? AND store_id=?', ruleId, actor.storeId);
+  if (!rule) throw bad('找不到这个固定课表', 'SCHEDULE_RULE_NOT_FOUND');
+  if (rule.status === 'ENDED') return c.json({ changed: false, cancelledSessions: 0, status: 'ENDED' });
+
+  const timestamp = now(), timezone = await storeTz(db, actor.storeId), today = storeDate(timezone).iso;
+  const validUntil = rule.valid_from < today ? addDays(today, -1) : null;
+  const results = await db.batch([
+    db.prepare(`UPDATE schedule_rules SET status='ENDED',valid_until=?,updated_at=? WHERE id=? AND store_id=? AND status IN ('ACTIVE','PAUSED')`)
+      .bind(validUntil, timestamp, ruleId, actor.storeId),
+    db.prepare(`INSERT INTO attendance_changes(id,store_id,lesson_session_id,student_id,from_status,to_status,reason,actor_id,created_at)
+      SELECT lower(hex(randomblob(16))),r.store_id,r.lesson_session_id,r.student_id,r.attendance_status,'CANCELLED',?, ?,?
+      FROM lesson_roster r JOIN lesson_sessions s ON s.id=r.lesson_session_id AND s.store_id=r.store_id
+      WHERE s.store_id=? AND s.schedule_rule_id=? AND s.source='SCHEDULE' AND s.status='SCHEDULED' AND s.starts_at>? AND r.attendance_status<>'CANCELLED'`)
+      .bind('固定课表已停止，取消尚未开始的课堂', actor.id, timestamp, actor.storeId, ruleId, timestamp),
+    db.prepare(`UPDATE lesson_roster SET attendance_status='CANCELLED',marked_by=?,marked_at=?,note=CASE WHEN note IS NULL OR note='' THEN ? ELSE note || '；' || ? END
+      WHERE store_id=? AND attendance_status<>'CANCELLED' AND lesson_session_id IN (
+        SELECT id FROM lesson_sessions WHERE store_id=? AND schedule_rule_id=? AND source='SCHEDULE' AND status='SCHEDULED' AND starts_at>?
+      )`).bind(actor.id, timestamp, '固定课表已停止，取消尚未开始的课堂', '固定课表已停止，取消尚未开始的课堂', actor.storeId, actor.storeId, ruleId, timestamp),
+    db.prepare(`UPDATE lesson_sessions SET status='CANCELLED',updated_at=?,note=CASE WHEN note IS NULL OR note='' THEN ? ELSE note || '；' || ? END
+      WHERE store_id=? AND schedule_rule_id=? AND source='SCHEDULE' AND status='SCHEDULED' AND starts_at>?`)
+      .bind(timestamp, '固定课表已停止', '固定课表已停止', actor.storeId, ruleId, timestamp),
+    auditStmt(db, actor.id, 'schedule_rule.ended', 'schedule_rule', ruleId, { cancelledFutureSessions: true }),
+    domainEventStmt(db, { actor, type: 'schedule.rule.ended', entityType: 'schedule_rule', entityId: ruleId, occurredAt: timestamp,
+      correlationId: c.get('requestId'), payload: { cancelledFutureSessions: true } }),
+  ]);
+  return c.json({ changed: true, cancelledSessions: results[3]?.meta?.changes ?? 0, status: 'ENDED' });
+});
+
 schedule.post('/admin/schedule-rules/:id/generate', requireAuth(), requireRole('ADMIN'), async (c) => {
   const input = z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), through: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict().refine((v) => v.through >= v.from && Date.parse(`${v.through}T00:00:00Z`) - Date.parse(`${v.from}T00:00:00Z`) <= 90 * 86400_000, '日期范围最多 90 天').parse(await c.req.json());
   const actor = c.get('actor'), db = c.env.DB, rule = await one<any>(db, 'SELECT * FROM schedule_rules WHERE id=? AND store_id=?', c.req.param('id'), actor.storeId);
@@ -60,33 +90,41 @@ schedule.post('/admin/schedule-rules/:id/generate', requireAuth(), requireRole('
   const timezone = (await one<{ timezone: string }>(db, 'SELECT timezone FROM stores WHERE id=?', actor.storeId))?.timezone ?? 'Asia/Shanghai';
   const firstDate = input.from < rule.valid_from ? rule.valid_from : input.from;
   const lastDate = rule.valid_until && input.through > rule.valid_until ? rule.valid_until : input.through;
-  const candidates: Array<{ startsAt: string; endsAt: string }> = [];
+  const candidates: Array<{ date: string; startsAt: string; endsAt: string }> = [];
   for (let cursor = firstDate; cursor <= lastDate; cursor = addDays(cursor, 1)) {
     if (new Date(`${cursor}T12:00:00Z`).getUTCDay() !== Number(rule.weekday)) continue;
     const startsAt = localTimeUtc(cursor, rule.starts_local, timezone);
-    candidates.push({ startsAt, endsAt: new Date(Date.parse(startsAt) + Number(rule.duration_minutes) * 60_000).toISOString() });
+    candidates.push({ date: cursor, startsAt, endsAt: new Date(Date.parse(startsAt) + Number(rule.duration_minutes) * 60_000).toISOString() });
   }
-  let created = 0;
+  let createdCount = 0;
   for (const occurrence of candidates) {
-    const sessionId = id(), timestamp = now();
+    const sessionId = id(), eventId = id(), timestamp = now();
     const students = rule.class_id
       ? await all<any>(db, `SELECT u.id,u.display_name FROM class_members m JOIN users u ON u.id=m.user_id
           WHERE m.class_id=? AND m.member_role='STUDENT' AND u.store_id=? AND u.status='ACTIVE' ORDER BY u.display_name,u.id`, rule.class_id, actor.storeId)
       : await all<any>(db, "SELECT id,display_name FROM users WHERE id=? AND store_id=? AND role='STUDENT' AND status='ACTIVE'", rule.student_id, actor.storeId);
     if (!students.length) continue;
-    const inserted = await db.prepare(`INSERT OR IGNORE INTO lesson_sessions(id,store_id,class_id,student_id,schedule_rule_id,starts_at,ends_at,source,note,created_by,created_at,updated_at)
-      VALUES(?,?,?,?,?, ?,?,'SCHEDULE',?,?,?,?) RETURNING id`).bind(sessionId, actor.storeId, rule.class_id, rule.student_id, rule.id, occurrence.startsAt, occurrence.endsAt, rule.note, actor.id, timestamp, timestamp).first();
-    if (!inserted) continue;
-    created++;
-    await db.batch([
+    const results = await db.batch([
+      db.prepare(`INSERT OR IGNORE INTO lesson_sessions(id,store_id,class_id,student_id,schedule_rule_id,starts_at,ends_at,source,note,created_by,created_at,updated_at)
+      SELECT ?,?,?,?,?,?,?,'SCHEDULE',?,?,?,? WHERE EXISTS (
+        SELECT 1 FROM schedule_rules WHERE id=? AND store_id=? AND status='ACTIVE' AND valid_from<=? AND (valid_until IS NULL OR valid_until>=?)
+      )`).bind(sessionId, actor.storeId, rule.class_id, rule.student_id, rule.id, occurrence.startsAt, occurrence.endsAt, rule.note, actor.id, timestamp, timestamp,
+        rule.id, actor.storeId, occurrence.date, occurrence.date),
       ...students.map((student) => db.prepare(`INSERT INTO lesson_roster(lesson_session_id,store_id,student_id,snapshot_class_id,snapshot_student_name)
-        VALUES(?,?,?,?,?)`).bind(sessionId, actor.storeId, student.id, rule.class_id, student.display_name)),
-      auditStmt(db, actor.id, 'lesson_session.generated', 'lesson_session', sessionId, { scheduleRuleId: rule.id, rosterSize: students.length }),
-      domainEventStmt(db, { actor, type: 'schedule.session.generated', entityType: 'lesson_session', entityId: sessionId, occurredAt: occurrence.startsAt,
-        correlationId: c.get('requestId'), payload: { scheduleRuleId: rule.id, rosterSize: students.length } }),
+        SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM lesson_sessions WHERE id=? AND store_id=? AND status='SCHEDULED')`)
+        .bind(sessionId, actor.storeId, student.id, rule.class_id, student.display_name, sessionId, actor.storeId)),
+      db.prepare(`INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail_json,ip,created_at)
+        SELECT ?,?,'lesson_session.generated','lesson_session',?,?,NULL,? WHERE EXISTS (SELECT 1 FROM lesson_sessions WHERE id=? AND store_id=? AND status='SCHEDULED')`)
+        .bind(id(), actor.id, sessionId, JSON.stringify({ scheduleRuleId: rule.id, rosterSize: students.length }), timestamp, sessionId, actor.storeId),
+      db.prepare(`INSERT INTO domain_events(id,type,schema_version,store_id,actor_id,actor_role,entity_type,entity_id,student_id,teacher_id,occurred_at,recorded_at,correlation_id,source,payload_json)
+        SELECT ?,'schedule.session.generated',1,?,?,?,'lesson_session',?,?,NULL,?,?,?,'API',? WHERE EXISTS (
+          SELECT 1 FROM lesson_sessions WHERE id=? AND store_id=? AND status='SCHEDULED'
+        )`).bind(eventId, actor.storeId, actor.id, actor.role === 'ADMIN' ? 'ADMIN' : 'TEACHER', sessionId,
+          rule.student_id, occurrence.startsAt, timestamp, c.get('requestId'), JSON.stringify({ scheduleRuleId: rule.id, rosterSize: students.length }), sessionId, actor.storeId),
     ]);
+    if (results[0]?.meta?.changes) createdCount++;
   }
-  return c.json({ created, skipped: candidates.length - created, timezone });
+  return c.json({ created: createdCount, skipped: candidates.length - createdCount, timezone });
 });
 
 schedule.post('/admin/sessions', requireAuth(), requireRole('ADMIN'), async (c) => {

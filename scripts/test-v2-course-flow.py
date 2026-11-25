@@ -20,6 +20,7 @@ parser.add_argument('--d1-persist', required=True)
 args = parser.parse_args()
 BASE = args.base_url.rstrip('/')
 D1_PERSIST = args.d1_persist
+repo_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 suffix = secrets.token_hex(4)
 
 
@@ -59,6 +60,13 @@ def check(value, label):
     print('PASS', label)
 
 
+def d1(sql):
+    return subprocess.run([
+        'pnpm', 'exec', 'wrangler', 'd1', 'execute', 'DB', '--local', '--persist-to', D1_PERSIST,
+        '--command', sql,
+    ], cwd=os.path.join(repo_dir, 'apps', 'api'), check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
 now = datetime.now(timezone.utc)
 setup, _ = ok('POST', '/auth/setup', {
     'token': 'v2-integration-setup-token', 'login': 'v2-admin',
@@ -76,6 +84,57 @@ student, _ = ok('POST', '/admin/accounts', {
 }, admin)
 ok('PATCH', f"/admin/accounts/{teacher['id']}", {'classIds': [klass['id']]}, admin)
 check(bool(teacher.get('id') and student.get('id')), 'create teacher, student, and historical class relationships')
+
+rule_start = now.date() + timedelta(days=1)
+rule_weekday = (rule_start.weekday() + 1) % 7
+schedule_rule, _ = ok('POST', '/admin/schedule-rules', {
+    'classId': klass['id'], 'weekday': rule_weekday, 'startsLocal': '10:00', 'durationMinutes': 60,
+    'validFrom': rule_start.isoformat(),
+}, admin)
+manual_lesson, _ = ok('POST', '/admin/sessions', {
+    'classId': klass['id'], 'scheduleRuleId': schedule_rule['id'], 'source': 'EXTRA',
+    'startsAt': datetime.combine(rule_start + timedelta(days=1), datetime.min.time(), timezone.utc).replace(hour=12).isoformat(),
+    'endsAt': datetime.combine(rule_start + timedelta(days=1), datetime.min.time(), timezone.utc).replace(hour=13).isoformat(),
+}, admin)
+generate_body = {'from': rule_start.isoformat(), 'through': (rule_start + timedelta(days=7)).isoformat()}
+generated, _ = ok('POST', f"/admin/schedule-rules/{schedule_rule['id']}/generate", generate_body, admin)
+generated_retry, _ = ok('POST', f"/admin/schedule-rules/{schedule_rule['id']}/generate", generate_body, admin)
+stopped, _ = ok('POST', f"/admin/schedule-rules/{schedule_rule['id']}/stop", {}, admin)
+stopped_retry, _ = ok('POST', f"/admin/schedule-rules/{schedule_rule['id']}/stop", {}, admin)
+stopped_generation_status, stopped_generation, _, _ = call('POST', f"/admin/schedule-rules/{schedule_rule['id']}/generate", generate_body, admin)
+schedule_rows = d1(
+    "SELECT CASE WHEN r.status='ENDED' AND COUNT(DISTINCT CASE WHEN s.source='SCHEDULE' THEN s.id END)=2 AND "
+    "SUM(CASE WHEN s.source='SCHEDULE' AND s.status='CANCELLED' AND lr.attendance_status='CANCELLED' THEN 1 ELSE 0 END)=2 AND "
+    f"SUM(CASE WHEN s.id='{manual_lesson['id']}' AND s.source='EXTRA' AND s.status='SCHEDULED' AND lr.attendance_status='UNCONFIRMED' THEN 1 ELSE 0 END)=1 AND "
+    "(SELECT COUNT(*) FROM attendance_changes ac WHERE ac.store_id='main' AND ac.lesson_session_id IN "
+    f"(SELECT id FROM lesson_sessions WHERE schedule_rule_id='{schedule_rule['id']}') AND ac.to_status='CANCELLED' AND ac.reason='固定课表已停止，取消尚未开始的课堂')=2 "
+    "THEN 'PASS' ELSE 'FAIL' END AS result FROM schedule_rules r JOIN lesson_sessions s ON s.schedule_rule_id=r.id "
+    "JOIN lesson_roster lr ON lr.lesson_session_id=s.id WHERE r.id='" + schedule_rule['id'] + "' GROUP BY r.id;"
+)
+check(generated['created'] == 2 and generated_retry['created'] == 0 and generated_retry['skipped'] == 2 and
+      stopped['changed'] is True and stopped['cancelledSessions'] == 2 and stopped_retry['changed'] is False and
+      stopped_generation_status == 400 and stopped_generation['code'] == 'SCHEDULE_RULE_NOT_FOUND' and
+      '"result": "PASS"' in schedule_rows,
+      'recurring schedule generation is idempotent and stopping cancels only its future snapshot lessons with an audit trail')
+
+race_start = now.date() + timedelta(days=8)
+race_rule, _ = ok('POST', '/admin/schedule-rules', {
+    'classId': klass['id'], 'weekday': (race_start.weekday() + 1) % 7,
+    'startsLocal': '12:00', 'durationMinutes': 60, 'validFrom': race_start.isoformat(),
+}, admin)
+race_body = {'from': race_start.isoformat(), 'through': (race_start + timedelta(days=7)).isoformat()}
+with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+    generation_future = pool.submit(call, 'POST', f"/admin/schedule-rules/{race_rule['id']}/generate", race_body, admin)
+    stop_future = pool.submit(call, 'POST', f"/admin/schedule-rules/{race_rule['id']}/stop", {}, admin)
+    generation_result, stop_result = generation_future.result(), stop_future.result()
+race_state = d1(
+    "SELECT CASE WHEN r.status='ENDED' AND NOT EXISTS (SELECT 1 FROM lesson_sessions s WHERE s.schedule_rule_id=r.id AND s.status='SCHEDULED') "
+    "AND NOT EXISTS (SELECT 1 FROM lesson_roster lr JOIN lesson_sessions s ON s.id=lr.lesson_session_id "
+    f"WHERE s.schedule_rule_id=r.id AND lr.attendance_status='UNCONFIRMED') THEN 'PASS' ELSE 'FAIL' END AS result FROM schedule_rules r WHERE r.id='{race_rule['id']}';"
+)
+check((generation_result[0] == 200 or (generation_result[0] == 400 and generation_result[1].get('code') == 'SCHEDULE_RULE_NOT_FOUND')) and
+      stop_result[0] == 200 and '"result": "PASS"' in race_state,
+      'concurrent schedule generation and stop leave no scheduled or unconfirmed future lesson behind')
 
 enrollment, _ = ok('POST', '/admin/courses/enrollments', {
     'studentId': student['id'], 'courseType': '书法基础', 'enrolledAt': (now - timedelta(days=20)).isoformat(),
@@ -333,12 +392,8 @@ check(waiting_followup['status'] == 'WAITING' and missing_result_status == 400 a
       followup_metrics['absenceFollowupsWithFullWindow'] == 0 and '样本不足' in followup_metrics['evidence'] and
       len(followup_events) >= 3,
       'follow-up requires a result to resolve and reports insufficient outcome evidence before a full 30-day window')
-repo_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 resolved_timestamp = (now - timedelta(days=31)).strftime('%Y-%m-%d %H:%M:%S')
-subprocess.run([
-    'pnpm', 'exec', 'wrangler', 'd1', 'execute', 'DB', '--local', '--persist-to', D1_PERSIST,
-    '--command', f"UPDATE followup_records SET resolved_at='{resolved_timestamp}' WHERE id='{followup['id']}' AND store_id='main' AND status='RESOLVED';",
-], cwd=os.path.join(repo_dir, 'apps', 'api'), check=True, stdout=subprocess.DEVNULL)
+d1(f"UPDATE followup_records SET resolved_at='{resolved_timestamp}' WHERE id='{followup['id']}' AND store_id='main' AND status='RESOLVED';")
 resumed_at = now - timedelta(days=20)
 resumed_session, _ = ok('POST', '/admin/sessions', {
     'classId': klass['id'], 'startsAt': resumed_at.isoformat(),
