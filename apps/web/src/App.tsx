@@ -153,11 +153,12 @@ function PracticeAdminPricing() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     resetPracticePricing();
+    client.removeQueries({ queryKey: ['models', 'practice'] });
     client.removeQueries({ queryKey: ['pricing', 'practice'] });
     client.removeQueries({ queryKey: ['pricing-preview', 'practice'] });
     setReady(true);
   }, [client]);
-  return <AdminShell practice>{ready ? <><section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, marginBottom: 16, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构定价</b><p className="note" style={{ margin: 0 }}>示例把手和价格只存在当前浏览器内存。你可以调整规则、查看练习报价并保存；不会修改正式价格或商品，也不会写入审计记录。刷新页面会恢复初始示例。</p><Link to="/a/catalog?tab=price" className="note">退出练习</Link></section><Catalog /></> : <Loading />}</AdminShell>;
+  return <AdminShell practice>{ready ? <><section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, marginBottom: 16, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构作品与定价</b><p className="note" style={{ margin: 0 }}>模型、状态、积分报价和保存操作只存在当前浏览器内存。可以练习编辑虚构模型、上架或下架及调价；不会上传文件、修改正式商品或价格，也不会写入审计记录。刷新页面会恢复初始示例。</p><Link to="/a/catalog?tab=price" className="note">退出练习</Link></section><Catalog /></> : <Loading />}</AdminShell>;
 }
 
 function PracticeTeacherPoints() {

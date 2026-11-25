@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import i18n from '../i18n';
-import { basePointsFor, DEFAULT_RULE, handlePointsFor, onboardingStepsForOperation, OnboardingRole, PricingRule, PricingSaveReq } from '@taiyue/shared';
+import { basePointsFor, DEFAULT_RULE, handlePointsFor, onboardingStepsForOperation, OnboardingRole, PricingRule, PricingSaveReq, ModelPatchReq } from '@taiyue/shared';
 
 let apiActorRole: OnboardingRole | null = null;
 export const setApiActorRole = (role: OnboardingRole | null) => { apiActorRole = role; };
@@ -44,6 +44,7 @@ const practiceProfileStudentId = 'practice-profile-student';
 let practiceProfileDetails: { grade: string | null; guardianName: string | null; guardianPhone: string | null; detailsUpdatedAt: string | null } = { grade: '三年级', guardianName: '练习监护人', guardianPhone: null, detailsUpdatedAt: null };
 const practiceProfileTeacherId = 'practice-profile-teacher';
 const practicePickups = { items: [] as any[] };
+const practiceCatalog = { items: [] as any[] };
 let practicePricingRule: PricingRule = structuredClone(DEFAULT_RULE);
 let practicePricingVersion = 1;
 const practicePoints = {
@@ -109,9 +110,14 @@ export function resetPracticePickup() {
 export function resetPracticePricing() {
   practicePricingRule = structuredClone(DEFAULT_RULE);
   practicePricingVersion = 1;
+  practiceCatalog.items = [
+    { id: 'practice-model-listed-1', title: '练习山水章', category: '动物', coverKey: null, price: 30, estGrams: 10, estSeconds: 1800, status: 'LISTED', gradeBand: 'BOTH', sourceUrl: null, sourceAuthor: '虚构作者', sourceRating: null, sourceRank: null, licenseNote: '仅练习示例', invalidReason: null, customPrice: false, points: null, autoList: false, popular30: 0, classmates: 0, mine: 0, hotRank: null },
+    { id: 'practice-model-listed-2', title: '练习姓名章', category: '动物', coverKey: null, price: 40, estGrams: 16, estSeconds: 2400, status: 'LISTED', gradeBand: 'LOW', sourceUrl: null, sourceAuthor: '虚构作者', sourceRating: null, sourceRank: null, licenseNote: '仅练习示例', invalidReason: null, customPrice: true, points: 40, autoList: false, popular30: 0, classmates: 0, mine: 0, hotRank: null },
+    { id: 'practice-model-ready', title: '待上架练习模型', category: '动物', coverKey: null, price: 30, estGrams: 10, estSeconds: 1800, status: 'READY', gradeBand: 'BOTH', sourceUrl: null, sourceAuthor: '虚构作者', sourceRating: null, sourceRank: null, licenseNote: '仅练习示例', invalidReason: null, customPrice: false, points: null, autoList: false, popular30: 0, classmates: 0, mine: 0, hotRank: null },
+  ];
 }
 function practicePricingExamples(rule: PricingRule) {
-  const models = [{ title: '练习山水章', est_grams: 10, points: null }, { title: '练习姓名章', est_grams: 16, points: 40 }];
+  const models = practiceCatalog.items.filter((model) => model.status === 'LISTED').map((model) => ({ title: model.title, est_grams: model.estGrams, points: model.points }));
   return {
     handles: models.map((model) => ({ title: model.title, grams: model.est_grams, points: handlePointsFor(rule, model.est_grams, 'PLA', model.points), custom: model.points != null })),
     bases: [{ label: '3 厘米方章底座', widthMm: 32 }, { label: '5 厘米方章底座', widthMm: 50 }].map((base) => ({ label: base.label, points: basePointsFor(rule, { widthMm: base.widthMm, heightMm: base.widthMm, baseMm: 5, reliefMm: 1.5 }) })),
@@ -200,6 +206,24 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   }
   if (pricingPractice && method === 'GET' && route === '/pricing') {
     return { version: practicePricingVersion, rule: structuredClone(practicePricingRule), examples: practicePricingExamples(practicePricingRule) };
+  }
+  if (pricingPractice && method === 'GET' && route === '/models') return { items: structuredClone(practiceCatalog.items) };
+  const practiceModelAction = pricingPractice && route.match(/^\/admin\/models\/([^/]+)\/(list|unlist)$/);
+  const practiceModelEdit = pricingPractice && route.match(/^\/admin\/models\/([^/]+)$/);
+  if (practiceModelAction && method === 'POST') {
+    const model = practiceCatalog.items.find((item) => item.id === practiceModelAction[1]);
+    const next = practiceModelAction[2] === 'list' ? 'LISTED' : 'UNLISTED';
+    if (!model || (next === 'LISTED' && !['READY', 'UNLISTED'].includes(model.status)) || (next === 'UNLISTED' && model.status !== 'LISTED')) throw new ApiErr(400, 'PRACTICE_INVALID', '练习模型状态无法这样调整。');
+    model.status = next;
+    return { status: next, practiceOnly: true };
+  }
+  if (practiceModelEdit && method === 'PATCH') {
+    const parsed = ModelPatchReq.safeParse(body), model = practiceCatalog.items.find((item) => item.id === practiceModelEdit[1]);
+    if (!parsed.success || !model) throw new ApiErr(400, 'PRACTICE_INVALID', '请检查练习模型信息。');
+    Object.assign(model, parsed.data);
+    if (parsed.data.points !== undefined) { model.points = parsed.data.points; model.customPrice = parsed.data.points != null; }
+    model.price = handlePointsFor(practicePricingRule, model.estGrams ?? 10, 'PLA', model.points);
+    return { model: structuredClone(model), practiceOnly: true };
   }
   if (pricingPractice && method === 'POST' && route === '/admin/pricing/preview') {
     const parsed = PricingSaveReq.safeParse(body);

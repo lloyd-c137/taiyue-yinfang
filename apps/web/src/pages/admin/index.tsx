@@ -504,11 +504,11 @@ export function Points() {
 // ---------------- 模型和价格（A-03 / A-04）----------------
 export function Catalog() {
   const [sp, setSp] = useSearchParams();
-  const practice = inPracticeMode(), tab = practice ? 'price' : sp.get('tab') ?? 'models';
+  const practice = inPracticeMode(), tab = practice ? (sp.get('tab') === 'models' ? 'models' : 'price') : sp.get('tab') ?? 'models';
   return (
     <>
       <Head title="模型和价格" tour="admin-catalog" />
-      {!practice && <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['models', '把手（模型）'], ['price', '价格'], ['fonts', '字体']]} />}
+      <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={practice ? [['models', '练习把手'], ['price', '练习价格']] : [['models', '把手（模型）'], ['price', '价格'], ['fonts', '字体']]} />
       {tab === 'price' ? <PricingTab /> : tab === 'models' ? <ModelsTab /> : <FontsTab />}
     </>
   );
@@ -556,10 +556,11 @@ const MODEL_PAGE = 60;
 
 function ModelsTab() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['models', 'all'], queryFn: () => api<{ items: Model[] }>('/models?all=1'), refetchInterval: (qq) => (qq.state.data?.items.some((m) => m.status === 'VALIDATING') ? 4000 : false) });
-  const [view, setView] = useState('NEEDS_FILE'), [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>('ALL'), [kw, setKw] = useState(''), [shown, setShown] = useState(MODEL_PAGE);
+  const practice = inPracticeMode(), queryKey = practice ? ['models', 'practice', 'all'] : ['models', 'all'], queryRoot = practice ? ['models', 'practice'] : ['models'];
+  const q = useQuery({ queryKey, queryFn: () => api<{ items: Model[] }>('/models?all=1'), refetchInterval: (qq) => (qq.state.data?.items.some((m) => m.status === 'VALIDATING') ? 4000 : false) });
+  const [view, setView] = useState(practice ? 'ALL' : 'NEEDS_FILE'), [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>('ALL'), [kw, setKw] = useState(''), [shown, setShown] = useState(MODEL_PAGE);
   const [add, setAdd] = useState(false), [edit, setEdit] = useState<Model | null>(null), [upload, setUpload] = useState<Model | null>(null), [toast, setToast] = useState<{ m: string; ok: boolean } | null>(null);
-  const act = useMutation({ mutationFn: (p: { id: string; a: string }) => api(`/admin/models/${p.id}/${p.a}`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['models'] }), onError: (e: any) => setToast({ m: e.message, ok: false }) });
+  const act = useMutation({ mutationFn: (p: { id: string; a: string }) => api(`/admin/models/${p.id}/${p.a}`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: queryRoot }), onError: (e: any) => setToast({ m: e.message, ok: false }) });
   const all = q.data?.items ?? [];
   const groups: [string, string, (m: Model) => boolean][] = [
     ['NEEDS_FILE', '缺文件', (m) => m.status === 'NEEDS_FILE'],
@@ -574,13 +575,13 @@ function ModelsTab() {
   return (
     <>
       <div className="card col" style={{ padding: 18, gap: 8, background: '#FFF6D6', borderColor: '#F3D98C' }}>
-        <b style={{ fontSize: 18, color: '#8A5D00' }}>怎么把模型放进把手库</b>
-        <span className="big" style={{ fontSize: 16, color: '#8A5D00' }}>① 点「去 MakerWorld 下载」，下载 STL 或 3MF，顺手存一张模型照片　② 回来点「上传文件」，选文件和照片　③ 系统自动装上卡扣，检查通过后自动放进把手库</span>
-        <span className="note" style={{ fontSize: 14 }}>模型版权归原作者。请按 MakerWorld 上每个模型的授权使用；不允许商用或二次分发的，只在店内给学生打印。</span>
+        <b style={{ fontSize: 18, color: '#8A5D00' }}>{practice ? '练习维护虚构把手库' : '怎么把模型放进把手库'}</b>
+        <span className="big" style={{ fontSize: 16, color: '#8A5D00' }}>{practice ? '改一个虚构模型的名字或积分，把待上架模型放进把手库，或下架一个已上架模型。' : '① 点「去 MakerWorld 下载」，下载 STL 或 3MF，顺手存一张模型照片　② 回来点「上传文件」，选文件和照片　③ 系统自动装上卡扣，检查通过后自动放进把手库'}</span>
+        <span className="note" style={{ fontSize: 14 }}>{practice ? '练习不上传文件、不连接 MakerWorld，也不会改变正式商品；真实模型需先核对来源授权和文件质量。' : '模型版权归原作者。请按 MakerWorld 上每个模型的授权使用；不允许商用或二次分发的，只在店内给学生打印。'}</span>
       </div>
       <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
         <Tabs value={view} onChange={(v) => { setView(v); reset(); }} names={groups.map(([k2, l, f]) => [k2, `${l} · ${all.filter(f).length}`] as [string, string])} />
-        <button className="btn btn-w btn-sm" style={{ marginLeft: 'auto' }} onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一个清单外的把手</button>
+        {!practice && <button className="btn btn-w btn-sm" style={{ marginLeft: 'auto' }} onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一个清单外的把手</button>}
       </div>
       <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
         <Tabs value={grade} onChange={(v) => { setGrade(v as any); reset(); }} names={[['ALL', '全部年级'], ['LOW', '1-2年级'], ['HIGH', '4-6年级']]} />
@@ -598,7 +599,7 @@ function ModelsTab() {
             {m.estSeconds ? <span className="note" style={{ fontSize: 14 }}>约 {Math.round(m.estSeconds / 60)} 分钟 · {m.estGrams} 克 · <Coin s={14} />{m.price} 分</span> : null}
             <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginTop: 'auto' }}>
               {m.sourceUrl && ['NEEDS_FILE', 'INVALID'].includes(m.status) && <a className="btn btn-w btn-sm" href={m.sourceUrl} target="_blank" rel="noopener noreferrer"><Icon n="download" />去 MakerWorld 下载</a>}
-              {m.status !== 'VALIDATING' && m.status !== 'LISTED' && <button className="btn btn-b btn-sm" onClick={() => setUpload(m)}><Icon n="upload" />{m.status === 'NEEDS_FILE' ? '上传文件' : '换文件'}</button>}
+              {!practice && m.status !== 'VALIDATING' && m.status !== 'LISTED' && <button className="btn btn-b btn-sm" onClick={() => setUpload(m)}><Icon n="upload" />{m.status === 'NEEDS_FILE' ? '上传文件' : '换文件'}</button>}
               {['READY', 'UNLISTED'].includes(m.status) && <button className="btn btn-g btn-sm" onClick={() => act.mutate({ id: m.id, a: 'list' })}>放到把手库</button>}
               {m.status === 'LISTED' && <button className="btn btn-w btn-sm" onClick={() => act.mutate({ id: m.id, a: 'unlist' })}>下架</button>}
               {m.status === 'INVALID' && m.sourceUrl == null && <button className="btn btn-w btn-sm" onClick={() => act.mutate({ id: m.id, a: 'validate' })}>再检查一次</button>}
@@ -609,7 +610,7 @@ function ModelsTab() {
       {items.length > shown && <button className="btn btn-w" style={{ alignSelf: 'center' }} onClick={() => setShown(shown + MODEL_PAGE)}>再显示 {Math.min(MODEL_PAGE, items.length - shown)} 个（还有 {items.length - shown} 个）</button>}
       {add && <AddModel onClose={() => setAdd(false)} onDone={() => { setAdd(false); setToast({ m: '上传好了，正在检查（约 1 分钟）', ok: true }); qc.invalidateQueries({ queryKey: ['models'] }); }} />}
       {upload && <UploadModelFile m={upload} onClose={() => setUpload(null)} onDone={(auto) => { setUpload(null); setToast({ m: auto ? '上传好了，检查通过后自动上架（约 1 分钟）' : '上传好了，正在检查（约 1 分钟）', ok: true }); qc.invalidateQueries({ queryKey: ['models'] }); }} />}
-      {edit && <EditModel m={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); qc.invalidateQueries({ queryKey: ['models'] }); }} />}
+      {edit && <EditModel m={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); qc.invalidateQueries({ queryKey: queryRoot }); }} />}
       {toast && <Toast msg={toast.m} ok={toast.ok} onDone={() => setToast(null)} />}
     </>
   );
@@ -659,6 +660,7 @@ function AddModel({ onClose, onDone }: { onClose: () => void; onDone: () => void
 }
 
 function EditModel({ m, onClose, onDone }: { m: Model; onClose: () => void; onDone: () => void }) {
+  const practice = inPracticeMode();
   const [title, setTitle] = useState(m.title), [cat, setCat] = useState(m.category), [grade, setGrade] = useState<string>(m.gradeBand), [custom, setCustom] = useState<boolean>(m.customPrice), [points, setPoints] = useState<number>(m.price), [cover, setCover] = useState<File | null>(null), [err, setErr] = useState<string | null>(null);
   const go = useMutation({
     mutationFn: async () => { if (cover) { const f = new FormData(); f.set('cover', cover); await api(`/admin/models/${m.id}/cover`, { form: f }); } return api(`/admin/models/${m.id}`, { method: 'PATCH', body: { title, category: cat, gradeBand: grade, points: custom ? points : null } }); },
@@ -673,7 +675,7 @@ function EditModel({ m, onClose, onDone }: { m: Model; onClose: () => void; onDo
       <div className="col" style={{ gap: 8 }}><span className="lbl">要多少分</span>
         <div className="grid2"><button className={`choice${!custom ? ' on' : ''}`} onClick={() => setCustom(false)}>按规则自动算</button><button className={`choice${custom ? ' on' : ''}`} onClick={() => setCustom(true)}>自己定</button></div>
         {custom && <input className="input" type="number" min={1} value={points} onChange={(e) => setPoints(Number(e.target.value))} aria-label="积分" />}</div>
-      <div className="field"><label htmlFor="ec">换照片（可以不换）</label><input id="ec" type="file" accept="image/*" className="input" style={{ height: 'auto', padding: 12 }} onChange={(e) => setCover(e.target.files?.[0] ?? null)} /></div>
+      {!practice && <div className="field"><label htmlFor="ec">换照片（可以不换）</label><input id="ec" type="file" accept="image/*" className="input" style={{ height: 'auto', padding: 12 }} onChange={(e) => setCover(e.target.files?.[0] ?? null)} /></div>}
       {m.sourceUrl && <a className="link" href={m.sourceUrl} target="_blank" rel="noopener noreferrer" style={{ alignSelf: 'flex-start' }}>MakerWorld 原页面</a>}
       {err && <p className="err">{err}</p>}
       <button className="btn btn-g" disabled={go.isPending} onClick={() => go.mutate()}>保存</button>
