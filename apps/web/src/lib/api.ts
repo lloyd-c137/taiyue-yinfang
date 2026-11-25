@@ -33,10 +33,24 @@ const practiceDirectory = {
   classes: [] as { id: string; name: string }[],
   users: [] as PracticeDirectoryUser[],
 };
+type PracticeScheduleRule = { id: string; classId: string | null; studentId: string | null; className: string | null; studentName: string | null; weekday: number; startsLocal: string; durationMinutes: number; validFrom: string; validUntil: string | null; status: 'ACTIVE' | 'ENDED' };
+type PracticeScheduledSession = { id: string; classId: string | null; className: string | null; studentId: string | null; studentName: string | null; source: 'MAKEUP' | 'EXTRA' | 'SCHEDULED'; startsAt: string; endsAt: string; rosterSize: number; status: 'SCHEDULED' | 'CANCELLED' };
+const practiceSchedule = { rules: [] as PracticeScheduleRule[], sessions: [] as PracticeScheduledSession[], timezone: 'Asia/Singapore' };
 const practiceId = () => `practice-${crypto.randomUUID()}`;
 export function resetPracticeDirectory() {
   practiceDirectory.classes = [];
   practiceDirectory.users = [];
+}
+export function resetPracticeSchedule() {
+  resetPracticeDirectory();
+  practiceDirectory.classes = [{ id: 'practice-schedule-class', name: '排课练习班' }];
+  practiceDirectory.users = [
+    { id: practiceStudent.id, login: practiceStudent.login, name: practiceStudent.name, role: 'STUDENT', status: 'ACTIVE', classIds: ['practice-schedule-class'] },
+    { id: 'practice-schedule-student-2', login: 'practice-student-2', name: '练习学员二', role: 'STUDENT', status: 'ACTIVE', classIds: ['practice-schedule-class'] },
+    { id: 'practice-schedule-teacher', login: 'practice-teacher', name: '练习老师', role: 'TEACHER', status: 'ACTIVE', classIds: ['practice-schedule-class'] },
+  ];
+  practiceSchedule.rules = [];
+  practiceSchedule.sessions = [];
 }
 export function resetPracticeClassroom() {
   practiceSession.status = 'IN_PROGRESS';
@@ -50,8 +64,14 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   const practiceAccount = route.match(/^\/admin\/accounts\/([^/]+)$/);
   const packageEntry = route.match(/^\/admin\/courses\/packages\/([^/]+)\/entries$/);
   const packageStatus = route.match(/^\/admin\/courses\/packages\/([^/]+)\/status$/);
+  const scheduleGenerate = route.match(/^\/admin\/schedule-rules\/([^/]+)\/generate$/);
+  const scheduleStop = route.match(/^\/admin\/schedule-rules\/([^/]+)\/stop$/);
+  const sessionCancel = route.match(/^\/admin\/sessions\/([^/]+)\/cancel$/);
   if (method === 'GET' && path === '/teacher/sessions/today') return { sessions: [structuredClone(practiceSession)], timezone: 'Asia/Singapore' };
-  if (method === 'GET' && route === '/students') return { items: [structuredClone(practiceStudent)] };
+  if (method === 'GET' && route === '/students') {
+    const virtualStudents = practiceDirectory.users.filter((user) => user.role === 'STUDENT');
+    return { items: virtualStudents.length ? virtualStudents.map((user) => ({ id: user.id, name: user.name, login: user.login, classes: practiceDirectory.classes.filter((klass) => user.classIds.includes(klass.id)).map((klass) => klass.name).join('、') || null })) : [structuredClone(practiceStudent)] };
+  }
   if (method === 'GET' && route === '/classes') return { items: practiceDirectory.classes.map((klass) => ({
     ...klass,
     students: practiceDirectory.users.filter((user) => user.role === 'STUDENT' && user.classIds.includes(klass.id)).length,
@@ -63,6 +83,67 @@ async function practiceApi(path: string, method: string, body?: unknown) {
       ...user, classes: practiceDirectory.classes.filter((klass) => user.classIds.includes(klass.id)).map((klass) => klass.name).join('、') || null,
       lastLoginAt: null, mustChange: user.role === 'TEACHER',
     })) };
+  }
+  if (method === 'GET' && route === '/admin/schedule-rules') return { rules: structuredClone(practiceSchedule.rules), timezone: practiceSchedule.timezone };
+  if (method === 'GET' && route === '/admin/sessions/upcoming') return { sessions: structuredClone(practiceSchedule.sessions.filter((session) => session.status === 'SCHEDULED').sort((a, b) => a.startsAt.localeCompare(b.startsAt))), days: 14 };
+  if (method === 'GET' && route === '/admin/sessions/completed') return { sessions: [], days: 30 };
+  if (method === 'POST' && route === '/admin/schedule-rules') {
+    const input = body as Partial<PracticeScheduleRule> | undefined;
+    const classId = input?.classId ?? null, studentId = input?.studentId ?? null;
+    const klass = practiceDirectory.classes.find((item) => item.id === classId);
+    const student = practiceDirectory.users.find((item) => item.id === studentId && item.role === 'STUDENT');
+    if ((!!klass === !!student) || (classId && !klass) || (studentId && !student) || !Number.isInteger(input?.weekday) || (input!.weekday! < 0 || input!.weekday! > 6) || !/^\d{2}:\d{2}$/.test(input?.startsLocal ?? '') || !Number.isInteger(input?.durationMinutes) || (input!.durationMinutes! < 15 || input!.durationMinutes! > 480) || !input?.validFrom) {
+      throw new ApiErr(400, 'PRACTICE_INVALID', '请填写练习班级或学生、星期、时间和有效日期。');
+    }
+    const rule: PracticeScheduleRule = { id: practiceId(), classId, studentId, className: klass?.name ?? null, studentName: student?.name ?? null, weekday: input!.weekday!, startsLocal: input!.startsLocal!, durationMinutes: input!.durationMinutes!, validFrom: input!.validFrom!, validUntil: input!.validUntil ?? null, status: 'ACTIVE' };
+    practiceSchedule.rules.unshift(rule);
+    return { id: rule.id, rule, practiceOnly: true };
+  }
+  if (method === 'POST' && scheduleGenerate) {
+    const rule = practiceSchedule.rules.find((item) => item.id === scheduleGenerate[1]);
+    const input = body as { from?: string; through?: string } | undefined;
+    if (!rule || rule.status !== 'ACTIVE' || !input?.from || !input.through || input.from > input.through) throw new ApiErr(400, 'PRACTICE_INVALID', '练习排课规则或日期范围无效。');
+    let created = 0, skipped = 0;
+    const start = new Date(`${input.from}T12:00:00+08:00`), end = new Date(`${input.through}T12:00:00+08:00`);
+    for (let day = new Date(start); day <= end; day.setUTCDate(day.getUTCDate() + 1)) {
+      if (day.getUTCDay() !== rule.weekday) continue;
+      const date = new Intl.DateTimeFormat('en-CA', { timeZone: practiceSchedule.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(day);
+      if (date < rule.validFrom || (rule.validUntil && date > rule.validUntil)) { skipped++; continue; }
+      const startsAt = new Date(`${date}T${rule.startsLocal}:00+08:00`).toISOString();
+      if (practiceSchedule.sessions.some((session) => session.startsAt === startsAt && session.status === 'SCHEDULED')) { skipped++; continue; }
+      const endsAt = new Date(Date.parse(startsAt) + rule.durationMinutes * 60_000).toISOString();
+      practiceSchedule.sessions.push({ id: practiceId(), classId: rule.classId, className: rule.className, studentId: rule.studentId, studentName: rule.studentName, source: 'SCHEDULED', startsAt, endsAt, rosterSize: rule.classId ? practiceDirectory.users.filter((user) => user.role === 'STUDENT' && user.classIds.includes(rule.classId!)).length : 1, status: 'SCHEDULED' });
+      created++;
+    }
+    return { created, skipped, timezone: practiceSchedule.timezone, practiceOnly: true };
+  }
+  if (method === 'POST' && scheduleStop) {
+    const rule = practiceSchedule.rules.find((item) => item.id === scheduleStop[1]);
+    if (!rule) throw new ApiErr(404, 'PRACTICE_NOT_FOUND', '练习排课规则不存在。');
+    if (rule.status === 'ENDED') return { changed: false, cancelledSessions: 0, practiceOnly: true };
+    rule.status = 'ENDED';
+    const cancelledSessions = practiceSchedule.sessions.filter((session) => session.classId === rule.classId && session.studentId === rule.studentId && session.status === 'SCHEDULED' && Date.parse(session.startsAt) > Date.now()).map((session) => { session.status = 'CANCELLED'; return session.id; }).length;
+    return { changed: true, cancelledSessions, practiceOnly: true };
+  }
+  if (method === 'POST' && route === '/admin/sessions') {
+    const input = body as { classId?: string; studentId?: string; source?: string; localDate?: string; startsLocal?: string; durationMinutes?: number } | undefined;
+    const klass = practiceDirectory.classes.find((item) => item.id === input?.classId);
+    const student = practiceDirectory.users.find((item) => item.id === input?.studentId && item.role === 'STUDENT');
+    if ((!!klass === !!student) || (input?.classId && !klass) || (input?.studentId && !student) || !['MAKEUP', 'EXTRA'].includes(input?.source ?? '') || !/^\d{4}-\d{2}-\d{2}$/.test(input?.localDate ?? '') || !/^\d{2}:\d{2}$/.test(input?.startsLocal ?? '') || !Number.isInteger(input?.durationMinutes) || (input!.durationMinutes! < 15 || input!.durationMinutes! > 480)) throw new ApiErr(400, 'PRACTICE_INVALID', '请填写有效的练习课程信息。');
+    const startsAt = new Date(`${input!.localDate}T${input!.startsLocal}:00+08:00`), endsAt = new Date(startsAt.getTime() + input!.durationMinutes! * 60_000);
+    const roster = klass ? practiceDirectory.users.filter((user) => user.role === 'STUDENT' && user.classIds.includes(klass.id)) : [student!];
+    const overlap = practiceSchedule.sessions.some((session) => session.status === 'SCHEDULED' && roster.some((member) => (session.classId ? practiceDirectory.users.some((user) => user.role === 'STUDENT' && user.classIds.includes(session.classId!) && user.id === member.id) : session.studentId === member.id)) && startsAt < new Date(session.endsAt) && endsAt > new Date(session.startsAt));
+    if (overlap) throw new ApiErr(409, 'PRACTICE_CONFLICT', '练习课程时段冲突，请换一个时间。');
+    const session: PracticeScheduledSession = { id: practiceId(), classId: klass?.id ?? null, className: klass?.name ?? null, studentId: student?.id ?? null, studentName: student?.name ?? null, source: input!.source as PracticeScheduledSession['source'], startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(), rosterSize: roster.length, status: 'SCHEDULED' };
+    practiceSchedule.sessions.unshift(session);
+    return { id: session.id, rosterSize: session.rosterSize, practiceOnly: true };
+  }
+  if (method === 'POST' && sessionCancel) {
+    const session = practiceSchedule.sessions.find((item) => item.id === sessionCancel[1]);
+    if (!session) throw new ApiErr(404, 'PRACTICE_NOT_FOUND', '练习课程不存在。');
+    if (Date.parse(session.startsAt) <= Date.now()) throw new ApiErr(409, 'PRACTICE_CONFLICT', '已经开始的练习课堂不能取消。');
+    session.status = 'CANCELLED';
+    return { changed: true, practiceOnly: true };
   }
   if (method === 'POST' && route === '/admin/classes') {
     const input = body as { name?: string } | undefined, name = input?.name?.trim();

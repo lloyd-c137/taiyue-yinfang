@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './lib/auth';
-import { connectRealtime, resetPracticeDirectory } from './lib/api';
+import { connectRealtime, resetPracticeDirectory, resetPracticeSchedule } from './lib/api';
 import { Loading } from './components/ui';
 import { Login, ChangePassword } from './pages/Auth';
 import { Account } from './pages/shared/Account';
@@ -51,6 +51,7 @@ export function App() {
         <Route path="/a/courses" element={<AdminShell><CoursePackages /></AdminShell>} />
         <Route path="/practice/admin/courses" element={<AdminShell practice><CoursePackages /></AdminShell>} />
         <Route path="/practice/admin/classes" element={<PracticeAdminDirectory />} />
+        <Route path="/practice/admin/schedule" element={<PracticeAdminSchedule />} />
         <Route path="/a/schedule" element={<AdminShell><ScheduleAdmin /></AdminShell>} />
         <Route path="/a/followups" element={<AdminShell><Followups /></AdminShell>} />
         <Route path="/a/points/grant" element={<AdminShell><TeacherPoints embedded /></AdminShell>} />
@@ -78,4 +79,18 @@ function PracticeAdminDirectory() {
     <p className="note" style={{ margin: 0 }}>操作只保存在当前浏览器内存。学生和老师都是虚构名单，不会创建真实账号、登录密码、班级关系或经营数据；刷新页面会清空，练习也不会自动完成新手引导。</p>
     <Link to="/a/accounts?tab=classes" className="note">退出练习</Link>
   </section>{ready ? <Accounts /> : <Loading />}</AdminShell>;
+}
+
+function PracticeAdminSchedule() {
+  const client = useQueryClient();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    resetPracticeSchedule();
+    for (const key of ['classes', 'students', 'schedule-rules', 'completed-sessions', 'upcoming-sessions']) {
+      client.removeQueries({ queryKey: [key, 'practice'] });
+      if (key === 'students') client.removeQueries({ queryKey: [key, 'schedule', 'practice'] });
+    }
+    setReady(true);
+  }, [client]);
+  return <AdminShell practice>{ready ? <ScheduleAdmin practice /> : <Loading />}</AdminShell>;
 }

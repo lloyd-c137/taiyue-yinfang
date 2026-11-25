@@ -6,8 +6,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api/v1/realtime': { target: 'ws://localhost:8787', ws: true },
-      '/api': 'http://localhost:8787',
+      '/api/v1/realtime': { target: (process.env.VITE_API_PROXY_TARGET ?? 'http://localhost:8787').replace(/^http/, 'ws'), ws: true },
+      '/api': process.env.VITE_API_PROXY_TARGET ?? 'http://localhost:8787',
     },
   },
   build: { outDir: 'dist', sourcemap: false, chunkSizeWarningLimit: 900 },
