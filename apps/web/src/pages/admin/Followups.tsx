@@ -28,7 +28,7 @@ export function Followups() {
     onError: (e: any) => setError(e?.message ?? '更新失败，请重试') });
   const openFollowups = (records.data?.items ?? []).filter((x) => x.status === 'OPEN' || x.status === 'WAITING');
   return <>
-    <div className="spread" style={{ alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}><div><h1 style={{ fontSize: 32, fontWeight: 900 }}>学生跟进</h1><p className="note">提醒只依据已记录的课堂和课包事实。跟进后继续观察，不把相关变化说成因果。</p></div><button className="btn btn-w btn-sm" onClick={() => { void insights.refetch(); void records.refetch(); void metrics.refetch(); }}><Icon n="refresh" />刷新数据</button></div>
+    <div className="spread" data-tour="admin-followups" style={{ alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}><div><h1 style={{ fontSize: 32, fontWeight: 900 }}>学生跟进</h1><p className="note">提醒只依据已记录的课堂和课包事实。跟进后继续观察，不把相关变化说成因果。</p></div><button className="btn btn-w btn-sm" onClick={() => { void insights.refetch(); void records.refetch(); void metrics.refetch(); }}><Icon n="refresh" />刷新数据</button></div>
     {error && <div className="card" role="alert" style={{ padding: 12, color: '#B42A22' }}>{error}</div>}
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))', gap: 12, margin: '14px 0' }}>
       {[['待处理', metrics.data?.open ?? '—'], ['已解决', metrics.data?.resolved ?? '—'], ['缺课跟进样本', metrics.data?.absenceFollowupsWithFullWindow ?? '—'], ['30 天内恢复到课', metrics.data?.absenceFollowupsWithFullWindow ? `${metrics.data.resumedWithin30Days}/${metrics.data.absenceFollowupsWithFullWindow}` : '证据不足']].map(([label, value]) => <div className="card col" key={label} style={{ padding: 16, gap: 4 }}><span className="note">{label}</span><b className="big">{value}</b></div>)}

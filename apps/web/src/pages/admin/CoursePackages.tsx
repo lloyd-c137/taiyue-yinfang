@@ -45,7 +45,7 @@ export function CoursePackages() {
     createPackage.mutate({ body, key: packageRequest.current.key });
   }
 
-  return <div className="col" style={{ gap: 18 }}>
+  return <div className="col" style={{ gap: 18 }} data-tour="admin-packages">
     <div className="spread" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><div><h1 style={{ fontSize: 32, fontWeight: 900 }}>报名与课包</h1><p className="note">记录报名和付款事实；课时余额根据独立流水计算，积分不会自动变成课时。</p></div></div>
     <section className="card col" style={{ gap: 12 }}>
       <h2 style={{ fontSize: 21, fontWeight: 850 }}>选择学生</h2>

@@ -1,6 +1,6 @@
 # V2.0 Implementation Plan
 
-**Status: active; phase 0 underway.** Detailed acceptance lives in [ACCEPTANCE.md](ACCEPTANCE.md).
+**Status: active; isolated V2 branch and baseline established; domain, teacher/admin operations, profiles, incentives, and analytics are progressing in parallel milestones.** Detailed acceptance lives in [ACCEPTANCE.md](ACCEPTANCE.md) and live status in [PROGRESS.md](PROGRESS.md).
 
 1. **P0 Audit/integration:** fetch latest main; isolate branch; inspect PR #5/#2 and local branches; merge safe tech-console/connector changes; establish clean build/migration/test baseline.
 2. **P0 Domain foundation:** enrollments, packages, credit ledger, schedule rules, lesson sessions, attendance and correction/idempotency.

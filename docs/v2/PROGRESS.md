@@ -1,12 +1,12 @@
 # V2.0 Progress
 
-Updated: 2026-11-24 (Asia/Singapore)
+Updated: 2026-11-25 (Asia/Singapore)
 
 ## Current state
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Current code commit: `2a33474 Add admin student profile basics` (documentation checkpoint follows).
+- Current code commit: onboarding spotlight and target tuning are in the working tree; commit will be recorded after gates.
 - Latest functional code commit: `2a33474 Add admin student profile basics`; it follows `10258b4 Paginate student timelines and reconcile close races`. Earlier onboarding milestones: `dce9078` and `6100378`.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: administrator-only student basics with encrypted guardian phone (`2a33474`); previous milestone: paginated student timelines and concurrent lesson-credit reconciliation (`10258b4`). Earlier scenario coverage includes class transfer (`aaada89`) and teacher-mediated redemption/cancellation (`80ddb98`).
@@ -14,6 +14,8 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
+
+- Implemented the onboarding spotlight engine and stable role-specific target markers, including target readiness observation, responsive bubble placement, previous/next, cross-page in-context navigation, and wait guidance that does not auto-complete any step. Improved admin targets so account creation, class management, settings, and audit links land on the matching tab; narrowed the teacher class target to the schedule selector. Real browser acceptance on isolated synthetic accounts passed for admin desktop and 390×844, teacher schedule selection and attendance action at 390×844; zero console errors. Screenshots: `output/playwright/v2-onboarding-spotlight-admin-desktop.png`, `output/playwright/v2-onboarding-spotlight-admin-390.png`, `output/playwright/v2-onboarding-spotlight-teacher-classroom-390.png`, `output/playwright/v2-onboarding-spotlight-teacher-attendance-390.png`. Full target matrix, missing-target wait behavior, five-viewport layout matrix, and safe practice remain NOT_TESTED/NOT_IMPLEMENTED.
 
 - Added optional administrator-only student basics (`grade`, guardian name, guardian phone). Migration `0037` adds a details table without inventing values for existing students. The phone is encrypted with `DATA_KEY` at rest and decrypted only in the admin profile response; edit audit stores changed field names and a fixed reason category, not personal values. Partial writes update only fields supplied, preventing concurrent edits to other fields from being overwritten. Real Worker + fresh isolated D1 verified save/read, partial update preservation, teacher 403, audit minimization, and ciphertext-at-rest; browser acceptance opened the profile, edited the grade, saved, and read the updated value with 0 console errors. Screenshots: `output/playwright/v2-student-profile-details-edit.png`, `output/playwright/v2-student-profile-details-saved.png`. Final gates passed: `pnpm typecheck`, `pnpm test` (7 shared + 55 API), `pnpm build`, `pnpm i18n:check`, migration/integration flow through `0037`, Python syntax, and `git diff --check`. Commit `2a33474` is on `feat/taiyue-v2-platform`; draft PR #11 remains unmerged. Production/shared D1 was not touched.
 
@@ -84,13 +86,13 @@ Updated: 2026-11-24 (Asia/Singapore)
 - Course/schedule behavior is a foundation, not complete: package/attendance/credit now have a reproducible real-Worker D1 integration flow and the package-version race is reconciled from the ledger. Broader API scenarios, legacy reconciliation, conflict handling, and robust package assignment rules still need evidence.
 - Profiles aggregate current facts including wishlists; student timeline pagination is now implemented. Supplemental/editable personal fields, grade, a deliberately minimal guardian-contact policy, pagination for other profile lists, and dedicated profile endpoint tests still need work.
 - Full automated API integration coverage for multi-write transaction rollback and role/object authorization around all new domain events remains missing; events currently have no public read route.
-- Onboarding v2 now has the complete 18/26 task catalog and evidence-gated server progress. Spotlight placement, safe practice, previous/next controls, dedicated tutorial center, full teacher chapter browser acceptance, and later-version reconciliation remain incomplete. Successful action-triggered verification and chapter auto-selection are now implemented. Pause choice is browser-tab scoped; step progress is server-persisted.
+- Onboarding v2 has the complete 18/26 task catalog, evidence-gated server progress, and tested spotlight navigation for representative teacher/admin flows. Isolated safe practice, dedicated tutorial center, every-step target/browser coverage, full teacher chapter browser acceptance, and later-version reconciliation remain incomplete. Successful action-triggered verification and chapter auto-selection are implemented. Pause choice is localStorage-backed; step progress is server-persisted.
 - Finish Chinese copy and accessibility checks for device detail/command and remaining TECH pages.
 - Observe CI if checks appear after later pushes; no checks were reported immediately after creating PR #11.
 
 ## Not started
 
-- Complete onboarding spotlight/action guidance and isolated practice environment; verify teacher chapters and responsive viewports in real browsers.
+- Build the isolated practice environment; verify remaining onboarding chapters and targets and complete the responsive viewport matrix.
 - Broader incentive/attendance outcome analysis, unified business metrics, experiments, operational insights, and measurable user/data/product flywheel loops.
 - Full teacher/admin workflows, production/fulfillment improvements, migration import/export and rollback drills, and end-to-end scenarios A–N.
 - Full viewport matrix (390×844, 768×1024, 1024×768, 1280×800, 1440×900) and human usability study.
@@ -105,5 +107,5 @@ Updated: 2026-11-24 (Asia/Singapore)
 
 1. Continue security route/object/field-scope review and automated permission tests, including browser realtime and CDN/cache behavior; export audit and access checks now have Worker/D1 evidence.
 2. Extend `scripts/test-v2-course-flow.sh` into the wider A–N API integration suite; retain the now-verified correction concurrency, no-credit, and cross-store cases as regression coverage.
-3. Complete onboarding spotlight and isolated practice; then extend profiles with appropriate editable fields and pagination, and continue incentive/follow-up flywheel work.
+3. Continue onboarding with a truly isolated practice environment and full chapter/target coverage; continue profile, incentive, and follow-up flywheel work.
 4. Expand browser matrix and acceptance evidence, keep PR #11 as draft, and update it with each coherent milestone without merging or deploying.

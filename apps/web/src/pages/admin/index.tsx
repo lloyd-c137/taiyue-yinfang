@@ -45,8 +45,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
   );
 }
 
-const Head = ({ title, sub, actions }: { title: string; sub?: string; actions?: ReactNode }) => (
-  <div className="spread" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><div className="col" style={{ gap: 6 }}><h1 style={{ fontSize: 32, fontWeight: 900 }}>{title}</h1>{sub && <span className="note">{sub}</span>}</div><div className="row" style={{ flexWrap: 'wrap' }}>{actions}</div></div>
+const Head = ({ title, sub, actions, tour }: { title: string; sub?: string; actions?: ReactNode; tour?: string }) => (
+  <div className="spread" data-tour={tour} style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><div className="col" style={{ gap: 6 }}><h1 style={{ fontSize: 32, fontWeight: 900 }}>{title}</h1>{sub && <span className="note">{sub}</span>}</div><div className="row" style={{ flexWrap: 'wrap' }}>{actions}</div></div>
 );
 const Tabs = ({ names, value, onChange }: { names: [string, string][]; value: string; onChange: (v: string) => void }) => (
   <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} role="tablist">{names.map(([k, l]) => <button key={k} role="tab" aria-selected={value === k} className={`chip${value === k ? ' on' : ''}`} style={{ height: 44, fontSize: 16 }} onClick={() => onChange(k)}>{l}</button>)}</div>
@@ -69,7 +69,7 @@ export function Today() {
   const todo = rows.filter((r) => r[0] > 0);
   return (
     <>
-      <Head title="今天" sub={new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })} />
+      <Head title="今天" tour="admin-workbench" sub={new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })} />
       <h2 className="sec" style={{ fontSize: 22 }}>需要你处理</h2>
       {todo.length === 0 ? <div className="card row" style={{ padding: 20 }}><Mascot s={56} /><b className="big">都处理完了，休息一下吧</b></div> :
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(520px, 100%), 1fr))', gap: 16 }}>
@@ -91,7 +91,7 @@ export function Data() {
   const tab = sp.get('tab') ?? 'overview';
   return (
     <>
-      <Head title="数据中心" />
+      <Head title="数据中心" tour="admin-data" />
       <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['overview', '概况'], ['classes', '上课'], ['redeem', '兑换'], ['shop', '商城']]} />
       {tab === 'classes' ? <ClassesData /> : tab === 'redeem' ? <RedeemData /> : tab === 'shop' ? <ShopData /> : <Overview />}
     </>
@@ -196,7 +196,7 @@ function ClassesData() {
         <div style={{ position: 'relative', flex: 1, minWidth: 200 }}><label htmlFor="ck" className="sr">找学生</label><input id="ck" className="input" placeholder="找学生" value={kw} onChange={(e) => setKw(e.target.value)} style={{ background: '#fff', height: 46 }} /></div>
         <a className="btn btn-w btn-sm" href="/api/v1/admin/analytics/export?type=classes"><Icon n="download" />导出全部上课记录</a>
       </div>
-      <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>学生</th><th>班级</th><th>这次上课</th><th>上次上课</th><th>间隔</th><th>平均间隔</th><th>近 30 天</th><th>多久没来</th><th>兑换</th><th>可用积分</th><th /></tr></thead><tbody>
+      <div className="card" data-tour="admin-profiles" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>学生</th><th>班级</th><th>这次上课</th><th>上次上课</th><th>间隔</th><th>平均间隔</th><th>近 30 天</th><th>多久没来</th><th>兑换</th><th>可用积分</th><th /></tr></thead><tbody>
         {rows.map((r) => <tr key={r.id}>
           <td><span className="row" style={{ fontSize: 17 }}><Avatar name={r.name} s={32} />{r.name}</span></td><td className="muted">{r.classes ?? '—'}</td>
           <td>{r.lastAt ? fmtTime(r.lastAt) : '—'}</td><td className="muted">{r.prevAt ? fmtTime(r.prevAt) : '—'}</td>
@@ -348,7 +348,7 @@ export function Print() {
   const cancelReq = useMutation({ mutationFn: (p: { id: string; decision: string }) => api(`/admin/tasks/${p.id}/cancel-request`, { body: { decision: p.decision } }), onSuccess: (_, p) => { setToast({ m: p.decision === 'stop' ? '已发出停止，停下后在这里退分' : '会继续打完，已告诉学生', ok: true }); qc.invalidateQueries(); } });
   return (
     <>
-      <Head title="打印" />
+      <Head title="打印" tour="admin-print" />
       <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['ready', `等着开始 ${c.ready ?? ''}`], ['printing', `正在打印 ${c.printing ?? ''}`], ['problem', `有问题 ${c.problem ?? ''}`], ['done', `等着取 ${c.done ?? ''}`], ['all', '全部']]} />
       {q.isLoading ? <Loading /> : !q.data.items.length ? <Empty text={tab === 'problem' ? '没有问题，很好！' : '这里现在是空的'} /> : (
         <div className="col" style={{ gap: 14 }}>{q.data.items.map((t: any) => (
@@ -451,7 +451,7 @@ export function Pickup() {
   const toggle = (id: string) => setSel(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
   return (
     <>
-      <Head title="发成品" sub="学生来了，点他的名字，当面交给他" />
+      <Head title="发成品" tour="admin-pickup" sub="学生来了，点他的名字，当面交给他" />
       <div style={{ position: 'relative', maxWidth: 520 }}><label htmlFor="pq" className="sr">找学生</label><input id="pq" className="input" autoFocus placeholder="输入名字、学号或班级" value={kw} onChange={(e) => setKw(e.target.value)} style={{ paddingLeft: 48, background: '#fff', height: 60, fontSize: 20 }} /><span style={{ position: 'absolute', left: 14, top: 18, color: '#6E6E6E' }}><Icon n="search" /></span></div>
       {list.isLoading ? <Loading /> : !items.length ? <Empty text={k ? '没找到这个学生的成品' : '现在没有要发的成品'} /> :
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 14 }}>
@@ -484,7 +484,7 @@ export function Points() {
   const kind: Record<string, string> = { GRANT: '加分', DEDUCT: '扣分', CAPTURE: '打印', REFUND: '退分', REVERSAL: '撤回' };
   return (
     <>
-      <Head title="积分" actions={<Link to="/a/points/grant" className="btn btn-g"><Icon n="plus" w={3} />给学生加分</Link>} />
+      <Head title="积分" tour="admin-points" actions={<Link to="/a/points/grant" className="btn btn-g"><Icon n="plus" w={3} />给学生加分</Link>} />
       <Tabs value={range} onChange={setRange} names={[['1', '今天'], ['7', '这周'], ['30', '这个月']]} />
       {q.isLoading ? <Loading /> : !q.data!.items.length ? <Empty text="这段时间没有积分变动" /> :
         <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>学生</th><th>什么事</th><th>谁</th><th>多少</th><th>时间</th><th /></tr></thead><tbody>
@@ -504,7 +504,7 @@ export function Catalog() {
   const tab = sp.get('tab') ?? 'models';
   return (
     <>
-      <Head title="模型和价格" />
+      <Head title="模型和价格" tour="admin-catalog" />
       <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['models', '把手（模型）'], ['price', '价格'], ['fonts', '字体']]} />
       {tab === 'price' ? <PricingTab /> : tab === 'models' ? <ModelsTab /> : <FontsTab />}
     </>
@@ -710,7 +710,7 @@ export function Printers() {
   const cls: Record<string, string> = { IDLE: 'p-bam', PRINTING: 'p-skyx', RESERVED: 'p-sky', PAUSED: 'p-amber', NEEDS_BED_CLEAR: 'p-amber', ERROR: 'p-red', MAINTENANCE: 'p-gray', OFFLINE: 'p-gray' };
   return (
     <>
-      <Head title="打印机" actions={<button className="btn btn-w btn-sm" onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一台</button>} />
+      <Head title="打印机" tour="admin-printers" actions={<button className="btn btn-w btn-sm" onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一台</button>} />
       {q.isLoading ? <Loading /> : <>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 18 }}>
           {q.data.items.map((p: any) => (
@@ -793,7 +793,7 @@ function People() {
         {[['', '全部'], ['STUDENT', '学生'], ['TEACHER', '老师'], ['ADMIN', '管理员'], ['DISABLED', '已停用']].map(([k, l]) => <button key={k} className={`chip${role === k ? ' on' : ''}`} onClick={() => setRole(k)}>{l}</button>)}
         <button className="btn btn-w btn-sm" onClick={() => setImp(true)}><Icon n="upload" />从表格导入学生</button><button className="btn btn-g btn-sm" onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一个人</button>
       </div>
-      <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>名字</th><th>账号</th><th>身份</th><th>班级</th><th>最近登录</th><th /></tr></thead><tbody>
+      <div className="card" data-tour="admin-teacher-profile" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>名字</th><th>账号</th><th>身份</th><th>班级</th><th>最近登录</th><th /></tr></thead><tbody>
         {list.data?.items.map((u) => <tr key={u.id}><td><span className="row" style={{ fontSize: 17 }}><Avatar name={u.name} s={36} />{u.name}</span></td><td>{u.login}</td><td>{u.status === 'DISABLED' ? <span className="pill p-gray">已停用</span> : <span className={`pill ${roleName[u.role][0]}`}>{roleName[u.role][1]}</span>}</td><td>{u.classes ?? '—'}</td><td className="muted">{u.role === 'STUDENT' ? '学生不用登录' : u.lastLoginAt ? timeAgo(u.lastLoginAt) : u.mustChange ? '还没登录过' : '—'}</td><td>{u.role === 'TEACHER' && <button className="btn btn-w btn-sm" style={{ marginRight: 6 }} onClick={() => setProfile(u)}>看档案</button>}<button className="btn btn-w btn-sm" onClick={() => setEdit(u)}>管理</button></td></tr>)}
       </tbody></table></div>
       <div className="row" style={{ padding: '12px 16px', borderRadius: 14, background: '#FFF0D5', color: '#9A5200', fontWeight: 800, fontSize: 14 }}><Icon n="alert" />修改身份或停用后，这个人所有登录会立即失效；系统至少保留一名管理员</div>
@@ -860,7 +860,7 @@ function EditPerson({ u, classes, onClose, onDone, onReset }: { u: any; classes:
       {role !== 'ADMIN' && <div className="col" style={{ gap: 8 }}><span className="lbl">班级</span><ClassPicker classes={classes} value={cls} onChange={setCls} /></div>}
       {err && <p className="err">{err}</p>}
       <button className="btn btn-g" disabled={save.isPending} onClick={() => save.mutate({ role: role !== u.role ? role : undefined, classIds: cls })}>保存</button>
-      <div className="row" style={{ flexWrap: 'wrap' }}>
+      <div className="row" data-tour="admin-people" style={{ flexWrap: 'wrap' }}>
         {u.role !== 'STUDENT' && role !== 'STUDENT' && <button className="btn btn-w btn-sm" onClick={() => reset.mutate()}>{u.role === 'STUDENT' ? '设一个登录密码' : '重置密码'}</button>}
         {u.role === 'STUDENT' && role !== 'STUDENT' && <span className="note">改成老师后保存，再回来点「重置密码」拿登录密码</span>}
         {u.status === 'ACTIVE' ? <button className="btn btn-wr btn-sm" onClick={() => save.mutate({ status: 'DISABLED' })}>停用</button> : <button className="btn btn-b btn-sm" onClick={() => save.mutate({ status: 'ACTIVE' })}>恢复</button>}
@@ -894,7 +894,7 @@ function Classes() {
   const add = useMutation({ mutationFn: () => api('/admin/classes', { body: { name } }), onSuccess: () => { setName(''); qc.invalidateQueries({ queryKey: ['classes'] }); } });
   return (
     <>
-      <div className="row" style={{ maxWidth: 560 }}><input className="input" placeholder="新班级名字，比如：周六篆刻班" value={name} onChange={(e) => setName(e.target.value)} aria-label="班级名字" style={{ background: '#fff' }} /><button className="btn btn-g" disabled={!name.trim()} onClick={() => add.mutate()}>加班级</button></div>
+      <div className="row" data-tour="admin-classes" style={{ maxWidth: 560 }}><input className="input" placeholder="新班级名字，比如：周六篆刻班" value={name} onChange={(e) => setName(e.target.value)} aria-label="班级名字" style={{ background: '#fff' }} /><button className="btn btn-g" disabled={!name.trim()} onClick={() => add.mutate()}>加班级</button></div>
       <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>班级</th><th>学生</th><th>老师</th></tr></thead><tbody>{q.data?.items.map((c) => <tr key={c.id}><td style={{ fontSize: 17 }}>{c.name}</td><td>{c.students} 人</td><td>{c.teachers ?? '还没有老师'}</td></tr>)}</tbody></table></div>
       <p className="note">学生和老师的班级在「账号」里点「管理」修改</p>
     </>
@@ -910,7 +910,7 @@ function SettingsTab() {
   if (!s) return <Loading />;
   const set = (k: string, v: any) => setS({ ...s, [k]: v });
   return (
-    <div className="card col" style={{ padding: 24, maxWidth: 720, gap: 18 }}>
+    <div className="card col" data-tour="admin-settings" style={{ padding: 24, maxWidth: 720, gap: 18 }}>
       <label className="row">每个老师每天最多发 <input className="input" type="number" value={s.teacherDailyGrantLimit} onChange={(e) => set('teacherDailyGrantLimit', e.target.value)} style={{ width: 140 }} aria-label="老师每日上限" /> 分</label>
       <label className="row">学生超过 <input className="input" type="number" min={3} max={120} value={s.absentAlertDays} onChange={(e) => set('absentAlertDays', e.target.value)} style={{ width: 110 }} aria-label="多久没来提醒" /> 天没上课（没被登分），在「今天」提醒</label>
       <div className="field"><label htmlFor="pl2">成品放在哪</label><input id="pl2" className="input" value={s.pickupLocation} onChange={(e) => set('pickupLocation', e.target.value)} /></div>
@@ -924,7 +924,7 @@ function SettingsTab() {
 
 function Audit() {
   const q = useQuery({ queryKey: ['audit'], queryFn: () => api<{ items: any[] }>('/admin/audit') });
-  return <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>时间</th><th>谁</th><th>做了什么</th><th>对象</th></tr></thead><tbody>{q.data?.items.map((a, i) => <tr key={i}><td className="muted">{timeAgo(a.createdAt)}</td><td>{a.actor ?? '系统'}</td><td>{a.action}</td><td className="muted">{a.entityType} {a.entityId?.slice(-6) ?? ''}</td></tr>)}</tbody></table></div>;
+  return <div className="card" data-tour="admin-audit" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>时间</th><th>谁</th><th>做了什么</th><th>对象</th></tr></thead><tbody>{q.data?.items.map((a, i) => <tr key={i}><td className="muted">{timeAgo(a.createdAt)}</td><td>{a.actor ?? '系统'}</td><td>{a.action}</td><td className="muted">{a.entityType} {a.entityId?.slice(-6) ?? ''}</td></tr>)}</tbody></table></div>;
 }
 
 export { COLORS, humanFailure, useMemo };

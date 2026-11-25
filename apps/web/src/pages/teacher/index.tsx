@@ -29,7 +29,7 @@ export function TeacherHome() {
   return (
     <div className="ty phone">
       <BrandBar right={<Link to="/t/me" className="pill p-sky" style={{ height: 36, fontSize: 15, textDecoration: 'none' }}>{me.displayName}</Link>} />
-      <main className="page" style={{ gap: 14 }}>
+      <main className="page" style={{ gap: 14 }} data-tour="teacher-workbench">
         <h1 style={{ fontSize: 26, fontWeight: 900 }}>{me.displayName}老师，{hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好'}</h1>
         {ready.length > 0 && <h2 className="sec">需要你做的</h2>}
         {ready.length > 0 && <Link to="/t/handout" className="card todo" style={{ textDecoration: 'none', color: '#3C3C3C', borderColor: '#F6D49A' }}><span className="n" style={{ background: '#FFF0D5', color: '#9A5200' }}>{ready.length}</span><b style={{ flex: 1, fontSize: 18 }}>件成品等着发给学生</b><span className="btn btn-sm" style={{ background: '#F29A1F', color: '#3C2600', boxShadow: '0 4px 0 #C77A0E' }}>去发</span></Link>}
@@ -71,8 +71,8 @@ export function TeacherClassroom() {
       <p className="note">按门店时区显示。只有实际到课或补课会尝试扣除课时；积分仍可单独登记。</p>
       {query.error ? <Feedback ok={false} title="课堂暂时打不开" sub={(query.error as Error).message} button="知道了" onClose={() => void query.refetch()} /> : null}
       {!query.data?.sessions.length ? <Empty text="今天没有排给你的课堂" /> : <>
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>{query.data.sessions.map((session) => <button key={session.id} className={`chip${current?.id === session.id ? ' on' : ''}`} onClick={() => setSelectedId(session.id)}>{new Date(session.startsAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} · {session.className || '个人课'}</button>)}</div>
-        {current && <section className="card col" style={{ gap: 12, padding: 16 }}>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-tour="teacher-classroom">{query.data.sessions.map((session) => <button key={session.id} className={`chip${current?.id === session.id ? ' on' : ''}`} onClick={() => setSelectedId(session.id)}>{new Date(session.startsAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} · {session.className || '个人课'}</button>)}</div>
+        {current && <section className="card col" style={{ gap: 12, padding: 16 }} data-tour="teacher-attendance">
           <div className="spread"><div><h2 style={{ fontSize: 21, fontWeight: 900 }}>{current.className || '个人课程'}</h2><span className="note">{new Date(current.startsAt).toLocaleString('zh-CN', { hour: '2-digit', minute: '2-digit' })}–{new Date(current.endsAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span></div><span className="pill p-sky">{current.status === 'COMPLETED' ? '已结束' : '课堂'}</span></div>
           <button className="btn btn-w" disabled={current.status === 'COMPLETED'} onClick={() => setStatuses(Object.fromEntries(current.roster.map((row) => [row.studentId, 'PRESENT'])))}>全班确认到课</button>
           {current.roster.map((row) => <div className="spread" key={row.studentId} style={{ minHeight: 54, borderBottom: '1px solid #eee' }}><b>{row.studentName}</b><select className="input" aria-label={`${row.studentName}到课状态`} style={{ width: 150, padding: '8px 10px' }} disabled={current.status === 'COMPLETED'} value={statuses[row.studentId] ?? row.status} onChange={(event) => setStatuses((prev) => ({ ...prev, [row.studentId]: event.target.value }))}>
@@ -92,7 +92,7 @@ export function TeacherTasks() {
   return (
     <div className="ty phone">
       <Topbar title="打印进度" />
-      <main className="page">
+      <main className="page" data-tour="teacher-tasks">
         <div style={{ position: 'relative' }}><label htmlFor="tq" className="sr">搜学生或任务号</label><input id="tq" className="input" placeholder="搜学生名字、拼音首字母或任务号" value={q} onChange={(e) => setQ(e.target.value)} style={{ paddingLeft: 46 }} /><span style={{ position: 'absolute', left: 14, top: 14, color: '#6E6E6E' }}><Icon n="search" /></span></div>
         {tasks.isLoading ? <Loading /> : !tasks.data?.items.length ? <Empty text="没找到" /> : tasks.data.items.map((t) => (
           <Link key={t.id} to={`/t/tasks/${t.id}`} className="row" style={{ minHeight: 66, borderBottom: '2px solid #F1EEE9', textDecoration: 'none', color: '#3C3C3C' }}>
@@ -149,7 +149,7 @@ export function TeacherPoints({ embedded = false }: { embedded?: boolean }) {
   return (
     <div className="ty phone" style={deduct ? { boxShadow: '0 0 0 4px #F4B9B4' } : undefined}>
       <Topbar title={deduct ? '扣分' : '登分'} right={<span ref={target} className="pill p-gold" style={{ height: 34 }}><Coin s={18} />{embedded ? '' : left != null ? `今天还能发 ${left}` : ''}</span>} />
-      <main className="page" style={{ gap: 12 }}>
+      <main className="page" style={{ gap: 12 }} data-tour="teacher-points">
         <StudentPicker selected={sel.map((s) => s.id)} onToggle={toggle} />
         <b className="big">② {deduct ? '扣多少' : '加多少'}</b>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', gap: 10 }}>
@@ -204,7 +204,7 @@ function HandlePicker({ value, onChange, available, studentId, flow }: { value: 
   if (!all.length) return <Empty text="把手库还是空的。管理员给模型补上文件后，这里就会出现" />;
   const mates = sort === 'hot' && !kw && cat === '全部' ? items.filter((m) => m.classmates > 0).length : 0;
   return (
-    <div className="col" style={{ gap: 10 }}>
+    <div className="col" style={{ gap: 10 }} data-tour="teacher-catalog">
       <div className="row" style={{ gap: 8 }} role="tablist" aria-label="年级">
         {([['LOW', '1-2年级'], ['HIGH', '4-6年级'], ['ALL', '全部']] as const).map(([k, l]) => <button key={k} role="tab" aria-selected={grade === k} className={`chip${grade === k ? ' on' : ''}`} style={{ flex: 1, height: 44, fontSize: 16 }} onClick={() => setG(k)}>{l}</button>)}
       </div>
@@ -360,7 +360,7 @@ export function Handout() {
   return (
     <div className="ty phone">
       <Topbar title="发成品" back={false} />
-      <main className="page">
+      <main className="page" data-tour="teacher-handoff">
         <p className="big">学生在你面前？点一下他的名字</p>
         {q.isLoading ? <Loading /> : items.length === 0 ? <Empty text="现在没有要发的成品" /> : items.map((t) => { const on = sel.includes(t.id); return (
           <button key={t.id} className={`choice${on ? ' on' : ''}`} aria-pressed={on} style={{ width: '100%', minHeight: 84 }} onClick={() => setSel((x) => (on ? x.filter((y) => y !== t.id) : [...x, t.id]))}>

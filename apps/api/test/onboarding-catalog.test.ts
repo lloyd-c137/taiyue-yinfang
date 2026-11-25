@@ -17,6 +17,10 @@ describe('role-specific onboarding catalog', () => {
     expect(ADMIN_GUIDE.every((step) => step.path.startsWith('/a'))).toBe(true);
   });
 
+  it('anchors every guide step to a stable page target for spotlight positioning', () => {
+    expect([...TEACHER_GUIDE, ...ADMIN_GUIDE].every((step) => /^[a-z][a-z-]+$/.test(step.target ?? ''))).toBe(true);
+  });
+
   it('keeps operational verification distinct from content review', () => {
     const actionSteps = [...TEACHER_GUIDE, ...ADMIN_GUIDE].filter((step) => step.kind === 'action');
     expect(actionSteps.every((step) => onboardingEvidenceIds.has(step.id))).toBe(true);
