@@ -246,11 +246,32 @@ INSERT INTO wallets(user_id,updated_at) VALUES('{tech_id}','{now.isoformat()}');
 INSERT INTO sessions(id,user_id,mfa_pending,created_at,last_seen_at,expires_at)
 VALUES('{tech_session_id}','{tech_id}',0,'{now.isoformat()}','{now.isoformat()}','{(now + timedelta(days=1)).isoformat()}');""")
 tech_orders_status, _, _, _ = call('GET', '/tech/orders?tab=all', token=tech_session)
-tech_business_status, _, _, _ = call('GET', f"/admin/profiles/students/{secondary_student['id']}", token=tech_session)
+tech_cross_store_profile_status, _, _, _ = call('GET', f"/admin/profiles/students/{secondary_student['id']}", token=tech_session)
+tech_account_list_status, tech_accounts, _, _ = call('GET', '/admin/accounts', token=tech_session)
+tech_admin_login, tech_teacher_login, tech_student_login = (f'createdtechadmin{suffix}', f'createdtechteacher{suffix}', f'createdtechstudent{suffix}')
+tech_admin_status, tech_admin_account, _, _ = call('POST', '/admin/accounts', {
+    'login': tech_admin_login, 'displayName': '技术员创建管理员', 'role': 'ADMIN', 'classIds': [],
+}, tech_session)
+tech_teacher_status, tech_teacher_account, _, _ = call('POST', '/admin/accounts', {
+    'login': tech_teacher_login, 'displayName': '技术员创建老师', 'role': 'TEACHER', 'classIds': [],
+}, tech_session)
+tech_student_status, tech_student_account, _, _ = call('POST', '/admin/accounts', {
+    'login': tech_student_login, 'displayName': '技术员创建学生', 'role': 'STUDENT', 'classIds': [],
+}, tech_session)
+tech_student_profile_status, _, _, _ = call('GET', f"/admin/profiles/students/{tech_student_account.get('id')}", token=tech_session)
+tech_guide_status, tech_guide, _, _ = call('GET', '/onboarding/progress', token=tech_session)
+tech_guide_read_status, _, _, _ = call('POST', '/onboarding/steps/admin-workbench', {'action': 'review'}, tech_session)
 business_tech_status, _, _, _ = call('GET', '/tech/orders?tab=all', token=admin)
-check(tech_orders_status == 200 and tech_business_status == 403 and business_tech_status == 403,
-      f"unified TECH role can manage orders but cannot enter business profiles, and ADMIN cannot enter TECH routes "
-      f"(tech-orders={tech_orders_status}, tech-to-business={tech_business_status}, business-to-tech={business_tech_status})")
+check(tech_orders_status == 200 and tech_cross_store_profile_status == 404 and tech_account_list_status == 200 and
+      tech_admin_status == 200 and tech_teacher_status == 200 and tech_student_status == 200 and
+      tech_student_profile_status == 200 and tech_guide_status == 200 and tech_guide_read_status == 200 and
+      tech_guide.get('steps') == [] and business_tech_status == 403 and
+      tech_admin_account.get('tempPassword') and tech_teacher_account.get('tempPassword'),
+      f"TECH uses all same-store admin operations, creates ADMIN and TEACHER accounts, retains TECH orders, and ADMIN cannot access TECH routes "
+      f"(orders={tech_orders_status}, cross-store-profile={tech_cross_store_profile_status}, accounts={tech_account_list_status}, "
+      f"create-admin/teacher/student={tech_admin_status}/{tech_teacher_status}/{tech_student_status}, "
+      f"created-student-profile={tech_student_profile_status}, guide={tech_guide_status}/{tech_guide_read_status}, "
+      f"admin-to-tech={business_tech_status})")
 
 klass, _ = ok('POST', '/admin/classes', {'name': '课时集成班'}, admin)
 invalid_class_login = f'invalid-class-{suffix}'

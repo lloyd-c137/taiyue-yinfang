@@ -239,7 +239,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
           await transition(db, t2, 'finish', { type: 'GATEWAY', id: gatewayId }, {
             set: { finished_at: now(), progress: 100, remaining_min: 0, pickup_code: pickupCode() }, note: '打印完成，可以交给学生了',
             extra: [stmt(db, "UPDATE printers SET status=CASE WHEN maintenance=1 THEN 'MAINTENANCE' ELSE 'NEEDS_BED_CLEAR' END, needs_bed_clear=1, current_task_id=NULL, updated_at=? WHERE id=?", now(), t.printer_id),
-              notifyStmt(db, t.created_by, 'ready', `${itemLabel(t)} 做好了，可以交给学生`, t.created_by_role === 'ADMIN' ? '/a/pickup' : '/t/handout')],
+              notifyStmt(db, t.created_by, 'ready', `${itemLabel(t)} 做好了，可以交给学生`, t.created_by_role === 'TEACHER' ? '/t/handout' : '/a/pickup')],
           });
           break;
         } catch (e) { if (!/pickup_code|UNIQUE/.test(String((e as any)?.message))) throw e; }

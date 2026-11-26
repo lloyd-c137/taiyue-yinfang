@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { GrantReq, AccountCreateReq, AccountPatchReq } from '@taiyue/shared';
 import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, unprocessable, conflict, auditStmt, notifyStmt, getSettings, storeDate, storeTz, isGuardFailure } from '../lib/core';
 import { presentTask } from '../services/tasks';
-import { requireAuth, requireRole, teacherStudentSubquery, teacherStudentIds, assertCanActOnStudent, revokeUserSessions, closeRealtimeSessions } from '../lib/auth';
+import { requireAuth, requireRole, isAdminRole, teacherStudentSubquery, teacherStudentIds, assertCanActOnStudent, revokeUserSessions, closeRealtimeSessions } from '../lib/auth';
 import { hashPassword, tempPassword } from '../lib/crypto';
 import { pinyinInitials } from '../lib/pinyin';
 import { ledgerStmts, reversiblePointLedger, runBatch } from '../services/ledger';
@@ -34,7 +34,7 @@ people.get('/students', requireRole('TEACHER', 'ADMIN'), async (c) => {
 
 people.get('/classes', requireRole('TEACHER', 'ADMIN'), async (c) => {
   const a = c.get('actor');
-  const rows = await listStoreClasses(c.env.DB, a.storeId, a.id, a.role === 'ADMIN');
+  const rows = await listStoreClasses(c.env.DB, a.storeId, a.id, isAdminRole(a.role));
   return c.json({ items: rows });
 });
 
@@ -113,7 +113,7 @@ type LedgerRow = { id: string; user_id: string; kind: string; amount: number; re
 /** 这条登分现在还能不能由 actor 撤回（只看权限与时间，余额够不够由账本约束保证） */
 function undoBlock(a: Actor, l: LedgerRow, today: string, tz: string): string | null {
   if (!['GRANT', 'DEDUCT'].includes(l.kind)) return '只有登分记录可以撤回';
-  if (a.role === 'ADMIN') return null;
+  if (isAdminRole(a.role)) return null;
   if (l.actor_id !== a.id) return '只能撤回你自己登的分';
   if (storeDate(tz, new Date(l.created_at)).iso !== today) return '只能撤回今天登的分，更早的请找管理员';
   return null;

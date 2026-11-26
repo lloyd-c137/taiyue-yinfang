@@ -70,10 +70,13 @@ export function requireAuth(opts: { allowMustChange?: boolean } = {}): Middlewar
 
 export function requireRole(...roles: Role[]): MiddlewareHandler<{ Bindings: Env; Variables: { actor: Actor; requestId: string } }> {
   return async (c, next) => {
-    if (!roles.includes(c.get('actor').role)) throw forbidden();
+    if (!roleCanAccess(c.get('actor').role, roles)) throw forbidden();
     await next();
   };
 }
+
+export const isAdminRole = (role: Role) => role === 'ADMIN' || role === 'TECH';
+export const roleCanAccess = (actorRole: Role, allowed: Role[]) => allowed.includes(actorRole) || (allowed.includes('ADMIN') && actorRole === 'TECH');
 
 /** 老师可见的学生 = 任课班级的学生 */
 export const teacherStudentSubquery = `SELECT DISTINCT student.id AS user_id FROM class_members t
@@ -90,7 +93,7 @@ export async function teacherStudentIds(db: D1Database, teacherId: string): Prom
 
 /** 统一的「能不能看/操作这个学生的数据」 */
 export async function assertCanActOnStudent(db: D1Database, actor: Actor, studentId: string) {
-  if (actor.role === 'ADMIN') {
+  if (isAdminRole(actor.role)) {
     const u = await one(db, "SELECT id FROM users WHERE id=? AND role='STUDENT' AND store_id=?", studentId, actor.storeId);
     if (!u) throw forbidden('找不到这个学生');
     return;

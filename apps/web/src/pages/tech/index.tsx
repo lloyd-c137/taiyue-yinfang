@@ -1,4 +1,4 @@
-// 技术员后台：平台开发者用来接订单（手动打印）和调试。打印、打印机、网关相关的内容只出现在这里。
+// 技术员后台：平台开发者可以接订单和管理设备，并通过同一导航进入管理员工作台。
 import { ReactNode, useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,6 +30,7 @@ export function TechShell({ children }: { children: ReactNode }) {
           <NavLink key={to} to={to} end={to === '/tech'} className={({ isActive }) => `nav${isActive ? ' on' : ''}`} style={{ fontSize: 17, height: 54 }}>
             <Icon n={icon} s={26} />{label}{badge ? <span className={`pill ${counts.problem ? 'p-red' : 'p-gold'}`} style={{ marginLeft: 'auto' }}>{badge}</span> : null}
           </NavLink>))}
+        <NavLink to="/a" className={({ isActive }) => `nav${isActive ? ' on' : ''}`} style={{ fontSize: 17, height: 54 }}><Icon n="home" s={26} />管理员工作台</NavLink>
         <button className="nav" style={{ marginTop: 'auto', fontSize: 15, height: 46, color: '#6E6E6E', background: 'none', border: 0, cursor: 'pointer', fontFamily: 'inherit', fontWeight: 800 }} onClick={async () => { await ob.reset(); nav('/tech'); }}><Icon n="eye" s={22} />再看一遍新手教程</button>
         <div className="row" style={{ marginTop: 8, padding: '12px 8px 0', borderTop: '2px solid #F1EEE9' }}>
           <Avatar name={me.displayName} s={36} /><NavLink to="/tech/me" style={{ fontSize: 15, flex: 1, fontWeight: 800, color: '#3C3C3C', textDecoration: 'none' }}>{me.displayName}</NavLink>

@@ -1,6 +1,6 @@
 // 太悦印坊 · 领域常量与状态机（前后端共用，唯一来源）
 
-/** TECH：平台开发者 / 技术员，只用「技术员后台」接订单、调试；不归门店管理员管 */
+/** TECH：平台开发者 / 技术员，拥有门店管理员权限并可访问技术员后台 */
 export const ROLES = ['STUDENT', 'TEACHER', 'ADMIN', 'TECH'] as const;
 export type Role = (typeof ROLES)[number];
 

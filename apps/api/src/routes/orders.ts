@@ -97,7 +97,7 @@ orders.post('/orders/:id/finish', async (c) => {
     try {
       await transition(db, t, 'finish', { type: 'USER', id: a.id }, {
         set: { finished_at: now(), progress: 100, remaining_min: 0, pickup_code: pickupCode() }, note: `${a.displayName}：打好了，可以交给学生`,
-        extra: [notifyStmt(db, t.created_by, 'ready', `${itemLabel(t)} 做好了，可以交给学生`, t.created_by_role === 'ADMIN' ? '/a/pickup' : '/t/handout'), auditStmt(db, a.id, 'order.finish', 'print_task', t.id)],
+        extra: [notifyStmt(db, t.created_by, 'ready', `${itemLabel(t)} 做好了，可以交给学生`, t.created_by_role === 'TEACHER' ? '/t/handout' : '/a/pickup'), auditStmt(db, a.id, 'order.finish', 'print_task', t.id)],
       });
       break;
     } catch (e) { if (!/pickup_code|UNIQUE/.test(String((e as any)?.message)) || i === 4) throw e; }

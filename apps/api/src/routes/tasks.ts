@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { TaskCreateReq, CancelReq, IssueReq, PickupConfirmReq, ISSUE_TYPES } from '@taiyue/shared';
 import { Env, Actor, one, all, stmt, now, id, bad, forbidden, unprocessable, auditStmt, getSettings } from '../lib/core';
-import { requireAuth, requireRole, teacherStudentIds, assertCanActOnStudent } from '../lib/auth';
+import { requireAuth, requireRole, isAdminRole, teacherStudentIds, assertCanActOnStudent } from '../lib/auth';
 import { buildTaskListQuery, createTask, loadTask, presentTask, cancelTask, transition, techNotifyStmts, TaskRow } from '../services/tasks';
 import { invalidate, kick } from '../lib/hub';
 
@@ -11,7 +11,7 @@ export const tasks = new Hono<H>();
 tasks.use('*', requireAuth(), requireRole('TEACHER', 'ADMIN'));
 
 async function canSeeTask(db: D1Database, a: Actor, t: TaskRow) {
-  if (a.role === 'ADMIN') return;
+  if (isAdminRole(a.role)) return;
   if (!(await teacherStudentIds(db, a.id)).has(t.student_id)) throw forbidden('只能看你班上学生的兑换');
 }
 

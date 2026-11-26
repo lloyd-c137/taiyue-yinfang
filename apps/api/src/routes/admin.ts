@@ -98,7 +98,7 @@ admin.get('/dispatch', async (c) => {
       if (s) suggestion = { printerId: s.printer.id, printerName: s.printer.name, ok: s.checks.every((x) => x.ok), problem: s.checks.find((x) => !x.ok) ?? null };
     }
     const issues = tab === 'problem' ? await all(db, "SELECT i.id, i.type, i.description, u.display_name AS reporter, i.created_at AS createdAt FROM issues i JOIN users u ON u.id=i.reporter_id AND u.store_id=? WHERE i.task_id=? AND i.status='OPEN'", t.store_id, t.id) : [];
-    items.push(presentTask(t, 'ADMIN', { studentName: t.student_name, suggestion, issues, failureText: t.failure_code ? humanFailure(t.failure_code) : null, adminStatus: ADMIN_STATUS_LABEL[t.status] }));
+    items.push(presentTask(t, a.role, { studentName: t.student_name, suggestion, issues, failureText: t.failure_code ? humanFailure(t.failure_code) : null, adminStatus: ADMIN_STATUS_LABEL[t.status] }));
   }
   const counts = await one<any>(db, `SELECT SUM(status IN ('QUEUED','PREPARING','READY')) AS ready, SUM(status IN ('STARTING','PRINTING','PAUSED')) AS printing,
      SUM(status='EXCEPTION' OR (cancel_requested_at IS NOT NULL AND status IN ('STARTING','PRINTING','PAUSED')) OR id IN (SELECT task_id FROM issues WHERE status='OPEN')) AS problem,
@@ -350,7 +350,7 @@ admin.get('/reports/export', async (c) => {
 
 // 门店管理员只看门店自己的操作；打印机、网关、订单处理、技术员账号这些只给技术员看
 admin.get('/audit', async (c) => {
-  const store = c.get('actor').role === 'ADMIN'
+  const store = c.get('actor').role !== 'TECH'
     ? ` WHERE a.entity_type NOT IN ('printer','gateway') AND a.action NOT LIKE 'order.%' AND a.action NOT LIKE 'tech.%' AND a.action NOT LIKE 'dispatch%' AND a.action NOT IN ('task.priority','task.reprepare','task.cancel_request.stop','task.cancel_request.continue','setup.tech')
        AND COALESCE(u.role,'') <> 'TECH'` : '';
   return c.json({ items: await all(c.env.DB, `SELECT a.action, a.entity_type AS entityType, a.entity_id AS entityId, a.detail_json AS detail, a.created_at AS createdAt, u.display_name AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id${store} ORDER BY a.created_at DESC LIMIT 200`) });
