@@ -8,7 +8,9 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 
 ## Git
 
-- Branch: `integration/unified-platform` from fetched `origin/main` `042ea912da5eea53c000559263a12d3b9a04a5fe`.
+- Branch: `integration/unified-platform`, based on fetched `origin/main` `042ea912da5eea53c000559263a12d3b9a04a5fe`.
+- Latest integration commit: `2a82c62` (`test: rehearse guarded legacy schema replay`).
+- Draft PR: [#15](https://github.com/lloyd-c137/taiyue-yinfang/pull/15), open against `main`.
 - Worktree: `/private/tmp/taiyue-integration`.
 - Original dirty worktree, `taiyue-v2` artifact worktree, and model-hub worktree preserved.
 
@@ -33,7 +35,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 ## Not done
 
 - No bridge migration, account conversion, browser login, full suite, local slicer verification, or real-device test.
-- No D1 write or Worker switch in this task. Integration commit, push, and Draft PR are still pending.
+- No D1 write or Worker switch in this task. Draft PR is open; migration ledger/D1 execution, authenticated browser roles, account conversion, and local slicing remain incomplete.
 
 ## Next actions
 
@@ -41,4 +43,4 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 2. Implement and test an explicit compatibility bridge and account conversion policy without shared D1 writes.
 3. Finish the capability matrix, including why local slicing is not yet exposed.
 4. Run the full main test/typecheck/build/i18n and migration suite, then browser/scope checks.
-5. Prepare runbook and Draft PR; stop before online data migration or production cutover.
+5. Extend the runbook with the D1 ledger execution procedure and recovery rehearsal, then update Draft PR #15; stop before online data migration or production cutover.
