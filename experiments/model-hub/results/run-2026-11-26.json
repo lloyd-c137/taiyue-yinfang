@@ -1,0 +1,30 @@
+{
+  "experimentDate": "2026-11-26",
+  "timezone": "Asia/Singapore",
+  "repositoryBase": "1d94a29",
+  "branch": "research/model-hub-feasibility",
+  "networkAccess": {
+    "makerworldCnRobotsTxt": {"status": 200, "bytes": 278, "observation": "Disallow: /policies"},
+    "makerworldGlobalTerms": {"status": 403},
+    "makerworldCnTerms": {"status": 403},
+    "makerworldMetadataCalls": 0,
+    "makerworldFileDownloads": 0,
+    "thirdPartyApiCalls": 0,
+    "proxyOrChallengeBypass": false
+  },
+  "catalog": {"rows": 491, "uniqueIds": 491, "duplicateIds": 0, "committedModelFiles": 0, "licenseEvidenceRows": 0},
+  "localAdapter": {"metadataNormalized": 491, "uniqueNormalized": 491, "errors": 0, "testsPassed": 5},
+  "syntheticPipeline": {
+    "source": "synthetic 30x30x20 mm cube",
+    "inputWatertight": true,
+    "adapter": "qd18-v1",
+    "resultExtentsMm": [30.0, 30.0, 27.8],
+    "resultWatertight": true,
+    "estimatedGrams": 11.7,
+    "estimatedSeconds": 2868,
+    "realModelData": false,
+    "slicingExecuted": false,
+    "printerCommandSent": false
+  },
+  "limitations": ["Terms page inaccessible", "No permission or API credentials", "No authorized creator files", "No production database or private R2 audit"]
+}

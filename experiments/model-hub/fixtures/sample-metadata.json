@@ -1,0 +1,7 @@
+{
+  "items": [
+    {"source": "synthetic", "id": "fixture-cube-001", "title": "Synthetic cube fixture", "author": "Taiyue test fixture", "sourceUrl": null, "license": null},
+    {"source": "synthetic", "id": "fixture-cube-001", "title": "Duplicate fixture record", "sourceUrl": null},
+    {"source": "synthetic", "id": "fixture-3mf-002", "title": "Synthetic 3MF container fixture", "sourceUrl": null}
+  ]
+}
