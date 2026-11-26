@@ -6,6 +6,8 @@ import { onboardingEvidenceIds } from '../src/routes/onboarding';
 
 const readWebPages = (paths: string[]) => paths.map((path) => readFileSync(resolve(process.cwd(), '../web/src/pages', path), 'utf8')).join('\n');
 const pageTargets = (source: string) => new Set([...source.matchAll(/\b(?:data-)?tour="([a-z][a-z-]+)"/g)].map(([, target]) => target));
+const adminIndex = readWebPages(['admin/index.tsx']);
+const peoplePage = adminIndex.slice(adminIndex.indexOf('function People()'), adminIndex.indexOf('function AddPerson('));
 const teacherTargets = pageTargets(readWebPages(['teacher/index.tsx']));
 const adminTargets = pageTargets(readWebPages([
   'admin/index.tsx',
@@ -36,6 +38,12 @@ describe('role-specific onboarding catalog', () => {
   it('maps every teacher and administrator step to a rendered page anchor', () => {
     expect(TEACHER_GUIDE.filter((step) => !teacherTargets.has(step.target ?? '')).map((step) => step.id)).toEqual([]);
     expect(ADMIN_GUIDE.filter((step) => !adminTargets.has(step.target ?? '')).map((step) => step.id)).toEqual([]);
+  });
+
+  it('keeps the account-creation spotlight on the always-visible people toolbar', () => {
+    expect(peoplePage).toContain('从表格导入学生');
+    expect(peoplePage).toContain('加一个人');
+    expect(pageTargets(peoplePage).has('admin-people')).toBe(true);
   });
 
   it('keeps operational verification distinct from content review', () => {

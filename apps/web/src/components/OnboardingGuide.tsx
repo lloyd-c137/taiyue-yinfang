@@ -50,7 +50,8 @@ export function OnboardingGuide({ me }: { me: Me }) {
       const rect = element.getBoundingClientRect();
       if (!rect.width || !rect.height) { setSpotlight(null); return; }
       const bubbleWidth = Math.min(340, window.innerWidth - 24);
-      const bubbleTop = rect.bottom + 12 + 170 < window.innerHeight ? rect.bottom + 12 : Math.max(12, rect.top - 182);
+      const bubbleHeight = bubble.current?.getBoundingClientRect().height ?? 170;
+      const bubbleTop = rect.bottom + 12 + bubbleHeight < window.innerHeight ? rect.bottom + 12 : Math.max(12, rect.top - bubbleHeight - 12);
       const nextSpotlight = { top: rect.top, left: rect.left, width: rect.width, height: rect.height, bubbleTop,
         bubbleLeft: Math.max(12, Math.min(rect.left, window.innerWidth - bubbleWidth - 12)) };
       setSpotlight((previous) => previous && Object.keys(nextSpotlight).every((key) => previous[key as keyof typeof previous] === nextSpotlight[key as keyof typeof nextSpotlight]) ? previous : nextSpotlight);

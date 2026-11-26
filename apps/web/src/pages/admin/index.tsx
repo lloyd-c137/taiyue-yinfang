@@ -797,7 +797,7 @@ function People() {
   const roleName: Record<string, [string, string]> = { STUDENT: ['p-sky', '学生'], TEACHER: ['p-wis', '老师'], ADMIN: ['p-red', '管理员'] };
   return (
     <>
-      <div className="row" style={{ flexWrap: 'wrap' }}>
+      <div className="row" data-tour="admin-people" style={{ flexWrap: 'wrap' }}>
         <div style={{ position: 'relative', flex: 1, minWidth: 260 }}><label htmlFor="aq" className="sr">找人</label><input id="aq" className="input" placeholder="输入名字或学号找人" value={q} onChange={(e) => setQ(e.target.value)} style={{ paddingLeft: 48, background: '#fff' }} /><span style={{ position: 'absolute', left: 14, top: 14, color: '#6E6E6E' }}><Icon n="search" /></span></div>
         {(practice ? [['', '全部'], ['STUDENT', '学生'], ['TEACHER', '老师'], ['DISABLED', '已停用']] : [['', '全部'], ['STUDENT', '学生'], ['TEACHER', '老师'], ['ADMIN', '管理员'], ['DISABLED', '已停用']]).map(([k, l]) => <button key={k} className={`chip${role === k ? ' on' : ''}`} onClick={() => setRole(k)}>{l}</button>)}
         <button className="btn btn-w btn-sm" onClick={() => setImp(true)}><Icon n="upload" />{practice ? '练习导入学生' : '从表格导入学生'}</button><button className="btn btn-g btn-sm" onClick={() => setAdd(true)}><Icon n="plus" w={3} />{practice ? '加练习成员' : '加一个人'}</button>
@@ -871,7 +871,7 @@ function EditPerson({ u, classes, onClose, onDone, onReset, practice = false }: 
       {role !== 'ADMIN' && <div className="col" style={{ gap: 8 }}><span className="lbl">班级</span><ClassPicker classes={classes} value={cls} onChange={setCls} /></div>}
       {err && <p className="err">{err}</p>}
       <button className="btn btn-g" disabled={save.isPending} onClick={() => save.mutate({ role: role !== u.role ? role : undefined, classIds: cls })}>保存</button>
-      <div className="row" data-tour="admin-people" style={{ flexWrap: 'wrap' }}>
+      <div className="row" style={{ flexWrap: 'wrap' }}>
         {!practice && u.role !== 'STUDENT' && role !== 'STUDENT' && <button className="btn btn-w btn-sm" onClick={() => reset.mutate()}>{u.role === 'STUDENT' ? '设一个登录密码' : '重置密码'}</button>}
         {u.role === 'STUDENT' && role !== 'STUDENT' && <span className="note">改成老师后保存，再回来点「重置密码」拿登录密码</span>}
         {u.status === 'ACTIVE' ? <button className="btn btn-wr btn-sm" onClick={() => save.mutate({ status: 'DISABLED' })}>停用</button> : <button className="btn btn-b btn-sm" onClick={() => save.mutate({ status: 'ACTIVE' })}>恢复</button>}
