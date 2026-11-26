@@ -73,7 +73,7 @@ export function HandleImg({ coverKey, title, size }: { coverKey?: string | null;
 }
 
 const F_CLASS: Record<FriendlyStatus, [string, string]> = {
-  wait: ['p-amber', 'hour'], queue: ['p-sky', 'list'], print: ['p-skyx', 'printer'], ready: ['p-bam', 'gift'], gone: ['p-gray', 'check'], oops: ['p-red', 'alert'], cancelled: ['p-gray', 'x'],
+  wait: ['p-amber', 'hour'], queue: ['p-sky', 'list'], print: ['p-skyx', 'cube'], ready: ['p-bam', 'gift'], gone: ['p-gray', 'check'], oops: ['p-red', 'alert'], cancelled: ['p-gray', 'x'],
 };
 export function FriendlyPill({ f }: { f: FriendlyStatus }) {
   const [c, i] = F_CLASS[f];
@@ -116,7 +116,7 @@ export function Tabbar({ items }: { items: { to: string; icon: string; label: st
   return (
     <nav className="tabbar" aria-label="主导航">
       {items.map((t) => (
-        <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => `tab${isActive ? ' on' : ''}`} style={{ minWidth: 76, fontSize: 14 }}>
+        <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => `tab${isActive ? ' on' : ''}`} style={{ minWidth: items.length > 4 ? 60 : 76, fontSize: 14 }}>
           <Icon n={t.icon} s={28} />{t.label}
         </NavLink>
       ))}
@@ -135,7 +135,7 @@ export function Swatches({ value, onChange, ids, label }: { value: string; onCha
   return (
     <div className="col" style={{ gap: 8 }} role="radiogroup" aria-label={label}>
       <span className="lbl">{label}</span>
-      <div className="spread" style={{ padding: '0 4px', flexWrap: 'wrap', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(72px, 1fr))', gap: 8, justifyItems: 'center' }}>
         {list.map((c) => (
           <button key={c.id} role="radio" aria-checked={value === c.id} className={`swatch${value === c.id ? ' on' : ''}`} onClick={() => onChange(c.id)}>
             <span style={{ background: c.hex, border: c.id === 'white' ? '2px solid #E6E3DE' : undefined }} />{c.name}

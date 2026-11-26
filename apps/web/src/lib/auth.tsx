@@ -4,9 +4,10 @@ import { api, setApiActorRole } from './api';
 import { OnboardingRole } from '@taiyue/shared';
 
 export interface Me {
-  id: string; login: string; role: 'STUDENT' | 'TEACHER' | 'ADMIN'; displayName: string; mustChangePassword: boolean;
-  preferredLocale: 'zh-CN' | 'en-US';
+  id: string; login: string; role: 'STUDENT' | 'TEACHER' | 'ADMIN' | 'TECH'; displayName: string; mustChangePassword: boolean; mfa: 'verify' | 'setup' | null;
   classes: { id: string; name: string; role: string }[]; wallet: { balance: number; held: number; available: number } | null; unread: number;
+  /** 看过的新手教程：key → 时间 */
+  onboarding?: Record<string, string>;
 }
 
 const Ctx = createContext<{ me: Me | null; loading: boolean; refresh: () => void }>({ me: null, loading: true, refresh: () => {} });

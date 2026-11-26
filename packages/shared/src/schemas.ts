@@ -75,7 +75,17 @@ export const ModelPatchReq = z.object({
   points: z.number().int().min(1).max(5000).nullable().optional(),
   licenseNote: z.string().trim().min(1).max(100).optional(),
 });
+export const BulkPriceReq = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(1000),
+  mode: z.enum(['set', 'percent', 'rule']),
+  value: z.number().finite().default(0),
+  commit: z.boolean().optional(),
+}).superRefine((b, ctx) => {
+  if (b.mode === 'set' && (!Number.isInteger(b.value) || b.value < 1 || b.value > 5000)) ctx.addIssue({ code: 'custom', message: '积分要是 1 到 5000 的整数', path: ['value'] });
+  if (b.mode === 'percent' && (b.value < -90 || b.value > 500)) ctx.addIssue({ code: 'custom', message: '涨跌幅度要在 -90% 到 +500% 之间', path: ['value'] });
+});
 export const SettingsReq = z.object({
+  printMode: z.enum(['MANUAL', 'AUTO']).optional(),
   reviewMode: z.enum(['NONE', 'ALL', 'THRESHOLD']).optional(),
   reviewThresholdPoints: z.number().int().min(0).max(100000).optional(),
   teacherDailyGrantLimit: z.number().int().min(0).max(100000).optional(),

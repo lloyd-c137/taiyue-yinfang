@@ -1,3 +1,4 @@
+import { displayTitle } from '@taiyue/shared';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 
@@ -26,7 +27,4 @@ export const useFonts = (scope = 'live') => useQuery({ queryKey: scope === 'live
 export function pickFont(fonts: Font[] | undefined, tag: string) { return fonts?.find((f) => f.styleTag === tag) ?? fonts?.[0]; }
 
 /** 名称里去掉「（无需AMS）」「| 分件」这类打印说明，老师和孩子看着更清楚 */
-export function shortTitle(t: string) {
-  const s = t.split(/[|｜]/)[0].replace(/[（(【\[][^）)】\]]*[）)】\]]/g, '').replace(/\s*[-—–]\s.*$/, '').trim();
-  return s || t;
-}
+export const shortTitle = displayTitle;

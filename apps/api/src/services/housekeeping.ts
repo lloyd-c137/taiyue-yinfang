@@ -1,6 +1,6 @@
 // Cron 巡检：超时、离线、对账（docs/05 §4、docs/11 §4）
 import { Env, all, stmt, now, getSettings, auditStmt } from '../lib/core';
-import { transition, adminNotifyStmts, TaskRow } from './tasks';
+import { transition, adminNotifyStmts, techNotifyStmts, TaskRow } from './tasks';
 import { kick, invalidate } from '../lib/hub';
 
 export async function everyMinute(env: Env) {
@@ -16,7 +16,7 @@ export async function everyMinute(env: Env) {
         set: { failure_code: 'START_TIMEOUT', failure_detail: `发出开始指令 ${s.startTimeoutSeconds} 秒后没有收到运行回报` }, note: '打印机没有回应（需要到打印机前确认）',
         extra: [stmt(db, "UPDATE printers SET status='ERROR', needs_bed_clear=1, current_task_id=NULL, updated_at=? WHERE id=?", now(), t.printer_id),
           stmt(db, "UPDATE gateway_commands SET status='EXPIRED' WHERE task_id=? AND type='printer.start' AND status IN ('PENDING','SENT','ACKED')", t.id),
-          ...(await adminNotifyStmts(db, storeId, `${t.task_no} 开始打印没有回应，请到打印机前看一下`, '/a/print?tab=problem'))],
+          ...(await techNotifyStmts(db, storeId, `${t.task_no} 开始打印没有回应，请到打印机前看一下`, '/a/print?tab=problem'))],
       });
       changed = true;
     } catch { /* 已被网关事件推进 */ }

@@ -52,7 +52,7 @@ analytics.post('/events', requireRole('TEACHER', 'ADMIN'), async (c) => {
   return c.json({ ok: true, n: b.events.length });
 });
 
-analytics.use('/admin/*', requireRole('ADMIN'));
+analytics.use('/admin/analytics/*', requireRole('ADMIN'));
 
 // Authoritative V2 attendance and package-consumption metrics; legacy point-derived sessions stay separate.
 analytics.get('/admin/analytics/lessons', async (c) => {

@@ -6,7 +6,7 @@ import { randomToken, sha256Hex } from './crypto';
 import { hubCall } from './hub';
 
 export const COOKIE = '__Host-ty_sid';
-const IDLE_MS: Record<Role, number> = { STUDENT: 7 * 86400_000, TEACHER: 7 * 86400_000, ADMIN: 8 * 3600_000 };
+const IDLE_MS: Record<Role, number> = { STUDENT: 7 * 86400_000, TEACHER: 7 * 86400_000, ADMIN: 8 * 3600_000, TECH: 8 * 3600_000 };
 const ABS_MS = 30 * 86400_000;
 
 export async function createSession(c: AppCtx, userId: string) {

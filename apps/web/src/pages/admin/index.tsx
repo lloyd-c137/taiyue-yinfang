@@ -6,21 +6,16 @@ import { api, ApiErr, fileUrl, inPracticeMode } from '../../lib/api';
 import { useMe, logout } from '../../lib/auth';
 import { AdminPill, Avatar, Coin, Empty, Feedback, HandleImg, Icon, Loading, Mascot, Modal, Toast, timeAgo } from '../../components/ui';
 import { itemName } from '../shared/TaskDetail';
-import { Model } from '../shared/catalog';
+import { Model, shortTitle } from '../shared/catalog';
+import { StudentProfile, KIND_LABEL, cleanReason } from '../shared/StudentProfile';
+import { Coach, SlideArt, Welcome, useOnboarding } from '../../components/onboarding';
 
+// 门店管理员后台：不出现任何打印、打印机、订单处理的内容（那些在技术员后台）
 const NAV = [
-  { to: '/a', icon: 'home', label: '今天', end: true, badge: 'today' }, { to: '/a/data', icon: 'chart', label: '数据中心' },
-  { to: '/a/print', icon: 'printer', label: '打印', badge: 'problems' },
-  { to: '/a/pickup', icon: 'gift', label: '发成品' }, { to: '/a/points', icon: 'coins', label: '积分' },
-  { to: '/a/courses', icon: 'book', label: '报名与课包' },
-  { to: '/a/schedule', icon: 'calendar', label: '班级与排课' },
-  { to: '/a/followups', icon: 'alert', label: '学生跟进' },
-  { to: '/a/experiments', icon: 'chart', label: '产品实验' },
-  { to: '/a/help', icon: 'book', label: '学习中心' },
-  { to: '/a/catalog', icon: 'cube', label: '模型和价格' }, { to: '/a/printers', icon: 'wrench', label: '打印机' }, { to: '/a/accounts', icon: 'users', label: '账号和设置' },
+  { to: '/a', icon: 'home', label: '今天', end: true }, { to: '/a/pickup', icon: 'gift', label: '发成品' }, { to: '/a/students', icon: 'user', label: '学生' },
+  { to: '/a/points', icon: 'coins', label: '积分' }, { to: '/a/catalog', icon: 'cube', label: '模型和价格' }, { to: '/a/data', icon: 'chart', label: '数据' }, { to: '/a/accounts', icon: 'users', label: '账号和设置' },
 ];
-
-const useToday = (enabled = true) => useQuery({ queryKey: ['today'], queryFn: () => api<any>('/admin/today'), refetchInterval: 30_000, enabled });
+const useToday = () => useQuery({ queryKey: ['today'], queryFn: () => api<any>('/admin/today'), refetchInterval: 30_000 });
 
 export function AdminShell({ children, practice = false }: { children: ReactNode; practice?: boolean }) {
   const me = useMe();
@@ -32,24 +27,29 @@ export function AdminShell({ children, practice = false }: { children: ReactNode
         <div className="row" style={{ padding: '4px 8px 18px', gap: 10 }}><Mascot s={40} /><b style={{ fontSize: 20, fontWeight: 900, color: '#D23B32' }}>太悦印坊</b></div>
         {NAV.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav${isActive ? ' on' : ''}`} style={{ fontSize: 17, height: 54 }}>
-            <Icon n={n.icon} s={26} />{n.label}{n.badge === 'problems' && t.data?.todo.problems ? <span className="pill p-red" style={{ marginLeft: 'auto' }}>{t.data.todo.problems}</span> : null}
+            <Icon n={n.icon} s={26} />{n.label}{n.to === '/a/pickup' && t.data?.todo.pickup ? <span className="pill p-bam" style={{ marginLeft: 'auto' }}>{t.data.todo.pickup}</span> : null}
           </NavLink>
         ))}
-        <div className="row" style={{ padding: '8px 8px 0' }}>
+        <ReplayTutorial />
+        <div className="row" style={{ marginTop: 8, padding: '12px 8px 0', borderTop: '2px solid #F1EEE9' }}>
           <Avatar name={me.displayName} s={36} /><b style={{ fontSize: 15, flex: 1 }}>{me.displayName}</b>
           <button className="iconbtn" aria-label="退出登录" onClick={logout}><Icon n="logout" s={22} /></button>
         </div>
       </aside>
       <div className="adminmain">
-        {t.data && !t.data.gatewayOnline && <div className="card row" style={{ padding: '12px 16px', background: '#FDE3E1', borderColor: '#F4B9B4', color: '#B42A22' }}><Icon n="wifi" /><b>门店网关没连上：打印暂时发不出去，其他功能正常。检查店里那台小电脑的电源和网线。</b></div>}
         {children}
       </div>
     </div>
   );
 }
 
-const Head = ({ title, sub, actions, tour }: { title: string; sub?: string; actions?: ReactNode; tour?: string }) => (
-  <div className="spread" data-tour={tour} style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><div className="col" style={{ gap: 6 }}><h1 style={{ fontSize: 32, fontWeight: 900 }}>{title}</h1>{sub && <span className="note">{sub}</span>}</div><div className="row" style={{ flexWrap: 'wrap' }}>{actions}</div></div>
+function ReplayTutorial() {
+  const ob = useOnboarding(); const nav = useNavigate();
+  return <button className="nav" style={{ marginTop: 'auto', fontSize: 15, height: 46, color: '#6E6E6E', background: 'none', border: 0, cursor: 'pointer', fontFamily: 'inherit', fontWeight: 800 }} onClick={async () => { await ob.reset(); nav('/a'); }}><Icon n="eye" s={22} />再看一遍新手教程</button>;
+}
+
+const Head = ({ title, sub, actions }: { title: string; sub?: string; actions?: ReactNode }) => (
+  <div className="spread" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><div className="col" style={{ gap: 6 }}><h1 style={{ fontSize: 32, fontWeight: 900 }}>{title}</h1>{sub && <span className="note">{sub}</span>}</div><div className="row" style={{ flexWrap: 'wrap' }}>{actions}</div></div>
 );
 const Tabs = ({ names, value, onChange }: { names: [string, string][]; value: string; onChange: (v: string) => void }) => (
   <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} role="tablist">{names.map(([k, l]) => <button key={k} role="tab" aria-selected={value === k} className={`chip${value === k ? ' on' : ''}`} style={{ height: 44, fontSize: 16 }} onClick={() => onChange(k)}>{l}</button>)}</div>
@@ -59,20 +59,27 @@ const Tabs = ({ names, value, onChange }: { names: [string, string][]; value: st
 export function Today() {
   const nav = useNavigate();
   const t = useToday();
+  const me = useMe();
+  const setup = useQuery({ queryKey: ['setup'], queryFn: () => api<{ steps: { id: string; done: boolean; count: number }[]; done: number; total: number }>('/admin/setup') });
   if (!t.data) return <Loading />;
   const d = t.data;
   const rows: [number, string, string, string, string, string, string][] = [
-    [d.todo.ready, '个打印等着开始', '去开始', 'btn-g', '#E0F2FD', '#0B66A0', '/a/print'],
-    [d.todo.problems, '个打印出了问题', '去处理', 'btn-r', '#FDE3E1', '#B42A22', '/a/print?tab=problem'],
-    [d.todo.bedClear, '台打印机等着清理平台', '去清理', 'btn-b', '#FFF0D5', '#9A5200', '/a/printers'],
-    [d.todo.pickup, '件成品等着交给学生', '去发放', 'btn-b', '#E3F6DC', '#2B6E1C', '/a/pickup'],
+    [d.todo.pickup, '件做好了，等着交给学生', '去发放', 'btn-g', '#E3F6DC', '#2B6E1C', '/a/pickup'],
     [d.todo.needFile ?? 0, '个模型还缺文件（补上才能兑换）', '去补', 'btn-w', '#FFF6D6', '#8A5D00', '/a/catalog?tab=models'],
     [d.todo.absent ?? 0, `个学生超过 ${d.todo.absentDays ?? 14} 天没来上课`, '去看', 'btn-w', '#FDE3E1', '#B42A22', '/a/data?tab=classes&view=absent'],
   ];
   const todo = rows.filter((r) => r[0] > 0);
+  const setupLeft = setup.data ? setup.data.total - setup.data.done : 0;
   return (
     <>
-      <Head title="今天" tour="admin-workbench" sub={new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })} />
+      <Welcome id="a-welcome" finish={{ primary: setupLeft ? '先把开店清单做完' : '开始用' }} slides={[
+        { art: <SlideArt bg="#fff" fg="#D23B32" />, title: `欢迎，${me.displayName}！`, text: <>每天从「今天」开始：<br />要你处理的事都列在最上面，点按钮就去办。</> },
+        { art: <SlideArt icon="cube" bg="#E0F2FD" fg="#1A8FD6" />, title: '老师兑换，平台来做', text: <>老师帮学生兑换后，积分马上扣，<br />作品由平台的技术员做好，不用你操心。</> },
+        { art: <SlideArt icon="gift" bg="#FFF0D5" fg="#C77A0E" />, title: '做好了就发', text: <>做好的会出现在「发成品」，<br />学生来了，点他的名字当面交给他。</> },
+        { art: <SlideArt icon="coins" bg="#E3F6DC" fg="#3E9F2B" />, title: '查学生、改积分、改价格', text: <>「学生」看每个人的分和记录；「积分」能撤回点错的；<br />「模型和价格 → 把手积分」直接改每个把手要多少分。</> },
+      ]} />
+      {setup.data && <SetupChecklist s={setup.data} />}
+      <Head title="今天" sub={new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })} />
       <h2 className="sec" style={{ fontSize: 22 }}>需要你处理</h2>
       {todo.length === 0 ? <div className="card row" style={{ padding: 20 }}><Mascot s={56} /><b className="big">都处理完了，休息一下吧</b></div> :
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(520px, 100%), 1fr))', gap: 16 }}>
@@ -80,11 +87,44 @@ export function Today() {
         </div>}
       <h2 className="sec" style={{ fontSize: 22, marginTop: 10 }}>今天的情况</h2>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: 16 }}>
-        <div className="card kpi"><span className="lbl">兑换了</span><b>{d.stats.created} 件</b></div><div className="card kpi"><span className="lbl">打好了</span><b>{d.stats.finished} 件</b></div>
-        <div className="card kpi"><span className="lbl">发出积分</span><b>{d.stats.granted} 分</b></div><div className="card kpi"><span className="lbl">打印机在用</span><b>{d.stats.printersBusy} / {d.stats.printersTotal} 台</b></div>
+        <div className="card kpi"><span className="lbl">兑换了</span><b>{d.stats.created} 件</b></div><div className="card kpi"><span className="lbl">做好了</span><b>{d.stats.finished} 件</b></div>
+        <div className="card kpi"><span className="lbl">发出积分</span><b>{d.stats.granted} 分</b></div><div className="card kpi"><span className="lbl">等着交给学生</span><b>{d.todo.pickup} 件</b></div>
       </div>
       <Link to="/a/data" className="link" style={{ alignSelf: 'flex-start' }}>看完整数据 <Icon n="chev" s={18} /></Link>
     </>
+  );
+}
+
+// ---- 开店清单：按真实数据打勾，每一步都能直接点过去做 ----
+const SETUP_META: Record<string, [string, string, string, string, string?]> = {
+  classes: ['users', '建一个班', '比如「周六篆刻班」。老师和学生都按班来管', '/a/accounts?tab=classes'],
+  teachers: ['user', '加老师，并分到班里', '老师用账号登录，第一次登录会让他自己改密码', '/a/accounts?tab=people'],
+  students: ['users', '加学生', '学生不用登录。可以从 Excel 复制名单，一次导入', '/a/accounts?tab=people'],
+  handles: ['cube', '让把手库至少有 1 个把手', '去 MakerWorld 下载模型 → 上传文件，检查通过会自动上架', '/a/catalog?tab=models'],
+  fonts: ['type', '上传刻印章用的字体', '没有字体也能兑换把手，只是不能刻印章底座', '/a/catalog?tab=fonts', '可以晚点做'],
+};
+function SetupChecklist({ s }: { s: { steps: { id: string; done: boolean; count: number }[]; done: number; total: number } }) {
+  const ob = useOnboarding(); const nav = useNavigate();
+  const [open, setOpen] = useState(false);
+  const all = s.done === s.total;
+  if (all && ob.seen('a-setup-done')) return null;
+  if (!all && ob.seen('a-setup-hide') && !open) return <button className="card row" style={{ padding: '12px 16px', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left' }} onClick={() => setOpen(true)}><Icon n="list" /><b style={{ flex: 1, fontSize: 16 }}>开店清单还差 {s.total - s.done} 步</b><span className="link">打开</span></button>;
+  const next = s.steps.find((x) => !x.done);
+  return (
+    <section className="card col" data-testid="setup" style={{ padding: '18px 22px', gap: 10, borderColor: all ? '#BFE6B2' : '#F3D98C', background: all ? '#F4FBF1' : '#FFFCF2' }}>
+      <div className="spread" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div className="col" style={{ gap: 2 }}><h2 style={{ fontSize: 22, fontWeight: 900 }}>{all ? '开店准备都做好了！' : `开店清单 · 还差 ${s.total - s.done} 步`}</h2>
+          <span className="note" style={{ fontSize: 15 }}>{all ? '老师现在就能登分、帮学生兑换了。' : '照着做完，老师就能登分、帮学生兑换。做完的会自动打勾。'}</span></div>
+        <button className="link" style={{ color: '#6E6E6E' }} onClick={() => { ob.mark(all ? 'a-setup-done' : 'a-setup-hide'); setOpen(false); }}>{all ? '收起，不再显示' : '先收起'}</button>
+      </div>
+      <div className="bar" style={{ height: 12 }} role="progressbar" aria-valuenow={s.done} aria-valuemax={s.total} aria-label="开店进度"><i style={{ width: `${(s.done / s.total) * 100}%`, background: '#58CC02' }} /></div>
+      {!all && <div className="col" style={{ gap: 0 }}>{s.steps.map((x, i) => { const [icon, title, hint, to, opt] = SETUP_META[x.id] ?? ['check', x.id, '', '/a']; const isNext = next?.id === x.id; return (
+        <div key={x.id} className="setup-row" style={{ opacity: x.done ? 0.6 : 1 }}>
+          <span style={{ width: 40, height: 40, borderRadius: 12, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', background: x.done ? '#58CC02' : isNext ? '#FFF0D5' : '#F1EEE9', color: x.done ? '#fff' : isNext ? '#C77A0E' : '#6E6E6E' }}>{x.done ? <Icon n="check" s={22} w={3.4} /> : <b style={{ fontSize: 17 }}>{i + 1}</b>}</span>
+          <div className="col" style={{ flex: 1, gap: 2 }}><b style={{ fontSize: 17, textDecoration: x.done ? 'line-through' : undefined }}><Icon n={icon} s={18} /> {title}{opt && !x.done ? <span className="pill p-gray" style={{ marginLeft: 8, fontSize: 12, height: 22 }}>{opt}</span> : null}</b><span className="note" style={{ fontSize: 14 }}>{x.done ? `已完成${x.count > 1 ? ` · ${x.count} 个` : ''}` : hint}</span></div>
+          {!x.done && <button className={`btn ${isNext ? 'btn-g' : 'btn-w'} btn-sm`} style={{ minWidth: 96 }} onClick={() => nav(to)}>去做</button>}
+        </div>); })}</div>}
+    </section>
   );
 }
 
@@ -110,12 +150,13 @@ const Kpis = ({ items }: { items: [string, string, string?][] }) => (
     {items.map(([a, b, c]) => <div key={a} className="card kpi"><span className="lbl">{a}</span><b>{b}</b>{c && <span className="note" style={{ fontSize: 13 }}>{c}</span>}</div>)}
   </div>
 );
-const rangeFrom = (r: string) => new Date(Date.now() - Number(r) * 86400_000).toISOString();
+/** 按分钟取整：查询键在同一分钟内不变（否则每次渲染键都变，会一直重新加载） */
+const rangeFrom = (r: string) => new Date(Math.floor(Date.now() / 60_000) * 60_000 - Number(r) * 86400_000).toISOString();
+function useDebounced<T>(v: T, ms = 300) { const [d, setD] = useState(v); useEffect(() => { const t = setTimeout(() => setD(v), ms); return () => clearTimeout(t); }, [v, ms]); return d; }
 
 function Overview() {
   const [range, setRange] = useState('30'), [cls, setCls] = useState(''), [stu, setStu] = useState(''), [pr, setPr] = useState('');
   const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
-  const printers = useQuery({ queryKey: ['printers'], queryFn: () => api<any>('/admin/printers') });
   const students = useQuery({ queryKey: ['students', cls], queryFn: () => api<{ items: any[] }>(`/students${cls ? `?classId=${cls}` : ''}`) });
   const from = useMemo(() => rangeFrom(range), [range]);
   const params = new URLSearchParams({ from, ...(cls ? { classId: cls } : {}), ...(stu ? { studentId: stu } : {}), ...(pr ? { printerId: pr } : {}) });
@@ -127,19 +168,16 @@ function Overview() {
         <Sel label="时间" value={range} onChange={setRange}><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="90">近 90 天</option></Sel>
         <Sel label="班级" value={cls} onChange={(v: string) => { setCls(v); setStu(''); }}><option value="">全部班级</option>{classes.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Sel>
         <Sel label="学生" value={stu} onChange={setStu}><option value="">全部学生</option>{students.data?.items.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Sel>
-        <Sel label="打印机" value={pr} onChange={setPr}><option value="">全部打印机</option>{printers.data?.items.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</Sel>
-        <a className="btn btn-w btn-sm" style={{ marginLeft: 'auto' }} href={`/api/v1/admin/reports/export?${params}`}><Icon n="download" />导出打印记录</a>
+        <a className="btn btn-w btn-sm" style={{ marginLeft: 'auto' }} href={`/api/v1/admin/reports/export?${params}`}><Icon n="download" />导出兑换记录</a>
       </div>
       {!q.data ? <Loading /> : <>
-        <Kpis items={[['兑换', `${q.data.kpi.tasks} 件`], ['打好', `${q.data.kpi.finished} 件`], ['出问题', `${q.data.kpi.problems} 件`], ['发出积分', `${q.data.kpi.granted} 分`], ['用掉积分', `${q.data.kpi.spent} 分`]]} />
+        <Kpis items={[['兑换', `${q.data.kpi.tasks} 件`], ['做好', `${q.data.kpi.finished} 件`], ['出问题', `${q.data.kpi.problems} 件`], ['发出积分', `${q.data.kpi.granted} 分`], ['用掉积分', `${q.data.kpi.spent} 分`]]} />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 18 }}>
           <section className="card col" style={{ padding: 22 }}><h2 className="sec">每天兑换多少件</h2>
             {q.data.daily.length === 0 ? <p className="note">这段时间没有数据</p> : <div className="row" style={{ alignItems: 'flex-end', height: 170, gap: 5, borderBottom: '2px solid #E6E3DE' }} role="img" aria-label="每日兑换件数柱状图">
               {q.data.daily.map((d: any) => <span key={d.day} title={`${d.day}：${d.n} 件`} style={{ flex: 1, height: `${(d.n / max) * 100}%`, minHeight: 4, borderRadius: '6px 6px 0 0', background: '#7CC4EE' }} />)}</div>}</section>
           <section className="card col" style={{ padding: 22 }}><h2 className="sec">热门把手</h2>
-            {q.data.hot.length === 0 ? <p className="note">还没有</p> : q.data.hot.map((h: any, i: number) => <div key={h.title} className="col" style={{ gap: 6 }}><div className="spread" style={{ fontWeight: 800 }}><span>{i + 1}. {h.title}</span><span>{h.n}</span></div><div className="bar" style={{ height: 12 }}><i style={{ width: `${(h.n / q.data.hot[0].n) * 100}%`, background: i === 0 ? '#D23B32' : '#F29A1F' }} /></div></div>)}</section>
-          <section className="card col" style={{ padding: 22 }}><h2 className="sec">打印机用了多久</h2>
-            {q.data.utilization.map((u: any) => <div key={u.name} className="col" style={{ gap: 6 }}><div className="spread" style={{ fontWeight: 800 }}><span>{u.name}</span><span>{u.hours} 小时 · {u.pct}%</span></div><div className="bar sky" style={{ height: 12 }}><i style={{ width: `${u.pct}%` }} /></div></div>)}</section>
+            {q.data.hot.length === 0 ? <p className="note">还没有</p> : q.data.hot.map((h: any, i: number) => <div key={h.title} className="col" style={{ gap: 6 }}><div className="spread" style={{ fontWeight: 800 }}><span>{i + 1}. {shortTitle(h.title)}</span><span>{h.n}</span></div><div className="bar" style={{ height: 12 }}><i style={{ width: `${(h.n / q.data.hot[0].n) * 100}%`, background: i === 0 ? '#D23B32' : '#F29A1F' }} /></div></div>)}</section>
         </div></>}
     </>
   );
@@ -328,7 +366,7 @@ function ShopData() {
           {!q.data.searches.length && <p className="note">还没有人搜过</p>}</section>
         <section className="card col" style={{ padding: 22 }}><h2 className="sec">点开最多 vs 换得最多</h2>
           <table className="tbl"><thead><tr><th>把手</th><th>点开</th><th>兑换</th></tr></thead><tbody>
-            {q.data.models.filter((m: any) => m.picks || m.redeemed).map((m: any) => <tr key={m.id}><td className="clamp2" style={{ textAlign: 'left' }}>{m.title}</td><td>{m.picks}</td><td>{m.redeemed}</td></tr>)}
+            {q.data.models.filter((m: any) => m.picks || m.redeemed).map((m: any) => <tr key={m.id}><td className="clamp2" style={{ textAlign: 'left' }}>{shortTitle(m.title)}</td><td>{m.picks}</td><td>{m.redeemed}</td></tr>)}
           </tbody></table></section>
         <section className="card col" style={{ padding: 22 }}><h2 className="sec">怎么挑的</h2>
           {q.data.filters.map((x: any) => <div key={`${x.kind}${x.value}`} className="spread"><span>{({ grade: '年级', category: '分类', sort: '排序' } as any)[x.kind] ?? x.kind}：{({ LOW: '1-2年级', HIGH: '4-6年级', ALL: '全部', hot: '大家都在换', rating: '评分高' } as any)[x.value] ?? x.value}</span><b>{x.n}</b></div>)}
@@ -365,7 +403,7 @@ export function Print() {
               {t.issues?.map((i: any) => <span key={i.id} className="note" style={{ color: '#B42A22' }}>{i.reporter}说：{i.description ?? '有问题'}</span>)}
               {t.cancelRequested && ['STARTING', 'PRINTING', 'PAUSED'].includes(t.status) && <span className="err">老师申请取消（正在打印）</span>}
             </div>
-            {t.status === 'READY' && t.suggestion?.ok && <><button className="link" style={{ color: '#2B6E1C' }} onClick={() => setPick(t)}>用 {t.suggestion.printerName}</button><button className="btn btn-g" onClick={() => setStart({ task: t, printerId: t.suggestion.printerId, printerName: t.suggestion.printerName })}><Icon n="play" s={20} />开始打印</button></>}
+            {t.status === 'READY' && t.suggestion?.ok && <><button className="link" style={{ color: '#2B6E1C' }} onClick={() => setPick(t)}>用 {t.suggestion.printerName}</button><button data-coach={t.id === q.data.items.find((x: any) => x.status === 'READY' && x.suggestion?.ok)?.id ? 'start-print' : undefined} className="btn btn-g" onClick={() => setStart({ task: t, printerId: t.suggestion.printerId, printerName: t.suggestion.printerName })}><Icon n="play" s={20} />开始打印</button></>}
             {t.status === 'READY' && t.suggestion && !t.suggestion.ok && <><span className="pill p-amber" style={{ height: 36, fontSize: 15 }}><Icon n="alert" s={16} w={2.8} />{t.suggestion.problem?.detail ?? t.suggestion.problem?.label}</span><button className="btn btn-w" onClick={() => recheck.mutate()}>{t.suggestion.problem?.fix ?? '再看一下'}</button></>}
             {t.status === 'READY' && !t.suggestion && <span className="note">还没有打印机</span>}
             {['QUEUED', 'PREPARING'].includes(t.status) && <span className="pill p-wis">正在准备打印文件</span>}
@@ -375,6 +413,9 @@ export function Print() {
             {['done', 'all'].includes(tab) && <AdminPill s={t.status as TaskStatus} />}
           </div>))}</div>
       )}
+      <Coach id="a-print" enabled={tab === 'ready' && !!q.data?.items.some((x: any) => x.status === 'READY' && x.suggestion?.ok)} finishText="会开始打印了！" steps={[
+        { target: 'start-print', title: '点「开始打印」', text: '系统已经挑好了空闲、料颜色对得上的打印机；想换就点左边的「用 XX」。确认前走过去看一眼平台是空的。', done: !!start },
+      ]} />
       {start && <StartDialog s={start} onClose={() => setStart(null)} onDone={(ok, m) => { setStart(null); setToast({ m, ok }); qc.invalidateQueries(); }} />}
       {pick && <PickPrinter t={pick} printers={q.data.printers} onClose={() => setPick(null)} onPick={(p: any) => { setPick(null); setStart({ task: pick, printerId: p.id, printerName: p.name }); }} />}
       {resolve && <Resolve t={resolve} onClose={() => setResolve(null)} onDone={(m) => { setResolve(null); setToast({ m, ok: true }); qc.invalidateQueries(); }} />}
@@ -413,7 +454,7 @@ function StartDialog({ s, onClose, onDone }: { s: any; onClose: () => void; onDo
   );
 }
 
-function Resolve({ t, onClose, onDone }: { t: any; onClose: () => void; onDone: (m: string) => void }) {
+export function Resolve({ t, onClose, onDone }: { t: any; onClose: () => void; onDone: (m: string) => void }) {
   const machine = t.status === 'EXCEPTION' && ['NOZZLE_CLOG', 'PRINT_FAILED', 'START_TIMEOUT', 'START_REJECTED', 'PREPARE_TIMEOUT'].includes(t.failureCode);
   const [action, setAction] = useState<'reprint' | 'refund' | 'close'>(machine || t.issues?.length ? 'reprint' : 'refund'), [note, setNote] = useState(''), [err, setErr] = useState<string | null>(null);
   const go = useMutation({ mutationFn: () => api(`/admin/tasks/${t.id}/resolve`, { body: { action, note: note || undefined } }), onSuccess: () => onDone(action === 'reprint' ? '已重新排队打印' : action === 'refund' ? '积分退回去了' : '已结束'), onError: (e: any) => setErr(e.message) });
@@ -478,27 +519,83 @@ export function Pickup() {
   );
 }
 
-// ---------------- 积分（A-05）----------------
+// ---------------- 积分（A-05）：谁、什么时候、为什么加减了分 ----------------
 export function Points() {
   const qc = useQueryClient();
-  const [range, setRange] = useState('1');
-  const from = new Date(Date.now() - Number(range) * 86400_000).toISOString();
-  const q = useQuery({ queryKey: ['points', range], queryFn: () => api<{ items: any[] }>(`/points/ledger?from=${encodeURIComponent(from)}`) });
+  const [sp, setSp] = useSearchParams();
+  const sid = sp.get('s');
+  const [range, setRange] = useState(sid ? '365' : '1'), [kw, setKw] = useState(''), [kind, setKind] = useState(''), [cls, setCls] = useState('');
+  const from = rangeFrom(range); const dkw = useDebounced(kw.trim());
+  const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
+  const params = new URLSearchParams({ from, ...(dkw ? { q: dkw } : {}), ...(kind ? { kind } : {}), ...(cls ? { classId: cls } : {}), ...(sid ? { studentId: sid } : {}) });
+  const q = useQuery({ queryKey: ['points', params.toString()], queryFn: () => api<{ items: any[] }>(`/points/ledger?${params}`) });
   const [undo, setUndo] = useState<any>(null), [toast, setToast] = useState<{ m: string; ok: boolean } | null>(null);
   const rev = useMutation({ mutationFn: (id: string) => api('/points/reversals', { body: { ledgerId: id } }), onSuccess: () => { setUndo(null); setToast({ m: '已撤回', ok: true }); qc.invalidateQueries(); }, onError: (e: any) => { setUndo(null); setToast({ m: e.message, ok: false }); } });
-  const kind: Record<string, string> = { GRANT: '加分', DEDUCT: '扣分', CAPTURE: '打印', REFUND: '退分', REVERSAL: '撤回' };
+  const items = q.data?.items ?? [];
+  const add = items.filter((l) => l.amount > 0 && ['GRANT', 'REVERSAL'].includes(l.kind)).reduce((n, l) => n + l.amount, 0);
+  const minus = items.filter((l) => l.amount < 0 && ['DEDUCT', 'REVERSAL'].includes(l.kind)).reduce((n, l) => n - l.amount, 0);
+  const spent = items.filter((l) => ['CAPTURE', 'REFUND'].includes(l.kind)).reduce((n, l) => n - l.amount, 0);
+  const sName = sid ? items[0]?.studentName : null;
   return (
     <>
-      <Head title="积分" tour="admin-points" actions={<Link to="/a/points/grant" className="btn btn-g"><Icon n="plus" w={3} />给学生加分</Link>} />
-      <Tabs value={range} onChange={setRange} names={[['1', '今天'], ['7', '这周'], ['30', '这个月']]} />
-      {q.isLoading ? <Loading /> : !q.data!.items.length ? <Empty text="这段时间没有积分变动" /> :
+      <Head title="积分" actions={<Link to={`/a/points/grant${sid ? `?s=${sid}` : ''}`} className="btn btn-g"><Icon n="plus" w={3} />给学生登分</Link>} />
+      {sid && <div className="row"><span className="pill p-sky" style={{ height: 40, fontSize: 16 }}>只看{sName ?? '这个学生'}</span><button className="link" onClick={() => { sp.delete('s'); setSp(sp); setRange('1'); }}>看全部学生</button></div>}
+      <div className="row" style={{ flexWrap: 'wrap', alignItems: 'flex-end', gap: 10 }}>
+        <Tabs value={range} onChange={setRange} names={[['1', '今天'], ['7', '这周'], ['30', '这个月'], ['365', '一年内']]} />
+        <Tabs value={kind} onChange={setKind} names={[['', '全部'], ['grant', '老师登分'], ['spend', '兑换和退分']]} />
+        {!sid && <Sel label="班级" value={cls} onChange={setCls}><option value="">全部班级</option>{classes.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Sel>}
+        {!sid && <div style={{ position: 'relative', flex: 1, minWidth: 220 }}><label htmlFor="lq" className="sr">找学生</label><input id="lq" className="input" placeholder="找学生：名字、学号、拼音首字母" value={kw} onChange={(e) => setKw(e.target.value)} style={{ paddingLeft: 46, background: '#fff', height: 46 }} /><span style={{ position: 'absolute', left: 14, top: 11, color: '#6E6E6E' }}><Icon n="search" /></span></div>}
+      </div>
+      {!!items.length && <Kpis items={[['老师加了', `${add} 分`], ['扣掉 / 撤回', `${minus} 分`], ['兑换用掉', `${spent} 分`], ['记录', `${items.length} 条`]]} />}
+      {q.isLoading ? <Loading /> : !items.length ? <Empty text="这段时间没有积分变动" /> :
         <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>学生</th><th>什么事</th><th>谁</th><th>多少</th><th>时间</th><th /></tr></thead><tbody>
-          {q.data!.items.map((l) => <tr key={l.id}><td style={{ fontSize: 17 }}>{l.studentName}</td><td>{kind[l.kind]}{l.reason ? `：${l.reason}` : ''}</td><td>{l.actorName ?? '系统'}</td><td><b style={{ fontSize: 18, color: l.amount >= 0 ? '#2B6E1C' : '#B42A22' }}>{l.amount > 0 ? '+' : '−'}{Math.abs(l.amount)}</b></td><td className="muted">{timeAgo(l.createdAt)}</td>
+          {items.map((l) => <tr key={l.id} style={{ opacity: l.reversed ? 0.55 : 1 }}><td style={{ fontSize: 17 }}><Link className="link" to={`/a/students?id=${l.studentId}`} style={{ color: '#3C3C3C' }}>{l.studentName}</Link></td><td>{KIND_LABEL[l.kind]}{cleanReason(l.kind, l.reason) ? `：${cleanReason(l.kind, l.reason)}` : ''}</td><td>{l.actorName ?? '系统'}</td><td><b style={{ fontSize: 18, color: l.amount >= 0 ? '#2B6E1C' : '#B42A22' }}>{l.amount > 0 ? '+' : '−'}{Math.abs(l.amount)}</b></td><td className="muted">{timeAgo(l.createdAt)}</td>
             <td>{['GRANT', 'DEDUCT'].includes(l.kind) && !l.reversed && <button className="btn btn-w btn-sm" style={{ minHeight: 40 }} onClick={() => setUndo(l)}>撤回</button>}{l.reversed ? <span className="note">已撤回</span> : null}</td></tr>)}
         </tbody></table></div>}
-      <p className="note">发错了？点「撤回」，系统会自动补一条反向记录（原记录保留）</p>
+      <p className="note">发错了？点「撤回」，系统会自动补一条反向记录（原记录保留）。老师也能撤回自己当天登的分。</p>
       {undo && <Modal label="撤回" onClose={() => setUndo(null)}><h2 style={{ fontSize: 22, fontWeight: 900 }}>撤回给{undo.studentName}的 {undo.amount > 0 ? '+' : '−'}{Math.abs(undo.amount)}？</h2><div className="row"><button className="btn btn-r" style={{ flex: 2 }} onClick={() => rev.mutate(undo.id)}>撤回</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => setUndo(null)}>算了</button></div></Modal>}
       {toast && <Toast msg={toast.m} ok={toast.ok} onDone={() => setToast(null)} />}
+    </>
+  );
+}
+
+// ---------------- 学生：每个学生现在多少分、上次什么时候来、换过几次 ----------------
+export function Students() {
+  const [sp, setSp] = useSearchParams();
+  const open = sp.get('id');
+  const [cls, setCls] = useState(''), [kw, setKw] = useState(''), [view, setView] = useState('all'), [sort, setSort] = useState('name');
+  const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
+  const q = useQuery({ queryKey: ['an-students', cls], queryFn: () => api<any>(`/admin/analytics/students${cls ? `?classId=${cls}` : ''}`) });
+  const k = kw.trim().toLowerCase();
+  const all = (q.data?.items ?? []) as any[];
+  const py = useQuery({ queryKey: ['students', 'py', cls], queryFn: () => api<{ items: any[] }>(`/students${cls ? `?classId=${cls}` : ''}`) });
+  const pyOf = new Map((py.data?.items ?? []).map((x: any) => [x.id, x.py ?? '']));
+  let rows = all.filter((r) => (view === 'absent' ? r.absent : view === 'never' ? !r.lastDay : view === 'rich' ? r.available > 0 : true)
+    && (!k || `${r.name}${r.login}`.toLowerCase().includes(k) || String(pyOf.get(r.id) ?? '').startsWith(k)));
+  rows = [...rows].sort(sort === 'points' ? (a, b) => b.available - a.available : sort === 'last' ? (a, b) => (a.daysSince ?? 1e9) - (b.daysSince ?? 1e9) : (a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  const close = () => { sp.delete('id'); setSp(sp); };
+  return (
+    <>
+      <Head title="学生" sub={q.data ? `${q.data.summary.students} 个学生，点名字看积分记录和兑换` : undefined}
+        actions={<><Link to="/a/accounts?tab=people" className="btn btn-w btn-sm"><Icon n="plus" w={3} />加学生 / 导入</Link><Link to="/a/points/grant" className="btn btn-g btn-sm"><Icon n="coins" />登分</Link></>} />
+      <div className="row" style={{ flexWrap: 'wrap', alignItems: 'flex-end', gap: 10 }}>
+        <div style={{ position: 'relative', flex: 1, minWidth: 240 }}><label htmlFor="stq" className="sr">找学生</label><input id="stq" className="input" autoFocus placeholder="名字、学号或拼音首字母" value={kw} onChange={(e) => setKw(e.target.value)} style={{ paddingLeft: 48, background: '#fff', height: 52, fontSize: 18 }} /><span style={{ position: 'absolute', left: 14, top: 14, color: '#6E6E6E' }}><Icon n="search" /></span></div>
+        <Sel label="班级" value={cls} onChange={setCls}><option value="">全部班级</option>{classes.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Sel>
+        <Sel label="排序" value={sort} onChange={setSort}><option value="name">按名字</option><option value="points">积分多的在前</option><option value="last">最近来过的在前</option></Sel>
+      </div>
+      {q.data && <Tabs value={view} onChange={setView} names={[['all', `全部 · ${all.length}`], ['rich', `有积分 · ${all.filter((r) => r.available > 0).length}`], ['absent', `太久没来 · ${q.data.summary.absent}`], ['never', `从没来过 · ${q.data.summary.never}`]]} />}
+      {q.isLoading ? <Loading /> : !rows.length ? <Empty text={k ? '没找到这个学生' : '这里没有学生'} action={!all.length ? <Link to="/a/accounts?tab=people" className="btn btn-g">去加学生</Link> : undefined} /> :
+        <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>学生</th><th>班级</th><th>能用积分</th><th>上次上课</th><th>近 30 天</th><th>兑换</th><th /></tr></thead><tbody>
+          {rows.map((r) => <tr key={r.id} style={{ cursor: 'pointer', background: open === r.id ? '#E0F2FD' : undefined }} onClick={() => setSp({ id: r.id })}>
+            <td><span className="row" style={{ fontSize: 17 }}><Avatar name={r.name} s={34} /><span className="col" style={{ gap: 0 }}><b>{r.name}</b><span className="note" style={{ fontSize: 12 }}>{r.login}</span></span></span></td>
+            <td className="muted">{r.classes ?? '—'}</td>
+            <td><span className="coin" style={{ fontSize: 18 }}><Coin s={16} />{r.available}</span></td>
+            <td>{r.daysSince == null ? <span className="pill p-gray">从没来过</span> : r.absent ? <span className="pill p-red">{Math.round(r.daysSince)} 天前</span> : r.daysSince < 1 ? '今天' : `${Math.round(r.daysSince)} 天前`}</td>
+            <td>{r.sessions30} 次</td>
+            <td>{r.redemptions} 次</td>
+            <td><button className="btn btn-w btn-sm" onClick={(e) => { e.stopPropagation(); setSp({ id: r.id }); }}>看</button></td></tr>)}
+        </tbody></table></div>}
+      {open && <Modal label="学生档案" onClose={close}><StudentProfile id={open} base="/a" /><button className="btn btn-w" onClick={close}>关上</button></Modal>}
     </>
   );
 }
@@ -509,9 +606,9 @@ export function Catalog() {
   const practice = inPracticeMode(), tab = practice ? (sp.get('tab') === 'models' ? 'models' : 'price') : sp.get('tab') ?? 'models';
   return (
     <>
-      <Head title="模型和价格" tour="admin-catalog" />
-      <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={practice ? [['models', '练习把手'], ['price', '练习价格']] : [['models', '把手（模型）'], ['price', '价格'], ['fonts', '字体']]} />
-      {tab === 'price' ? <PricingTab /> : tab === 'models' ? <ModelsTab /> : <FontsTab />}
+      <Head title="模型和价格" />
+      <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['models', '把手（模型）'], ['points', '把手积分'], ['price', '计价规则'], ['fonts', '字体']]} />
+      {tab === 'price' ? <PricingTab /> : tab === 'points' ? <HandlePoints /> : tab === 'models' ? <ModelsTab /> : <FontsTab />}
     </>
   );
 }
@@ -522,8 +619,8 @@ function PricingTab() {
   const q = useQuery({ queryKey: key, queryFn: () => api<{ version: number; rule: PricingRule; examples: any }>('/pricing') });
   const [rule, setRule] = useState<PricingRule | null>(null), [toast, setToast] = useState<string | null>(null);
   useEffect(() => { if (q.data && !rule) setRule(q.data.rule); }, [q.data, rule]);
-  const prev = useQuery({ queryKey: practice ? ['pricing-preview', 'practice', JSON.stringify(rule)] : ['pricing-preview', JSON.stringify(rule)], queryFn: () => api<any>('/admin/pricing/preview', { body: rule, idem: false }), enabled: !!rule });
-  const save = useMutation({ mutationFn: () => api('/admin/pricing', { method: 'PUT', body: rule }), onSuccess: () => { setToast('保存好了，新的打印按新价格算'); if (practice) qc.invalidateQueries({ queryKey: key }); else qc.invalidateQueries(); } });
+  const prev = useQuery({ queryKey: ['pricing-preview', JSON.stringify(rule)], queryFn: () => api<any>('/admin/pricing/preview', { body: rule, idem: false }), enabled: !!rule });
+  const save = useMutation({ mutationFn: () => api('/admin/pricing', { method: 'PUT', body: rule }), onSuccess: () => { setToast('保存好了，之后的兑换按新价格算'); qc.invalidateQueries(); } });
   if (!rule) return <Loading />;
   const ex = prev.data?.after;
   const Row = ({ name, value, unit, onChange, example }: any) => (
@@ -538,15 +635,111 @@ function PricingTab() {
   return (
     <>
       <div className="card" style={{ padding: '10px 24px' }}>
-        <Row name="把手起步" value={rule.handle.basePoints} unit="分" onChange={(v: number) => setRule({ ...rule, handle: { basePoints: v } })} example={ex?.handles?.[0] ? `举例：${ex.handles[0].title} = ${ex.handles[0].points} 分` : '每个把手可单独定价'} />
+        <Row name="把手起步" value={rule.handle.basePoints} unit="分" onChange={(v: number) => setRule({ ...rule, handle: { basePoints: v } })} example={ex?.handles?.[0] ? `举例：${shortTitle(ex.handles[0].title)} = ${ex.handles[0].points} 分` : '每个把手可单独定价'} />
         <Row name="印章底座起步" value={rule.base.basePoints} unit="分" onChange={(v: number) => setRule({ ...rule, base: { ...rule.base, basePoints: v } })} example={ex ? `举例：${ex.bases[0].label} = ${ex.bases[0].points} 分` : ''} />
-        <Row name="普通料（PLA）" value={rule.materialPointsPerGram.PLA} unit="分 / 克" onChange={(v: number) => setRule({ ...rule, materialPointsPerGram: { ...rule.materialPointsPerGram, PLA: v } })} example={ex?.handles?.[1] ? `举例：${ex.handles[1].title} = ${ex.handles[1].points} 分` : ''} />
+        <Row name="普通料（PLA）" value={rule.materialPointsPerGram.PLA} unit="分 / 克" onChange={(v: number) => setRule({ ...rule, materialPointsPerGram: { ...rule.materialPointsPerGram, PLA: v } })} example={ex?.handles?.[1] ? `举例：${shortTitle(ex.handles[1].title)} = ${ex.handles[1].points} 分` : ''} />
         <Row name="耐用料（PETG）" value={rule.materialPointsPerGram.PETG} unit="分 / 克" onChange={(v: number) => setRule({ ...rule, materialPointsPerGram: { ...rule.materialPointsPerGram, PETG: v } })} example="暂时只在店内使用" />
         {big && <Row name="大号底座（4.5 厘米以上）" value={big.points} unit="分" onChange={(v: number) => setRule({ ...rule, base: { ...rule.base, sizeSurcharge: rule.base.sizeSurcharge.map((s) => (s === big ? { ...s, points: v } : s)) } })} example={ex ? `举例：${ex.bases[1].label} = ${ex.bases[1].points} 分` : ''} />}
       </div>
-      <div className="row"><button className="btn btn-g" disabled={save.isPending} onClick={() => save.mutate()}>保存</button><p className="note" style={{ fontSize: 16 }}>改了以后，新的打印按新价格算；已经提交的不变。每个把手的单独价格在「把手」里改。</p></div>
+      <div className="row"><button className="btn btn-g" disabled={save.isPending} onClick={() => save.mutate()}>保存</button><p className="note" style={{ fontSize: 16 }}>改了以后，之后的兑换按新价格算；已经提交的不变。每个把手的单独价格在「把手」里改。</p></div>
       {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
     </>
+  );
+}
+
+// ---- 把手积分：一张表改完所有把手要多少分（单个改 / 多选批量改）----
+type Bulk = { mode: 'set' | 'percent' | 'rule'; value: number };
+function HandlePoints() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['models', 'all'], queryFn: () => api<{ items: Model[] }>('/models?all=1') });
+  const [view, setView] = useState('LISTED'), [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>('ALL'), [kw, setKw] = useState(''), [shown, setShown] = useState(100);
+  const [edits, setEdits] = useState<Record<string, string>>({}), [sel, setSel] = useState<string[]>([]), [saved, setSaved] = useState<string | null>(null);
+  const [bulk, setBulk] = useState<Bulk | null>(null), [setTo, setSetTo] = useState(''), [pct, setPct] = useState(''), [toast, setToast] = useState<{ m: string; ok: boolean } | null>(null);
+  const all = q.data?.items ?? [];
+  const groups: [string, string, (m: Model) => boolean][] = [
+    ['LISTED', '在把手库里', (m) => m.status === 'LISTED'],
+    ['FILE', '有文件的（含未上架）', (m) => m.status !== 'NEEDS_FILE'],
+    ['ALL', '全部', () => true],
+  ];
+  const k = kw.trim().toLowerCase();
+  const items = all.filter(groups.find((g) => g[0] === view)![2]).filter((m) => gradeMatches(m.gradeBand, grade))
+    .filter((m) => !k || m.title.toLowerCase().includes(k));
+  const one = useMutation({
+    // 等列表刷新完再清掉输入框里的改动，避免数字闪回旧值
+    mutationFn: async (p: { id: string; points: number | null }) => { await api(`/admin/models/${p.id}`, { method: 'PATCH', body: { points: p.points } }); await qc.refetchQueries({ queryKey: ['models', 'all'] }); },
+    onSuccess: (_, p) => { setEdits((e) => { const n = { ...e }; delete n[p.id]; return n; }); setSaved(p.id); qc.invalidateQueries({ queryKey: ['models'], refetchType: 'none' }); setTimeout(() => setSaved((x) => (x === p.id ? null : x)), 1800); },
+    onError: (e: any) => setToast({ m: e.message, ok: false }),
+  });
+  const saveOne = (m: Model) => { const v = edits[m.id]; if (v == null) return; const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 5000) return setToast({ m: '积分要是 1 到 5000 的整数', ok: false }); if (n === m.price && m.customPrice) return; one.mutate({ id: m.id, points: n }); };
+  const visIds = items.slice(0, shown).map((m) => m.id);
+  const allOn = visIds.length > 0 && visIds.every((id) => sel.includes(id));
+  return (
+    <>
+      <div className="card col" style={{ padding: 16, gap: 4, background: '#F3FAFE', borderColor: '#BFE3F7' }}>
+        <b style={{ fontSize: 17, color: '#0B66A0' }}>在格子里直接改分数，按回车或点「保存」就生效</b>
+        <span className="note" style={{ fontSize: 14 }}>没单独定过的按「计价规则」自动算（克重 × 每克积分 + 起步分）。改了只影响之后的兑换，已经下单的不变。要一次改很多个，就勾选后用下面的批量按钮。</span>
+      </div>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 10, alignItems: 'flex-end' }}>
+        <Tabs value={view} onChange={(v) => { setView(v); setSel([]); }} names={groups.map(([g, l, f]) => [g, `${l} · ${all.filter(f).length}`] as [string, string])} />
+        <Tabs value={grade} onChange={(v) => { setGrade(v as any); setSel([]); }} names={[['ALL', '全部年级'], ['LOW', '1-2年级'], ['HIGH', '4-6年级']]} />
+        <div style={{ position: 'relative', flex: 1, minWidth: 220 }}><label htmlFor="pq2" className="sr">搜把手</label><input id="pq2" className="input" placeholder="搜名字" value={kw} onChange={(e) => setKw(e.target.value)} style={{ paddingLeft: 48, background: '#fff', height: 46 }} /><span style={{ position: 'absolute', left: 14, top: 11, color: '#6E6E6E' }}><Icon n="search" /></span></div>
+      </div>
+      {q.isLoading ? <Loading /> : !items.length ? <Empty text={view === 'LISTED' ? '把手库里还没有把手。先到「把手（模型）」补文件上架' : '没有符合的把手'} /> :
+        <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr>
+          <th style={{ width: 40 }} data-coach="hp-check"><input type="checkbox" aria-label="全选这一页" checked={allOn} onChange={() => setSel(allOn ? sel.filter((id) => !visIds.includes(id)) : [...new Set([...sel, ...visIds])])} style={{ width: 20, height: 20 }} /></th>
+          <th>把手</th><th>年级</th><th>重量</th><th>近 30 天换了</th><th>现在要</th><th>改成</th><th /></tr></thead><tbody>
+          {items.slice(0, shown).map((m, mi) => { const e = edits[m.id]; const dirty = e != null && e !== String(m.price); return (
+            <tr key={m.id} style={{ background: sel.includes(m.id) ? '#F3FAFE' : undefined }}>
+              <td><input type="checkbox" aria-label={`选择${m.title}`} checked={sel.includes(m.id)} onChange={() => setSel(sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id])} style={{ width: 20, height: 20 }} /></td>
+              <td><span className="row" style={{ gap: 10 }}><span style={{ width: 40 }}><HandleImg coverKey={m.coverKey} title={m.title} /></span><span className="col" style={{ gap: 0, maxWidth: 300 }}><b className="clamp2" style={{ whiteSpace: 'normal' }} title={m.title}>{shortTitle(m.title)}</b>{m.status !== 'LISTED' && <span className="note" style={{ fontSize: 12 }}>{MODEL_STATUS[m.status][1]}</span>}</span></span></td>
+              <td className="muted">{gradeLabel(m.gradeBand)}</td>
+              <td className="muted">{m.estGrams ? `${m.estGrams} 克` : '—'}</td>
+              <td className="muted">{m.popular30 ? `${m.popular30} 次` : '—'}</td>
+              <td><span className="coin" style={{ fontSize: 17 }}><Coin s={15} />{m.price}</span> <span className={`pill ${m.customPrice ? 'p-wis' : 'p-gray'}`} style={{ fontSize: 12, height: 24, padding: '0 8px' }}>{m.customPrice ? '自己定的' : '自动算'}</span></td>
+              <td data-coach={mi === 0 ? 'hp-input' : undefined}><input className="input" inputMode="numeric" aria-label={`${m.title}的积分`} value={e ?? String(m.price)} onChange={(ev) => setEdits({ ...edits, [m.id]: ev.target.value.replace(/\D/g, '').slice(0, 4) })}
+                onKeyDown={(ev) => { if (ev.key === 'Enter') saveOne(m); if (ev.key === 'Escape') setEdits((x) => { const n = { ...x }; delete n[m.id]; return n; }); }}
+                style={{ width: 96, height: 42, textAlign: 'right', fontSize: 18, fontWeight: 900, background: dirty ? '#FFF9E8' : '#fff', borderColor: dirty ? '#F3D98C' : undefined }} /></td>
+              <td style={{ minWidth: 150 }}>{dirty ? <button className="btn btn-g btn-sm" style={{ minHeight: 40 }} disabled={one.isPending} onClick={() => saveOne(m)}>保存</button>
+                : saved === m.id ? <span style={{ color: '#2B6E1C', fontWeight: 900 }}><Icon n="check" s={18} w={3} />改好了</span>
+                : m.customPrice ? <button className="link" style={{ fontSize: 14 }} onClick={() => one.mutate({ id: m.id, points: null })}>恢复自动算</button> : null}</td>
+            </tr>); })}
+        </tbody></table></div>}
+      {items.length > shown && <button className="btn btn-w" style={{ alignSelf: 'center' }} onClick={() => setShown(shown + 100)}>再显示 {Math.min(100, items.length - shown)} 个（还有 {items.length - shown} 个）</button>}
+      {sel.length > 0 && <div className="card row a-fade" style={{ padding: '14px 18px', gap: 12, position: 'sticky', bottom: 16, flexWrap: 'wrap', borderColor: '#7CC4EE', boxShadow: '0 8px 24px rgba(0,0,0,.12)' }}>
+        <b style={{ fontSize: 18 }}>已选 {sel.length} 个</b>
+        <span className="row" style={{ gap: 6 }}>统一设为<input className="input" inputMode="numeric" aria-label="统一设为多少分" value={setTo} onChange={(e) => setSetTo(e.target.value.replace(/\D/g, '').slice(0, 4))} style={{ width: 80, height: 42, textAlign: 'right', background: '#fff' }} />分<button className="btn btn-b btn-sm" disabled={!setTo} onClick={() => setBulk({ mode: 'set', value: Number(setTo) })}>预览</button></span>
+        <span className="row" style={{ gap: 6 }}>都涨/降<input className="input" aria-label="涨跌百分比" placeholder="如 10 或 -20" value={pct} onChange={(e) => setPct(e.target.value.replace(/[^\d-]/g, '').slice(0, 4))} style={{ width: 110, height: 42, textAlign: 'right', background: '#fff' }} />%<button className="btn btn-b btn-sm" disabled={!pct || pct === '-'} onClick={() => setBulk({ mode: 'percent', value: Number(pct) })}>预览</button></span>
+        <button className="btn btn-w btn-sm" onClick={() => setBulk({ mode: 'rule', value: 0 })}>恢复自动算</button>
+        <button className="link" style={{ marginLeft: 'auto' }} onClick={() => setSel([])}>不选了</button>
+      </div>}
+      <Coach id="a-hp" enabled={items.length > 0} finishText="会改把手积分了！" steps={[
+        { target: 'hp-input', title: '在格子里改分数，按回车保存', text: '改了只影响之后的兑换，已经下单的不变。', done: saved != null || sel.length > 0 },
+        { target: 'hp-check', title: '要一次改很多个？先勾选', text: '勾选后，底部会出现「统一设为」「都涨/降 %」「恢复自动算」，先预览再确定。', done: sel.length > 0 },
+      ]} />
+      {bulk && <BulkPreview ids={sel} bulk={bulk} onClose={() => setBulk(null)} onDone={async (n) => { await qc.refetchQueries({ queryKey: ['models', 'all'] }); setBulk(null); setSel([]); setSetTo(''); setPct(''); setToast({ m: `改好了 ${n} 个把手的积分`, ok: true }); }} />}
+      {toast && <Toast msg={toast.m} ok={toast.ok} onDone={() => setToast(null)} />}
+    </>
+  );
+}
+
+function BulkPreview({ ids, bulk, onClose, onDone }: { ids: string[]; bulk: Bulk; onClose: () => void; onDone: (n: number) => void | Promise<void> }) {
+  const prev = useQuery({ queryKey: ['bulk-preview', ids.join(','), bulk.mode, bulk.value], queryFn: () => api<{ rows: { id: string; title: string; from: number; to: number }[] }>('/admin/models/bulk-price', { body: { ids, ...bulk }, idem: false }), retry: false });
+  const go = useMutation({ mutationFn: () => api<{ rows: any[] }>('/admin/models/bulk-price', { body: { ids, ...bulk, commit: true } }), onSuccess: (r) => onDone(r.rows.length) });
+  const rows = prev.data?.rows ?? [];
+  const changed = rows.filter((r) => r.from !== r.to);
+  const title = bulk.mode === 'set' ? `${ids.length} 个把手都设为 ${bulk.value} 分` : bulk.mode === 'percent' ? `${ids.length} 个把手都${bulk.value >= 0 ? '涨' : '降'} ${Math.abs(bulk.value)}%` : `${ids.length} 个把手恢复按规则自动算`;
+  return (
+    <Modal label="批量改积分" onClose={onClose}>
+      <h2 style={{ fontSize: 22, fontWeight: 900 }}>{title}</h2>
+      {prev.isLoading ? <Loading text="正在算" /> : prev.error ? <p className="err">{(prev.error as any).message}</p> : <>
+        <p className="note">{changed.length} 个会变，{rows.length - changed.length} 个不变。只影响之后的兑换。</p>
+        <div className="card" style={{ maxHeight: 320, overflowY: 'auto' }}><table className="tbl"><thead><tr><th>把手</th><th>现在</th><th>改成</th></tr></thead><tbody>
+          {changed.slice(0, 200).map((r) => <tr key={r.id}><td className="clamp2" style={{ whiteSpace: 'normal', maxWidth: 280 }}>{shortTitle(r.title)}</td><td className="muted">{r.from}</td><td><b style={{ color: r.to > r.from ? '#B42A22' : '#2B6E1C' }}>{r.to}</b></td></tr>)}
+        </tbody></table></div>
+        {go.error && <p className="err">{(go.error as any).message}</p>}
+        <div className="row"><button className="btn btn-g" style={{ flex: 2 }} disabled={go.isPending} onClick={() => go.mutate()}>{go.isPending ? '正在保存…' : '确定这样改'}</button><button className="btn btn-w" style={{ flex: 1 }} onClick={onClose}>算了</button></div>
+      </>}
+    </Modal>
   );
 }
 
@@ -558,9 +751,9 @@ const MODEL_PAGE = 60;
 
 function ModelsTab() {
   const qc = useQueryClient();
-  const practice = inPracticeMode(), queryKey = practice ? ['models', 'practice', 'all'] : ['models', 'all'], queryRoot = practice ? ['models', 'practice'] : ['models'];
-  const q = useQuery({ queryKey, queryFn: () => api<{ items: Model[] }>('/models?all=1'), refetchInterval: (qq) => (qq.state.data?.items.some((m) => m.status === 'VALIDATING') ? 4000 : false) });
-  const [view, setView] = useState(practice ? 'ALL' : 'NEEDS_FILE'), [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>('ALL'), [kw, setKw] = useState(''), [shown, setShown] = useState(MODEL_PAGE);
+  const manual = useToday().data?.printMode !== 'AUTO';
+  const q = useQuery({ queryKey: ['models', 'all'], queryFn: () => api<{ items: Model[] }>('/models?all=1'), refetchInterval: (qq) => (qq.state.data?.items.some((m) => m.status === 'VALIDATING') ? 4000 : false) });
+  const [view, setView] = useState('NEEDS_FILE'), [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>('ALL'), [kw, setKw] = useState(''), [shown, setShown] = useState(MODEL_PAGE);
   const [add, setAdd] = useState(false), [edit, setEdit] = useState<Model | null>(null), [upload, setUpload] = useState<Model | null>(null), [toast, setToast] = useState<{ m: string; ok: boolean } | null>(null);
   const act = useMutation({ mutationFn: (p: { id: string; a: string }) => api(`/admin/models/${p.id}/${p.a}`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: queryRoot }), onError: (e: any) => setToast({ m: e.message, ok: false }) });
   const all = q.data?.items ?? [];
@@ -577,9 +770,9 @@ function ModelsTab() {
   return (
     <>
       <div className="card col" style={{ padding: 18, gap: 8, background: '#FFF6D6', borderColor: '#F3D98C' }}>
-        <b style={{ fontSize: 18, color: '#8A5D00' }}>{practice ? '练习维护虚构把手库' : '怎么把模型放进把手库'}</b>
-        <span className="big" style={{ fontSize: 16, color: '#8A5D00' }}>{practice ? '改一个虚构模型的名字或积分，把待上架模型放进把手库，或下架一个已上架模型。' : '① 点「去 MakerWorld 下载」，下载 STL 或 3MF，顺手存一张模型照片　② 回来点「上传文件」，选文件和照片　③ 系统自动装上卡扣，检查通过后自动放进把手库'}</span>
-        <span className="note" style={{ fontSize: 14 }}>{practice ? '练习不上传文件、不连接 MakerWorld，也不会改变正式商品；真实模型需先核对来源授权和文件质量。' : '模型版权归原作者。请按 MakerWorld 上每个模型的授权使用；不允许商用或二次分发的，只在店内给学生打印。'}</span>
+        <b style={{ fontSize: 18, color: '#8A5D00' }}>怎么把模型放进把手库</b>
+        <span className="big" style={{ fontSize: 16, color: '#8A5D00' }}>① 点「去 MakerWorld 下载」，下载 STL 或 3MF，顺手存一张模型照片　② 回来点「上传文件」，选文件和照片　③ {manual ? '上传好就直接放进把手库，老师马上能选（积分在「把手积分」里改）' : '系统自动装上卡扣，检查通过后自动放进把手库'}</span>
+        <span className="note" style={{ fontSize: 14 }}>模型版权归原作者。请按 MakerWorld 上每个模型的授权使用；不允许商用或二次分发的，只在店内给学生做。</span>
       </div>
       <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
         <Tabs value={view} onChange={(v) => { setView(v); reset(); }} names={groups.map(([k2, l, f]) => [k2, `${l} · ${all.filter(f).length}`] as [string, string])} />
@@ -593,7 +786,7 @@ function ModelsTab() {
         {items.slice(0, shown).map((m) => (
           <div key={m.id} className="card col" style={{ padding: 14, gap: 8 }}>
             <HandleImg coverKey={m.coverKey} title={m.title} />
-            <b className="clamp2" style={{ fontSize: 17 }} title={m.title}>{m.title}</b>
+            <b className="clamp2" style={{ fontSize: 17 }} title={m.title}>{shortTitle(m.title)}</b>
             <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}><span className={`pill ${MODEL_STATUS[m.status][0]}`}>{MODEL_STATUS[m.status][1]}</span><span className="pill p-gray">{gradeLabel(m.gradeBand)}</span><span className="pill p-gray">{m.category}</span></div>
             {m.sourceAuthor && <span className="note" style={{ fontSize: 14 }}>作者 {m.sourceAuthor}{m.sourceRating ? ` · ${m.sourceRating.toFixed(2)} 分` : ''}</span>}
             {m.status === 'INVALID' && <span className="err" style={{ fontSize: 14 }}>{m.invalidReason}</span>}
@@ -610,15 +803,15 @@ function ModelsTab() {
           </div>))}
       </div>}
       {items.length > shown && <button className="btn btn-w" style={{ alignSelf: 'center' }} onClick={() => setShown(shown + MODEL_PAGE)}>再显示 {Math.min(MODEL_PAGE, items.length - shown)} 个（还有 {items.length - shown} 个）</button>}
-      {add && <AddModel onClose={() => setAdd(false)} onDone={() => { setAdd(false); setToast({ m: '上传好了，正在检查（约 1 分钟）', ok: true }); qc.invalidateQueries({ queryKey: ['models'] }); }} />}
-      {upload && <UploadModelFile m={upload} onClose={() => setUpload(null)} onDone={(auto) => { setUpload(null); setToast({ m: auto ? '上传好了，检查通过后自动上架（约 1 分钟）' : '上传好了，正在检查（约 1 分钟）', ok: true }); qc.invalidateQueries({ queryKey: ['models'] }); }} />}
-      {edit && <EditModel m={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); qc.invalidateQueries({ queryKey: queryRoot }); }} />}
+      {add && <AddModel onClose={() => setAdd(false)} onDone={() => { setAdd(false); setToast({ m: manual ? '上传好了，有照片的已经放进把手库' : '上传好了，正在检查（约 1 分钟）', ok: true }); qc.invalidateQueries({ queryKey: ['models'] }); }} />}
+      {upload && <UploadModelFile m={upload} manual={manual} onClose={() => setUpload(null)} onDone={(auto) => { setUpload(null); setToast({ m: manual ? (auto ? '上传好了，已经放进把手库' : '上传好了，点「放到把手库」就能让老师选') : auto ? '上传好了，检查通过后自动上架（约 1 分钟）' : '上传好了，正在检查（约 1 分钟）', ok: true }); qc.invalidateQueries({ queryKey: ['models'] }); }} />}
+      {edit && <EditModel m={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); qc.invalidateQueries({ queryKey: ['models'] }); }} />}
       {toast && <Toast msg={toast.m} ok={toast.ok} onDone={() => setToast(null)} />}
     </>
   );
 }
 
-function UploadModelFile({ m, onClose, onDone }: { m: Model; onClose: () => void; onDone: (autoList: boolean) => void }) {
+function UploadModelFile({ m, onClose, onDone, manual }: { m: Model; onClose: () => void; onDone: (autoList: boolean) => void; manual?: boolean }) {
   const [file, setFile] = useState<File | null>(null), [cover, setCover] = useState<File | null>(null), [auto, setAuto] = useState(true), [err, setErr] = useState<string | null>(null);
   const needCover = auto && !m.coverKey && !cover;
   const go = useMutation({
@@ -627,15 +820,15 @@ function UploadModelFile({ m, onClose, onDone }: { m: Model; onClose: () => void
   });
   return (
     <Modal label="上传模型文件" onClose={onClose}>
-      <h2 style={{ fontSize: 22, fontWeight: 900 }}>{m.title}</h2>
+      <h2 style={{ fontSize: 22, fontWeight: 900 }}>{shortTitle(m.title)}</h2>
       {m.sourceUrl && <a className="link" href={m.sourceUrl} target="_blank" rel="noopener noreferrer" style={{ alignSelf: 'flex-start' }}><Icon n="download" />还没下载？去 MakerWorld 下载</a>}
       <div className="field"><label htmlFor="uf">造型文件（STL 或 3MF；多零件的选「把手」那一个，底部要是平的）</label><input id="uf" type="file" accept=".stl,.3mf" className="input" style={{ height: 'auto', padding: 12 }} onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></div>
       <div className="field"><label htmlFor="uc">照片（老师挑把手时看的）{m.coverKey ? '，已经有了可以不选' : ''}</label><input id="uc" type="file" accept="image/png,image/jpeg,image/webp" className="input" style={{ height: 'auto', padding: 12 }} onChange={(e) => setCover(e.target.files?.[0] ?? null)} /></div>
-      <label className="row" style={{ gap: 10, fontWeight: 800 }}><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} style={{ width: 22, height: 22 }} />检查通过后自动放进把手库</label>
+      <label className="row" style={{ gap: 10, fontWeight: 800 }}><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} style={{ width: 22, height: 22 }} />{manual ? '上传好就放进把手库' : '检查通过后自动放进把手库'}</label>
       {needCover && file && <p className="err">要自动上架的话，请同时选一张照片</p>}
       {err && <p className="err">{err}</p>}
-      <button className="btn btn-g" disabled={!file || needCover || go.isPending} onClick={() => go.mutate()}>{go.isPending ? '正在上传…' : '上传并检查'}</button>
-      <p className="note" style={{ fontSize: 14 }}>系统会把 QD18 卡扣装到模型底部。底部太小、不是平的或模型不封闭，会提示「没通过检查」，可以换个文件再试。</p>
+      <button className="btn btn-g" disabled={!file || needCover || go.isPending} onClick={() => go.mutate()}>{go.isPending ? '正在上传…' : manual ? '上传' : '上传并检查'}</button>
+      <p className="note" style={{ fontSize: 14 }}>{manual ? '文件原样保存，平台技术员制作时会处理卡扣。' : '系统会把 QD18 卡扣装到模型底部。底部太小、不是平的或模型不封闭，会提示「没通过检查」，可以换个文件再试。'}</p>
     </Modal>
   );
 }
@@ -670,7 +863,7 @@ function EditModel({ m, onClose, onDone }: { m: Model; onClose: () => void; onDo
   });
   return (
     <Modal label="改把手" onClose={onClose}>
-      <h2 style={{ fontSize: 22, fontWeight: 900 }}>改「{m.title}」</h2>
+      <h2 style={{ fontSize: 22, fontWeight: 900 }}>改「{shortTitle(m.title)}」</h2>
       <div className="field"><label htmlFor="et">叫什么（老师挑的时候看到的名字）</label><input id="et" className="input" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} /></div>
       <div className="col" style={{ gap: 8 }}><span className="lbl">分类</span><div className="row" style={{ flexWrap: 'wrap' }}>{MODEL_CATEGORIES.map((c) => <button key={c} className={`chip${cat === c ? ' on' : ''}`} onClick={() => setCat(c)}>{c}</button>)}</div></div>
       <div className="col" style={{ gap: 8 }}><span className="lbl">适合几年级</span><div className="row" style={{ flexWrap: 'wrap' }}>{GRADE_BANDS.map((g) => <button key={g.id} className={`chip${grade === g.id ? ' on' : ''}`} onClick={() => setGrade(g.id)}>{g.label}</button>)}</div></div>
@@ -921,7 +1114,7 @@ function SettingsTab() {
   const q = useQuery({ queryKey: ['settings'], queryFn: () => api<any>('/admin/settings') });
   const [s, setS] = useState<any>(null), [toast, setToast] = useState<string | null>(null);
   useEffect(() => { if (q.data && !s) setS(q.data); }, [q.data, s]);
-  const save = useMutation({ mutationFn: () => api('/admin/settings', { method: 'PUT', body: { absentAlertDays: Number(s.absentAlertDays), teacherDailyGrantLimit: Number(s.teacherDailyGrantLimit), pickupLocation: s.pickupLocation, pickupHours: s.pickupHours, printStartFrom: s.printStartFrom, printStartTo: s.printStartTo, chargeMakeupLessonCredits: Boolean(s.chargeMakeupLessonCredits), chargeExcusedLessonCredits: Boolean(s.chargeExcusedLessonCredits), chargeAbsentLessonCredits: Boolean(s.chargeAbsentLessonCredits) } }), onSuccess: () => { setToast('保存好了'); qc.invalidateQueries({ queryKey: ['settings'] }); } });
+  const save = useMutation({ mutationFn: () => api('/admin/settings', { method: 'PUT', body: { absentAlertDays: Number(s.absentAlertDays), teacherDailyGrantLimit: Number(s.teacherDailyGrantLimit), pickupLocation: s.pickupLocation, pickupHours: s.pickupHours } }), onSuccess: () => { setToast('保存好了'); qc.invalidateQueries({ queryKey: ['settings'] }); qc.invalidateQueries({ queryKey: ['today'] }); qc.invalidateQueries({ queryKey: ['setup'] }); } });
   if (!s) return <Loading />;
   const set = (k: string, v: any) => setS({ ...s, [k]: v });
   return (
@@ -937,7 +1130,6 @@ function SettingsTab() {
       </section>
       <div className="field"><label htmlFor="pl2">成品放在哪</label><input id="pl2" className="input" value={s.pickupLocation} onChange={(e) => set('pickupLocation', e.target.value)} /></div>
       <div className="field"><label htmlFor="ph2">什么时候可以发</label><input id="ph2" className="input" value={s.pickupHours} onChange={(e) => set('pickupHours', e.target.value)} /></div>
-      <label className="row" style={{ flexWrap: 'wrap' }}>只在 <input className="input" type="time" value={s.printStartFrom} onChange={(e) => set('printStartFrom', e.target.value)} style={{ width: 140 }} aria-label="开始时间" /> 到 <input className="input" type="time" value={s.printStartTo} onChange={(e) => set('printStartTo', e.target.value)} style={{ width: 140 }} aria-label="结束时间" /> 允许开始打印（有人看着）</label>
       <button className="btn btn-g" style={{ alignSelf: 'flex-start' }} onClick={() => save.mutate()}>保存</button>
       {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
     </div>
@@ -950,3 +1142,5 @@ function Audit() {
 }
 
 export { COLORS, humanFailure, useMemo };
+export { Orders } from './orders';
+export { Audit };

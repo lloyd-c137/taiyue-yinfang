@@ -16,6 +16,7 @@ import { wishlists } from './routes/wishlists';
 import { onboarding } from './routes/onboarding';
 import { experiments } from './routes/experiments';
 import { gateway, realtime } from './routes/gateway';
+import { orders } from './routes/orders';
 import { everyMinute, nightly } from './services/housekeeping';
 import { loadSession, COOKIE } from './lib/auth';
 import { idempotencyMiddleware } from './lib/idempotency';
@@ -68,10 +69,7 @@ app.route('/api/v1/experiments', experiments);
 // whose wildcard authentication middleware is scoped to the whole API prefix.
 app.route('/api/v1/tech', tech);
 app.route('/api/v1', analytics);
-app.route('/api/v1/admin/profiles', profiles);
-app.route('/api/v1/admin/followups', followups);
-app.route('/api/v1/wishlist', wishlists);
-app.route('/api/v1/onboarding', onboarding);
+app.route('/api/v1/tech', orders);
 app.route('/api/v1/admin', admin);
 app.route('/api/v1/admin/courses', courses);
 app.route('/api/v1', schedule);
@@ -80,16 +78,11 @@ app.route('/api/v1', catalog);
 app.route('/api/v1', tasks);
 app.route('/gateway', gateway);
 
-app.onError(async (e, c) => {
-  if (!(e instanceof ApiError) && !(e instanceof ZodError)) await writeDiagnosticLog(c.env.DB, {
-    level: 'ERROR', service: 'api', storeId: c.env.STORE_ID, event: 'exception.unhandled', requestId: c.get('requestId'),
-    method: c.req.method, path: c.req.path, status: 500, errorCode: 'INTERNAL',
-    message: e instanceof Error ? e.message : String(e),
-    context: { name: e instanceof Error ? e.name : 'UnknownError', stack: e instanceof Error ? e.stack : undefined },
-  });
-  if (e instanceof ApiError) return c.json({ code: e.code, messageKey: `errors.${e.code}`, message: e.message, requestId: c.get('requestId'), details: e.details }, e.status as any);
-  if (e instanceof ZodError) return c.json({ code: 'VALIDATION', messageKey: 'errors.VALIDATION', message: '填写的内容不对，请检查一下', requestId: c.get('requestId'), details: e.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 400);
-  return c.json({ code: 'INTERNAL', messageKey: 'errors.INTERNAL', message: '服务出了点问题，请稍后再试', requestId: c.get('requestId') }, 500);
+app.onError((e, c) => {
+  if (e instanceof ApiError) return c.json({ code: e.code, message: e.message, details: e.details }, e.status as any);
+  if (e instanceof ZodError) return c.json({ code: 'VALIDATION', message: e.issues.find((i) => i.code === 'custom')?.message ?? '填写的内容不对，请检查一下', details: e.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 400);
+  console.error('unhandled', c.get('requestId'), e);
+  return c.json({ code: 'INTERNAL', message: '服务出了点问题，请稍后再试', requestId: c.get('requestId') }, 500);
 });
 app.notFound((c) => c.req.path.startsWith('/api/') ? c.json({ code: 'NOT_FOUND', message: '找不到' }, 404) : (c.env.ASSETS ? c.env.ASSETS.fetch(c.req.raw) : c.text('not found', 404)));
 
