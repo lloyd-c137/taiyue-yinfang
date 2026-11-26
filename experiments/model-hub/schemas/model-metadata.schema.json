@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://taiyue.invalid/schemas/model-metadata.schema.json",
+  "title": "Taiyue Model Hub metadata PoC",
+  "type": "object",
+  "required": ["source", "externalId", "license", "adapterVersion"],
+  "properties": {
+    "source": {"type": "string", "minLength": 1},
+    "externalId": {"type": "string", "minLength": 1, "maxLength": 128},
+    "sourceUrl": {"type": ["string", "null"], "format": "uri"},
+    "title": {"type": ["string", "null"]},
+    "author": {"type": ["string", "null"]},
+    "categories": {"type": "array", "items": {"type": "string"}},
+    "rating": {"type": ["string", "null"]},
+    "license": {
+      "type": "object",
+      "required": ["commercialUse", "modification", "imageDisplay", "physicalDistribution", "digitalRedistribution"],
+      "properties": {
+        "name": {"type": ["string", "null"]},
+        "commercialUse": {"enum": ["ALLOWED", "DENIED", "UNKNOWN"]},
+        "modification": {"enum": ["ALLOWED", "DENIED", "UNKNOWN"]},
+        "imageDisplay": {"enum": ["ALLOWED", "DENIED", "UNKNOWN"]},
+        "physicalDistribution": {"enum": ["ALLOWED", "DENIED", "UNKNOWN"]},
+        "digitalRedistribution": {"enum": ["ALLOWED", "DENIED", "UNKNOWN"]},
+        "attributionRequired": {"type": ["boolean", "null"]},
+        "evidence": {"type": ["string", "null"]}
+      }
+    },
+    "fetchedAt": {"type": ["string", "null"], "format": "date-time"},
+    "adapterVersion": {"type": "string"}
+  }
+}
