@@ -644,6 +644,29 @@ check(all(result['ok'] for result in close_results), 'parallel close requests re
 repeat_close, _ = ok('POST', f"/teacher/sessions/{session['id']}/close", None, teacher_token)
 check(repeat_close['alreadyCompleted'] is True and repeat_close['creditResults'][0]['status'] == 'ALREADY_RECORDED',
       f'completed classroom retry does not debit another credit (actual: {repeat_close})')
+attendance_rollback_sql = (
+    f"SELECT (SELECT attendance_status FROM lesson_roster WHERE lesson_session_id='{session['id']}' AND store_id='main' AND student_id='{student['id']}') AS attendance, "
+    f"(SELECT status||':'||COALESCE(credit_ledger_id,'') FROM lesson_credit_outcomes WHERE lesson_session_id='{session['id']}' AND store_id='main' AND student_id='{student['id']}') AS outcome, "
+    f"(SELECT version FROM course_packages WHERE id='{package['id']}' AND store_id='main') AS package_version, "
+    f"(SELECT COALESCE(SUM(credits_delta),0) FROM course_credit_ledger WHERE package_id='{package['id']}') AS balance, "
+    f"(SELECT COUNT(*) FROM course_credit_ledger WHERE package_id='{package['id']}' AND kind='REVERSAL') AS reversals, "
+    f"(SELECT COUNT(*) FROM attendance_changes WHERE lesson_session_id='{session['id']}' AND store_id='main' AND student_id='{student['id']}') AS changes, "
+    f"(SELECT COUNT(*) FROM audit_logs WHERE actor_id='{setup['id']}' AND entity_id='{session['id']}' AND action='lesson.attendance_corrected' "
+    f"AND json_extract(detail_json,'$.studentId')='{student['id']}') AS audits, "
+    f"(SELECT COUNT(*) FROM domain_events WHERE store_id='main' AND entity_id='{session['id']}' AND student_id='{student['id']}' AND type='attendance.corrected') AS events;"
+)
+attendance_rollback_baseline = d1_rows(attendance_rollback_sql)
+d1(f"CREATE TRIGGER fail_attendance_event_for_test BEFORE INSERT ON domain_events "
+   f"WHEN NEW.type='attendance.corrected' AND NEW.actor_id='{setup['id']}' "
+   "BEGIN SELECT RAISE(ABORT,'injected attendance correction event failure'); END;")
+attendance_failure_status, _, _, _ = call('POST', f"/admin/sessions/{session['id']}/attendance-corrections", {
+    'studentId': student['id'], 'status': 'ABSENT', 'reason': '更正回滚故障注入',
+}, admin, extra={'idempotency-key': f'attendance-correction-{suffix}-rollback'})
+d1('DROP TRIGGER fail_attendance_event_for_test;')
+attendance_rollback_after = d1_rows(attendance_rollback_sql)
+check(attendance_failure_status >= 500 and attendance_rollback_after == attendance_rollback_baseline,
+      f"failed attendance-correction event rolls back attendance and credit reversal "
+      f"(status={attendance_failure_status}, unchanged={attendance_rollback_after == attendance_rollback_baseline})")
 corrected_absent, _ = ok('POST', f"/admin/sessions/{session['id']}/attendance-corrections", {
     'studentId': student['id'], 'status': 'ABSENT', 'reason': '隔离集成纠错测试',
 }, admin, extra={'idempotency-key': f'attendance-correction-{suffix}-absent'})
