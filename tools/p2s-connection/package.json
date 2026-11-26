@@ -1,0 +1,17 @@
+{
+  "name": "@taiyue/p2s-connection",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node index.mjs",
+    "gateway": "node gateway.mjs",
+    "gateway-node": "node node-gateway.mjs",
+    "test:telemetry": "node --test telemetry.test.mjs",
+    "check": "node --check index.mjs && node --check config.mjs && node --check client.mjs && node --check ftps.mjs && node --check gateway.mjs && node --check node-gateway.mjs && node --check dev-lan.mjs"
+  },
+  "dependencies": {
+    "basic-ftp": "^6.2.6",
+    "mqtt": "^5.14.1",
+    "ws": "^8.18.3"
+  }
+}

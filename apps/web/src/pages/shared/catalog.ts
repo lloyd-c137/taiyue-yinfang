@@ -12,8 +12,8 @@ export interface Model {
 export interface Font { id: string; name: string; styleTag: string }
 
 /** 把手库：老师只看到已上架的；管理员 all=true 看全部（包括缺文件的） */
-export const useModels = (all = false, forStudent?: string | null) => useQuery({
-  queryKey: ['models', all ? 'all' : 'listed', forStudent ?? ''],
+export const useModels = (all = false, forStudent?: string | null, scope = 'live') => useQuery({
+  queryKey: scope === 'live' ? ['models', all ? 'all' : 'listed', forStudent ?? ''] : ['models', scope, all ? 'all' : 'listed', forStudent ?? ''],
   queryFn: () => api<{ items: Model[] }>(`/models?${new URLSearchParams({ ...(all ? { all: '1' } : {}), ...(forStudent ? { forStudent } : {}) })}`),
 });
 /** 商城角标：同班换过 > 本月热门 > 本月换了 N 次（都是真实数据） */
@@ -23,7 +23,7 @@ export function socialTag(m: Model): { tag: 'classmates' | 'hot' | 'popular' | '
   if (m.popular30 > 0) return { tag: 'popular', text: `本月换了 ${m.popular30} 次` };
   return { tag: 'none', text: null };
 }
-export const useFonts = () => useQuery({ queryKey: ['fonts'], queryFn: () => api<{ items: Font[] }>('/fonts') });
+export const useFonts = (scope = 'live') => useQuery({ queryKey: scope === 'live' ? ['fonts'] : ['fonts', scope], queryFn: () => api<{ items: Font[] }>('/fonts') });
 export function pickFont(fonts: Font[] | undefined, tag: string) { return fonts?.find((f) => f.styleTag === tag) ?? fonts?.[0]; }
 
 /** 名称里去掉「（无需AMS）」「| 分件」这类打印说明，老师和孩子看着更清楚 */

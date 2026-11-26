@@ -1,17 +1,23 @@
 import { Hono } from 'hono';
 import { ZodError } from 'zod';
-import { Env, Actor, ApiError, id, now, one } from './lib/core';
+import { Env, Actor, ApiError, id, now, sameOriginRequest, writeDiagnosticLog } from './lib/core';
 import { auth } from './routes/auth';
 import { people } from './routes/people';
 import { catalog } from './routes/catalog';
 import { tasks } from './routes/tasks';
 import { admin } from './routes/admin';
 import { analytics } from './routes/analytics';
+import { courses } from './routes/courses';
+import { schedule } from './routes/schedule';
+import { profiles } from './routes/profiles';
+import { followups } from './routes/followups';
+import { wishlists } from './routes/wishlists';
+import { onboarding } from './routes/onboarding';
+import { experiments } from './routes/experiments';
 import { gateway, realtime } from './routes/gateway';
 import { orders } from './routes/orders';
 import { everyMinute, nightly } from './services/housekeeping';
-import { loadSession, COOKIE } from './lib/auth';
-import { getCookie } from 'hono/cookie';
+import { idempotencyMiddleware } from './lib/idempotency';
 export { StoreHub } from './do/StoreHub';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
@@ -19,44 +25,54 @@ const app = new Hono<H>();
 
 app.use('*', async (c, next) => {
   c.set('requestId', id());
+  const startedAt = performance.now();
   await next();
   c.header('x-request-id', c.get('requestId'));
   c.header('x-content-type-options', 'nosniff');
   c.header('referrer-policy', 'same-origin');
-  if (c.req.path.startsWith('/api/')) c.header('cache-control', 'no-store');
+  if (c.req.path.startsWith('/api/') || c.req.path.startsWith('/gateway/')) c.header('cache-control', 'no-store');
+  if (c.req.path.startsWith('/api/')) {
+    let errorCode: string | null = null;
+    if (c.res.status >= 400) {
+      try { errorCode = (await c.res.clone().json() as { code?: string }).code ?? null; } catch { /* non-JSON error */ }
+    }
+    const level = c.res.status >= 500 ? 'ERROR' : c.res.status >= 400 ? 'WARN' : 'INFO';
+    const actor = (c.get('actor') as { id?: string } | undefined)?.id ?? null;
+    await writeDiagnosticLog(c.env.DB, {
+      level, service: 'api', storeId: c.env.STORE_ID, event: c.res.status >= 400 ? 'request.failed' : 'request.completed',
+      requestId: c.get('requestId'), actorId: actor, method: c.req.method,
+      path: c.req.path, status: c.res.status, durationMs: Math.round(performance.now() - startedAt),
+      errorCode, context: { cfRay: c.req.header('cf-ray') ?? null },
+    });
+  }
 });
 
 // CSRF：写请求必须带自定义头，且来源一致
 app.use('/api/*', async (c, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && c.req.path !== '/api/v1/auth/setup') {
     if (c.req.header('x-requested-with') !== 'taiyue') throw new ApiError(403, 'CSRF', '请求来源不对');
-    const origin = c.req.header('origin');
-    if (origin && new URL(origin).host !== new URL(c.req.url).host) throw new ApiError(403, 'CSRF', '请求来源不对');
+    if (c.req.header('origin') && !sameOriginRequest(c.req.raw, c.env.APP_ENV)) throw new ApiError(403, 'CSRF', '请求来源不对');
   }
   await next();
 });
 
 // 幂等：同一用户 + Idempotency-Key 的写请求只执行一次
-app.use('/api/v1/*', async (c, next) => {
-  const key = c.req.header('idempotency-key');
-  if (!key || ['GET', 'HEAD'].includes(c.req.method) || key.length > 80) return next();
-  const s = await loadSession(c.env, getCookie(c, COOKIE));
-  if (!s) return next();
-  const hit = await one<{ status: number; body: string }>(c.env.DB, 'SELECT status, body FROM idempotency WHERE user_id=? AND key=?', s.user_id, key);
-  if (hit) return new Response(hit.body, { status: hit.status, headers: { 'content-type': 'application/json', 'x-idempotent-replay': '1' } });
-  await next();
-  if (c.res.status < 500 && c.res.headers.get('content-type')?.includes('application/json')) {
-    const body = await c.res.clone().text();
-    await c.env.DB.prepare('INSERT OR IGNORE INTO idempotency (user_id, key, status, body, created_at) VALUES (?,?,?,?,?)').bind(s.user_id, key, c.res.status, body.slice(0, 100_000), now()).run();
-  }
-});
+app.use('/api/v1/*', idempotencyMiddleware());
 
 app.get('/api/v1/health', (c) => c.json({ ok: true, env: c.env.APP_ENV }));
 app.route('/api/v1/auth', auth);
 app.route('/api/v1/realtime', realtime);
-app.route('/api/v1', analytics);
+app.route('/api/v1/experiments', experiments);
+app.route('/api/v1/onboarding', onboarding);
+// Mount authenticated TECH order routes before analytics' API-wide middleware.
 app.route('/api/v1/tech', orders);
+app.route('/api/v1', analytics);
+app.route('/api/v1/admin/profiles', profiles);
+app.route('/api/v1/admin/followups', followups);
+app.route('/api/v1/wishlist', wishlists);
 app.route('/api/v1/admin', admin);
+app.route('/api/v1/admin/courses', courses);
+app.route('/api/v1', schedule);
 app.route('/api/v1', people);
 app.route('/api/v1', catalog);
 app.route('/api/v1', tasks);

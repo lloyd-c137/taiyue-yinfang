@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { COLORS, PRINTER_LABEL, PrinterStatus, TaskStatus, PricingRule, colorById, humanFailure, MODEL_CATEGORIES, GRADE_BANDS, gradeLabel, gradeMatches } from '@taiyue/shared';
-import { api, ApiErr, fileUrl } from '../../lib/api';
+import { api, ApiErr, fileUrl, inPracticeMode } from '../../lib/api';
 import { useMe, logout } from '../../lib/auth';
 import { AdminPill, Avatar, Coin, Empty, Feedback, HandleImg, Icon, Loading, Mascot, Modal, Toast, timeAgo } from '../../components/ui';
 import { itemName } from '../shared/TaskDetail';
@@ -15,11 +15,12 @@ const NAV = [
   { to: '/a', icon: 'home', label: '今天', end: true }, { to: '/a/pickup', icon: 'gift', label: '发成品' }, { to: '/a/students', icon: 'user', label: '学生' },
   { to: '/a/points', icon: 'coins', label: '积分' }, { to: '/a/catalog', icon: 'cube', label: '模型和价格' }, { to: '/a/data', icon: 'chart', label: '数据' }, { to: '/a/accounts', icon: 'users', label: '账号和设置' },
 ];
-const useToday = () => useQuery({ queryKey: ['today'], queryFn: () => api<any>('/admin/today'), refetchInterval: 30_000 });
+const useToday = (enabled = true) => useQuery({ queryKey: ['today'], queryFn: () => api<any>('/admin/today'), refetchInterval: 30_000, enabled });
 
-export function AdminShell({ children }: { children: ReactNode }) {
+export function AdminShell({ children, practice = false }: { children: ReactNode; practice?: boolean }) {
   const me = useMe();
-  const t = useToday();
+  const t = useToday(!practice);
+  if (practice) return <div className="ty adminshell"><main className="adminmain" style={{ maxWidth: 1280, width: '100%', margin: '0 auto' }}>{children}</main></div>;
   return (
     <div className="ty adminshell">
       <aside className="side" aria-label="管理后台导航">
@@ -47,8 +48,8 @@ function ReplayTutorial() {
   return <button className="nav" style={{ marginTop: 'auto', fontSize: 15, height: 46, color: '#6E6E6E', background: 'none', border: 0, cursor: 'pointer', fontFamily: 'inherit', fontWeight: 800 }} onClick={async () => { await ob.reset(); nav('/a'); }}><Icon n="eye" s={22} />再看一遍新手教程</button>;
 }
 
-const Head = ({ title, sub, actions }: { title: string; sub?: string; actions?: ReactNode }) => (
-  <div className="spread" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><div className="col" style={{ gap: 6 }}><h1 style={{ fontSize: 32, fontWeight: 900 }}>{title}</h1>{sub && <span className="note">{sub}</span>}</div><div className="row" style={{ flexWrap: 'wrap' }}>{actions}</div></div>
+const Head = ({ title, sub, actions, tour }: { title: string; sub?: string; actions?: ReactNode; tour?: string }) => (
+  <div className="spread" data-tour={tour} style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><div className="col" style={{ gap: 6 }}><h1 style={{ fontSize: 32, fontWeight: 900 }}>{title}</h1>{sub && <span className="note">{sub}</span>}</div><div className="row" style={{ flexWrap: 'wrap' }}>{actions}</div></div>
 );
 const Tabs = ({ names, value, onChange }: { names: [string, string][]; value: string; onChange: (v: string) => void }) => (
   <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} role="tablist">{names.map(([k, l]) => <button key={k} role="tab" aria-selected={value === k} className={`chip${value === k ? ' on' : ''}`} style={{ height: 44, fontSize: 16 }} onClick={() => onChange(k)}>{l}</button>)}</div>
@@ -78,7 +79,7 @@ export function Today() {
         { art: <SlideArt icon="coins" bg="#E3F6DC" fg="#3E9F2B" />, title: '查学生、改积分、改价格', text: <>「学生」看每个人的分和记录；「积分」能撤回点错的；<br />「模型和价格 → 把手积分」直接改每个把手要多少分。</> },
       ]} />
       {setup.data && <SetupChecklist s={setup.data} />}
-      <Head title="今天" sub={new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })} />
+      <Head title="今天" tour="admin-workbench" sub={new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })} />
       <h2 className="sec" style={{ fontSize: 22 }}>需要你处理</h2>
       {todo.length === 0 ? <div className="card row" style={{ padding: 20 }}><Mascot s={56} /><b className="big">都处理完了，休息一下吧</b></div> :
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(520px, 100%), 1fr))', gap: 16 }}>
@@ -133,7 +134,7 @@ export function Data() {
   const tab = sp.get('tab') ?? 'overview';
   return (
     <>
-      <Head title="数据" />
+      <Head title="数据中心" tour="admin-data" />
       <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['overview', '概况'], ['classes', '上课'], ['redeem', '兑换'], ['shop', '商城']]} />
       {tab === 'classes' ? <ClassesData /> : tab === 'redeem' ? <RedeemData /> : tab === 'shop' ? <ShopData /> : <Overview />}
     </>
@@ -157,7 +158,8 @@ function Overview() {
   const [range, setRange] = useState('30'), [cls, setCls] = useState(''), [stu, setStu] = useState(''), [pr, setPr] = useState('');
   const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
   const students = useQuery({ queryKey: ['students', cls], queryFn: () => api<{ items: any[] }>(`/students${cls ? `?classId=${cls}` : ''}`) });
-  const params = new URLSearchParams({ from: rangeFrom(range), ...(cls ? { classId: cls } : {}), ...(stu ? { studentId: stu } : {}), ...(pr ? { printerId: pr } : {}) });
+  const from = useMemo(() => rangeFrom(range), [range]);
+  const params = new URLSearchParams({ from, ...(cls ? { classId: cls } : {}), ...(stu ? { studentId: stu } : {}), ...(pr ? { printerId: pr } : {}) });
   const q = useQuery({ queryKey: ['report', params.toString()], queryFn: () => api<any>(`/admin/reports/summary?${params}`) });
   const max = Math.max(1, ...(q.data?.daily ?? []).map((d: any) => d.n));
   return (
@@ -184,16 +186,43 @@ function Overview() {
 // ---- 上课：每个学生上次 / 这次 / 间隔 ----
 function ClassesData() {
   const [sp] = useSearchParams();
-  const [cls, setCls] = useState(''), [view, setView] = useState(sp.get('view') ?? 'all'), [kw, setKw] = useState(''), [open, setOpen] = useState<string | null>(null);
+  const [cls, setCls] = useState(''), [view, setView] = useState(sp.get('view') ?? 'all'), [kw, setKw] = useState(''), [open, setOpen] = useState<string | null>(null), [days, setDays] = useState(30);
   const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
   const q = useQuery({ queryKey: ['an-students', cls], queryFn: () => api<any>(`/admin/analytics/students${cls ? `?classId=${cls}` : ''}`) });
+  const lessons = useQuery({ queryKey: ['lesson-metrics', days, cls], queryFn: () => api<any>(`/admin/analytics/lessons?days=${days}${cls ? `&classId=${encodeURIComponent(cls)}` : ''}`) });
+  const teacherEfficiency = useQuery({ queryKey: ['teacher-efficiency', days], queryFn: () => api<any>(`/admin/analytics/teacher-efficiency?days=${days}`) });
   if (!q.data) return <Loading />;
   const d = q.data, s = d.summary;
   const k = kw.trim().toLowerCase();
   const rows = (d.items as any[]).filter((r) => (view === 'absent' ? r.absent : view === 'never' ? !r.lastDay : true) && (!k || `${r.name}${r.login}`.toLowerCase().includes(k)));
   return (
     <>
-      <p className="note" style={{ fontSize: 15 }}>「上课」按登分算：学生当天被老师加过或扣过分，就记一次上课（撤回的不算）。时间是当天第一次登分的时间。</p>
+      <section className="card col" style={{ padding: 18, gap: 12 }} aria-labelledby="lesson-metrics-title">
+        <div className="spread" style={{ flexWrap: 'wrap', gap: 10 }}><div><h2 id="lesson-metrics-title" className="sec">真实课堂与消课</h2><p className="note">只统计已结束的 V2 课堂；请假、取消、未确认和未来课程不会算作缺课。</p></div><label className="col" style={{ gap: 4 }}>统计范围<select className="input" value={days} onChange={(event) => setDays(Number(event.target.value))}><option value={7}>近 7 天</option><option value={30}>近 30 天</option><option value={90}>近 90 天</option></select></label></div>
+        {lessons.isLoading ? <Loading /> : lessons.isError ? <p className="err" role="alert">真实课堂数据暂时无法读取。</p> : lessons.data && <>
+          <Kpis items={[
+            ['已结束课堂', `${lessons.data.counts.completedSessions} 节`],
+            ['实际到课', `${lessons.data.rates.attended} 人次`, `${lessons.data.counts.present} 正常 · ${lessons.data.counts.makeup} 补课`],
+            ['到课率', lessons.data.rates.attendanceRate == null ? '暂无数据' : `${Math.round(lessons.data.rates.attendanceRate * 100)}%`, `分母 ${lessons.data.rates.attendanceDenominator} 人次（排除请假）`],
+            ['到课后消课覆盖', lessons.data.rates.creditCoverageRate == null ? '暂无数据' : `${Math.round(lessons.data.rates.creditCoverageRate * 100)}%`, `${lessons.data.counts.consumedCredits} 到课已扣 · ${lessons.data.counts.noValidCredits} 无有效课时 · ${lessons.data.counts.policyBilledNonAttendanceCredits} 请假/缺课按政策扣课`],
+            ['待核对课时结果', `${lessons.data.counts.pendingCreditOutcomes} 人次`],
+          ]} />
+          <p className="note">{lessons.data.definitions.creditCoverageRate} 时间范围：近 {days} 天 · {lessons.data.window.timezone}。这些指标描述记录完整度与课堂事实，不代表教师质量。</p>
+          {lessons.data.counts.pendingCreditOutcomes > 0 && <p className="err" role="status">有到课记录尚无扣课结果，请检查课时账本。</p>}
+        </>}
+        <div style={{ borderTop: '1px solid #eee', paddingTop: 12 }}><h3 className="sec">老师课堂操作</h3>
+          {teacherEfficiency.isLoading ? <Loading /> : teacherEfficiency.isError ? <p className="err" role="alert">课堂操作数据暂时无法读取。</p> : teacherEfficiency.data && <>
+            <Kpis items={[
+              ['课堂流程开始', `${teacherEfficiency.data.metrics.startedFlows} 次`],
+              ['完成记录', `${teacherEfficiency.data.metrics.completedFlows} 次`, teacherEfficiency.data.metrics.completionRate == null ? '暂无数据' : `完成 ${Math.round(teacherEfficiency.data.metrics.completionRate * 100)}%`],
+              ['中位用时', teacherEfficiency.data.metrics.medianDurationSeconds == null ? '暂无数据' : `${teacherEfficiency.data.metrics.medianDurationSeconds} 秒`],
+              ['曾遇失败', `${teacherEfficiency.data.metrics.failedFlows} 次`],
+            ]} />
+            <p className="note">{teacherEfficiency.data.note}</p>
+          </>}
+        </div>
+      </section>
+      <p className="note" style={{ fontSize: 15 }}>历史参考：「上课」按 V1.2 积分流水推算：学生当天被老师加过或扣过分就记一次；撤回的不算。它不是 V2 实际到课或消课数据。</p>
       <Kpis items={[
         ['学生', `${s.students} 人`],
         ['近 30 天来过', `${s.active30} 人`, `共上课 ${s.sessions30} 次`],
@@ -208,7 +237,7 @@ function ClassesData() {
         <div style={{ position: 'relative', flex: 1, minWidth: 200 }}><label htmlFor="ck" className="sr">找学生</label><input id="ck" className="input" placeholder="找学生" value={kw} onChange={(e) => setKw(e.target.value)} style={{ background: '#fff', height: 46 }} /></div>
         <a className="btn btn-w btn-sm" href="/api/v1/admin/analytics/export?type=classes"><Icon n="download" />导出全部上课记录</a>
       </div>
-      <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>学生</th><th>班级</th><th>这次上课</th><th>上次上课</th><th>间隔</th><th>平均间隔</th><th>近 30 天</th><th>多久没来</th><th>兑换</th><th>可用积分</th><th /></tr></thead><tbody>
+      <div className="card" data-tour="admin-profiles" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>学生</th><th>班级</th><th>这次上课</th><th>上次上课</th><th>间隔</th><th>平均间隔</th><th>近 30 天</th><th>多久没来</th><th>兑换</th><th>可用积分</th><th /></tr></thead><tbody>
         {rows.map((r) => <tr key={r.id}>
           <td><span className="row" style={{ fontSize: 17 }}><Avatar name={r.name} s={32} />{r.name}</span></td><td className="muted">{r.classes ?? '—'}</td>
           <td>{r.lastAt ? fmtTime(r.lastAt) : '—'}</td><td className="muted">{r.prevAt ? fmtTime(r.prevAt) : '—'}</td>
@@ -224,28 +253,48 @@ function ClassesData() {
   );
 }
 
-function StudentTimeline({ id, onClose }: { id: string; onClose: () => void }) {
-  const q = useQuery({ queryKey: ['an-student', id], queryFn: () => api<any>(`/admin/analytics/students/${id}`) });
-  return (
-    <Modal label="学生记录" onClose={onClose}>
-      {!q.data ? <Loading /> : <>
-        <h2 style={{ fontSize: 24, fontWeight: 900 }}>{q.data.student.name}<span className="note" style={{ fontSize: 15, marginLeft: 8 }}>{q.data.student.login} · {q.data.student.classes ?? ''}</span></h2>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16, maxHeight: '60vh', overflowY: 'auto' }}>
-          <section className="col" style={{ gap: 8 }}><b className="big">每次上课 · {q.data.classes.length} 次</b>
-            {q.data.classes.map((c: any) => <div key={c.day} className="card col" style={{ padding: '10px 12px', gap: 2 }}>
-              <div className="spread"><b>{fmtTime(c.firstAt)}</b><span className={`pill ${c.net >= 0 ? 'p-bam' : 'p-red'}`}>{c.net >= 0 ? '+' : '−'}{Math.abs(c.net)} 分</span></div>
-              <span className="note" style={{ fontSize: 13 }}>{c.teachers ?? ''}{c.prevDay ? ` · 离上次 ${fmtGap(c.gap)}` : ' · 第一次'}</span></div>)}
-            {!q.data.classes.length && <p className="note">还没有上课记录</p>}</section>
-          <section className="col" style={{ gap: 8 }}><b className="big">每次兑换 · {q.data.redemptions.length} 次</b>
-            {q.data.redemptions.map((r: any) => <div key={r.id} className="card col" style={{ padding: '10px 12px', gap: 2 }}>
-              <div className="spread"><b>{fmtTime(r.at)}</b><span className="coin"><Coin s={14} />{r.points}</span></div>
-              <span style={{ fontSize: 14 }}>{r.item}</span>
-              <span className="note" style={{ fontSize: 13 }}>{r.gapDays == null ? '第一次兑换' : `离上次兑换 ${fmtGap(r.gapDays)}`} · 攒了 {r.classesSincePrev} 节课{r.daysAfterClass === 0 ? ' · 上课当天换的' : ''}</span></div>)}
-            {!q.data.redemptions.length && <p className="note">还没有兑换过</p>}</section>
-        </div>
-      </>}
-    </Modal>
-  );
+export function StudentTimeline({ id, onClose }: { id: string; onClose: () => void }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['profile-student', id], queryFn: () => api<any>(`/admin/profiles/students/${id}`) });
+  const [timelineOffset, setTimelineOffset] = useState(0);
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [detailsError, setDetailsError] = useState('');
+  const [details, setDetails] = useState({ grade: '', guardianName: '', guardianPhone: '', reason: '信息核对' });
+  const saveDetails = useMutation({
+    mutationFn: () => api(`/admin/profiles/students/${id}/details`, { method: 'PATCH', body: {
+      grade: details.grade.trim() || null, guardianName: details.guardianName.trim() || null,
+      guardianPhone: details.guardianPhone.trim() || null, reason: details.reason,
+    } }),
+    onSuccess: () => { setEditingDetails(false); setDetailsError(''); qc.invalidateQueries({ queryKey: ['profile-student', id] }); },
+    onError: (error: any) => setDetailsError(error.message || '资料保存失败，请重试。'),
+  });
+  const timeline = useQuery({ queryKey: ['profile-student-timeline', id, timelineOffset], queryFn: () => api<any>(`/admin/profiles/students/${id}/timeline?limit=50&offset=${timelineOffset}`) });
+  const attendanceLabel: Record<string, string> = { UNCONFIRMED: '待确认', PRESENT: '到课', EXCUSED: '请假', ABSENT: '缺课', MAKEUP: '补课', CANCELLED: '取消' };
+  return <Modal label="学生动态档案" onClose={onClose}>
+    {q.isLoading ? <Loading /> : q.isError ? <div className="card" role="alert" style={{ padding: 16, color: '#B42A22' }}>学生档案暂时无法读取，请稍后重试。</div> : q.data ? <>
+      <div className="spread" style={{ alignItems: 'start', gap: 12 }}><h2 style={{ fontSize: 24, fontWeight: 900, minWidth: 0 }}>{q.data.student.name}<span className="note" style={{ fontSize: 15, marginLeft: 8 }}>{q.data.student.login} · {q.data.classes.map((c: any) => c.name).join('、') || '未加入班级'}</span></h2><button type="button" className="iconbtn" aria-label="关闭学生动态档案" onClick={onClose}>×</button></div>
+      <section className="card col" style={{ padding: 14, gap: 10, margin: '10px 0' }}>
+        <div className="spread" style={{ flexWrap: 'wrap' }}><b className="big">基础资料</b><button className="btn btn-w btn-sm" onClick={() => { setDetails({ grade: q.data.student.grade ?? '', guardianName: q.data.student.guardianName ?? '', guardianPhone: q.data.student.guardianPhone ?? '', reason: '信息核对' }); setDetailsError(''); setEditingDetails(!editingDetails); }}>编辑基础资料</button></div>
+        {!editingDetails ? <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}><span className="pill p-gray">年级：{q.data.student.grade || '未记录'}</span><span className="pill p-gray">监护人：{q.data.student.guardianName || '未记录'}</span><span className="pill p-gray">联系电话：{q.data.student.guardianPhone || '未记录'}</span></div> : <form className="col" style={{ gap: 10 }} onSubmit={(event) => { event.preventDefault(); saveDetails.mutate(); }}>
+          <div className="row" style={{ flexWrap: 'wrap', alignItems: 'end' }}><label className="col" style={{ gap: 4, flex: '1 1 130px' }}>年级<input className="input" maxLength={20} value={details.grade} onChange={(event) => setDetails({ ...details, grade: event.target.value })} /></label><label className="col" style={{ gap: 4, flex: '1 1 180px' }}>监护人姓名<input className="input" maxLength={60} value={details.guardianName} onChange={(event) => setDetails({ ...details, guardianName: event.target.value })} /></label><label className="col" style={{ gap: 4, flex: '1 1 180px' }}>监护人电话<input className="input" type="tel" maxLength={40} value={details.guardianPhone} onChange={(event) => setDetails({ ...details, guardianPhone: event.target.value })} /></label><label className="col" style={{ gap: 4 }}>修改原因<select className="input" value={details.reason} onChange={(event) => setDetails({ ...details, reason: event.target.value })}>{['信息核对', '年级更新', '联系信息更正', '隐私删除', '其他'].map((reason) => <option key={reason}>{reason}</option>)}</select></label></div>
+          <p className="note">清空监护人电话会删除已保存的号码。现有资料未记录的字段不会自动补造。</p>{detailsError && <p className="err" role="alert">{detailsError}</p>}<div className="row"><button className="btn btn-r btn-sm" type="submit" disabled={saveDetails.isPending}>{saveDetails.isPending ? '保存中…' : '保存资料'}</button><button className="btn btn-w btn-sm" type="button" onClick={() => setEditingDetails(false)}>取消</button></div>
+        </form>}
+      </section>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 8, margin: '12px 0' }}><span className="pill p-sky">近 7 天到课 {q.data.attendanceSummary.last7Days}</span><span className="pill p-sky">近 30 天到课 {q.data.attendanceSummary.last30Days}</span><span className="pill p-bam">课时余额 {q.data.packages.reduce((n: number, p: any) => n + p.balance, 0)}</span><span className="pill p-bam">可用积分 {q.data.points.available}</span>{q.data.attendanceSummary.nextSession && <span className="pill p-green">下次上课 {fmtTime(q.data.attendanceSummary.nextSession.startsAt)}</span>}</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 16, maxHeight: '62vh', overflowY: 'auto', paddingRight: 4 }}>
+        <section className="col" style={{ gap: 8 }}><b className="big">报名与课包</b>{q.data.packages.map((p: any) => <div key={p.id} className="card col" style={{ padding: '10px 12px', gap: 3 }}><div className="spread"><b>{p.name}</b><span className="pill p-sky">{p.status}</span></div><span className="note">剩余 {p.balance} 节 · 购买 {p.purchasedCredits} 节 · 赠送 {p.giftedCredits} 节</span><span className="note">{p.paidAmountCents == null ? '未记录付款金额' : `实付 ${(p.paidAmountCents / 100).toFixed(2)} 元`} · 有效期至 {p.expiresAt ? fmtTime(p.expiresAt) : '未设置'}</span></div>)}{!q.data.packages.length && <p className="note">未记录课包</p>}{q.data.enrollments.map((e: any) => <div key={e.id} className="note">报名 · {e.courseType} · {fmtTime(e.enrolledAt)}{e.note ? ` · ${e.note}` : ''}</div>)}</section>
+        <section className="col" style={{ gap: 8 }}><b className="big">到课记录 · {q.data.attendanceSummary.totalRecorded} 次已确认</b>{q.data.attendance.filter((a: any) => a.sessionStatus === 'COMPLETED').slice(0, 40).map((a: any) => <div key={a.sessionId} className="card row" style={{ padding: '9px 12px', justifyContent: 'space-between' }}><span>{fmtTime(a.startsAt)} · {a.className ?? '个人课程'}</span><span className={`pill ${a.status === 'PRESENT' || a.status === 'MAKEUP' ? 'p-green' : a.status === 'ABSENT' ? 'p-red' : 'p-bam'}`}>{attendanceLabel[a.status] ?? a.status}</span></div>)}{!q.data.attendance.length && <p className="note">没有独立到课记录</p>}</section>
+        <section className="col" style={{ gap: 8 }}><b className="big">积分流水</b>{q.data.points.ledger.slice(0, 40).map((p: any) => <div key={p.id} className="card row" style={{ padding: '9px 12px', justifyContent: 'space-between' }}><span>{fmtTime(p.at)} · {p.reason || p.kind}</span><b>{p.amount > 0 ? '+' : ''}{p.amount}</b></div>)}{!q.data.points.ledger.length && <p className="note">还没有积分流水</p>}</section>
+        <section className="col" style={{ gap: 8 }}><b className="big">作品心愿 · {q.data.wishlist.length} 件</b>{q.data.wishlist.map((w: any) => <div key={w.id} className="card spread" style={{ padding: '9px 12px' }}><span>{w.title}{w.isGoal ? ' · 当前目标' : ''}</span><span className={`pill ${w.modelStatus === 'LISTED' ? 'p-green' : 'p-gray'}`}>{w.modelStatus === 'LISTED' ? '可兑换' : '暂不可兑换'}</span></div>)}{!q.data.wishlist.length && <p className="note">还没有收藏或心愿目标</p>}</section>
+        <section className="col" style={{ gap: 8 }}><b className="big">兑换与交付 · {q.data.orders.length} 笔</b>{q.data.orders.slice(0, 40).map((r: any) => <div key={r.id} className="card col" style={{ padding: '10px 12px', gap: 2 }}><div className="spread"><b>{fmtTime(r.at)}</b><span className="coin"><Coin s={14} />{r.points}</span></div><span style={{ fontSize: 14 }}>{r.item}</span><span className="note" style={{ fontSize: 13 }}>{r.status}{r.pickedUpAt ? ` · 已于 ${fmtTime(r.pickedUpAt)} 交付` : ''}</span></div>)}{!q.data.orders.length && <p className="note">还没有兑换记录</p>}</section>
+        <section className="col" style={{ gap: 8, gridColumn: '1 / -1' }}><b className="big">个人时间线 · 共 {timeline.data?.total ?? '…'} 条</b>
+          {timeline.isLoading ? <p className="note">正在读取记录…</p> : timeline.isError ? <p className="err" role="alert">时间线暂时无法读取，请重试。</p> : timeline.data?.items.map((e: any) => <div key={`${e.type}-${e.referenceId}-${e.at}`} className="spread card" style={{ padding: '8px 12px', gap: 12 }}><span>{e.label}</span><span className="note" style={{ flex: 1 }}>{e.detail}</span><time className="note">{fmtTime(e.at)}</time></div>)}
+          {!timeline.isLoading && !timeline.isError && !timeline.data?.total && <p className="note">暂无可追溯的业务记录</p>}
+          {!!timeline.data?.total && <div className="row" style={{ justifyContent: 'space-between', marginTop: 4 }}><button className="btn btn-w btn-sm" disabled={!timeline.data.hasPrevious || timeline.isFetching} onClick={() => setTimelineOffset(Math.max(0, timelineOffset - 50))}>上一页</button><span className="note">第 {Math.floor(timelineOffset / 50) + 1} / {Math.max(1, Math.ceil(timeline.data.total / 50))} 页</span><button className="btn btn-w btn-sm" disabled={!timeline.data.hasMore || timeline.isFetching} onClick={() => setTimelineOffset(timelineOffset + 50)}>下一页</button></div>}
+        </section>
+      </div>
+    </> : null}
+  </Modal>;
 }
 
 // ---- 兑换：每一次兑换时间、间隔 ----
@@ -301,6 +350,13 @@ function ShopData() {
           <div className="bar" style={{ height: 14 }}><i style={{ width: `${(s.n / top) * 100}%`, background: i === f.length - 1 ? '#3FA02F' : '#7CC4EE' }} /></div></div>)}
         <p className="note" style={{ fontSize: 13 }}>同期实际兑换 {q.data.tasks} 件（含管理员下单、埋点没记上的）</p></section>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 18 }}>
+        <section className="card col" style={{ padding: 22 }}><h2 className="sec">学生心愿与后续兑换</h2>
+          <div className="spread"><span>本期收藏记录</span><b>{q.data.wishlist.selections}</b></div>
+          <div className="spread"><span>涉及学生</span><b>{q.data.wishlist.students}</b></div>
+          <div className="spread"><span>收藏后兑换同一作品</span><b>{q.data.wishlist.redeemedAfterSelection} · {pct(q.data.wishlist.redeemedAfterSelection, q.data.wishlist.selections)}</b></div>
+          <div className="spread"><span>当前有效收藏 / 心愿目标</span><b>{q.data.wishlist.activeFavorites} / {q.data.wishlist.currentGoals}</b></div>
+          <p className="note" style={{ fontSize: 13 }}>{q.data.wishlist.selections < 10 ? '样本不足，当前只展示观察数量。' : '按本期收藏记录之后、所选时间范围内的同学生同作品兑换统计。'} 兑换行为不代表到课改善，也不能证明心愿导致了兑换。</p>
+        </section>
         <section className="card col" style={{ padding: 22 }}><h2 className="sec">角标有没有用</h2>
           <table className="tbl"><thead><tr><th>把手上的角标</th><th>被点开</th><th>最后兑换</th><th>转化</th><th>平均位置</th></tr></thead><tbody>
             {q.data.tags.map((t: any) => <tr key={t.tag}><td>{tagName[t.tag] ?? t.tag}</td><td>{t.picks}</td><td>{t.redeemed}</td><td>{pct(t.redeemed, t.picks)}</td><td className="muted">第 {t.avgPos ? Math.round(t.avgPos) : '—'} 个</td></tr>)}
@@ -333,7 +389,7 @@ export function Print() {
   const cancelReq = useMutation({ mutationFn: (p: { id: string; decision: string }) => api(`/admin/tasks/${p.id}/cancel-request`, { body: { decision: p.decision } }), onSuccess: (_, p) => { setToast({ m: p.decision === 'stop' ? '已发出停止，停下后在这里退分' : '会继续打完，已告诉学生', ok: true }); qc.invalidateQueries(); } });
   return (
     <>
-      <Head title="打印" />
+      <Head title="打印" tour="admin-print" />
       <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['ready', `等着开始 ${c.ready ?? ''}`], ['printing', `正在打印 ${c.printing ?? ''}`], ['problem', `有问题 ${c.problem ?? ''}`], ['done', `等着取 ${c.done ?? ''}`], ['all', '全部']]} />
       {q.isLoading ? <Loading /> : !q.data.items.length ? <Empty text={tab === 'problem' ? '没有问题，很好！' : '这里现在是空的'} /> : (
         <div className="col" style={{ gap: 14 }}>{q.data.items.map((t: any) => (
@@ -424,8 +480,10 @@ export function Resolve({ t, onClose, onDone }: { t: any; onClose: () => void; o
 // ---------------- 发成品（A-09）：学生不登录，按名字找到成品当面交给他 ----------------
 export function Pickup() {
   const qc = useQueryClient();
+  const scope = inPracticeMode() ? 'practice' : 'live';
   const [kw, setKw] = useState(''), [sel, setSel] = useState<string[]>([]), [ok, setOk] = useState<string | null>(null), [err, setErr] = useState<string | null>(null);
-  const list = useQuery({ queryKey: ['tasks', 'ready'], queryFn: () => api<{ items: any[] }>('/tasks?status=COMPLETED') });
+  const taskQueryKey = scope === 'practice' ? ['tasks', 'ready', 'practice'] : ['tasks', 'ready'];
+  const list = useQuery({ queryKey: taskQueryKey, queryFn: () => api<{ items: any[] }>('/tasks?status=COMPLETED') });
   const k = kw.trim().toLowerCase();
   const items = (list.data?.items ?? []).filter((t) => !k || `${t.studentName}${t.studentLogin ?? ''}${t.studentClasses ?? ''}`.toLowerCase().includes(k));
   const chosen = (list.data?.items ?? []).filter((t) => sel.includes(t.id));
@@ -433,13 +491,13 @@ export function Pickup() {
   const needPin = chosen.some((t) => t.base);
   const confirm = useMutation({
     mutationFn: () => api('/pickups/confirm', { body: { taskIds: sel } }),
-    onSuccess: () => { setOk(`已交给${names.join('、')}`); setSel([]); qc.invalidateQueries(); },
+    onSuccess: () => { setOk(`已交给${names.join('、')}`); setSel([]); qc.invalidateQueries({ queryKey: taskQueryKey }); },
     onError: (e: any) => setErr(e.message),
   });
   const toggle = (id: string) => setSel(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
   return (
     <>
-      <Head title="发成品" sub="学生来了，点他的名字，当面交给他" />
+      <Head title="发成品" tour="admin-pickup" sub="学生来了，点他的名字，当面交给他" />
       <div style={{ position: 'relative', maxWidth: 520 }}><label htmlFor="pq" className="sr">找学生</label><input id="pq" className="input" autoFocus placeholder="输入名字、学号或班级" value={kw} onChange={(e) => setKw(e.target.value)} style={{ paddingLeft: 48, background: '#fff', height: 60, fontSize: 20 }} /><span style={{ position: 'absolute', left: 14, top: 18, color: '#6E6E6E' }}><Icon n="search" /></span></div>
       {list.isLoading ? <Loading /> : !items.length ? <Empty text={k ? '没找到这个学生的成品' : '现在没有要发的成品'} /> :
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 14 }}>
@@ -453,7 +511,7 @@ export function Pickup() {
         </div>}
       {sel.length > 0 && <div className="card col a-fade" style={{ padding: 18, gap: 12, position: 'sticky', bottom: 16, borderColor: '#BFE6B2', maxWidth: 720 }}>
         {needPin && <div className="row" style={{ padding: '12px 14px', borderRadius: 14, background: '#FFF0D5', color: '#9A5200', fontWeight: 800 }}><Icon n="wrench" />交之前装好横销和卡簧（小零件别单独给孩子）</div>}
-        <div className="row"><button className="btn btn-g" style={{ flex: 2, minHeight: 60, fontSize: 20 }} disabled={confirm.isPending} onClick={() => confirm.mutate()}>交给{names.join('、')}（{sel.length} 件）</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => setSel([])}>重选</button></div>
+        <div className="row pickup-actions"><button className="btn btn-g" style={{ flex: 2, minHeight: 60, fontSize: 20 }} disabled={confirm.isPending} onClick={() => confirm.mutate()}>交给{names.join('、')}（{sel.length} 件）</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => setSel([])}>重选</button></div>
       </div>}
       {ok && <Toast msg={ok} onDone={() => setOk(null)} />}
       {err && <Toast msg={err} ok={false} onDone={() => setErr(null)} />}
@@ -480,7 +538,7 @@ export function Points() {
   const sName = sid ? items[0]?.studentName : null;
   return (
     <>
-      <Head title="积分" actions={<Link to={`/a/points/grant${sid ? `?s=${sid}` : ''}`} className="btn btn-g"><Icon n="plus" w={3} />给学生登分</Link>} />
+      <Head title="积分" tour="admin-points" actions={<Link to={`/a/points/grant${sid ? `?s=${sid}` : ''}`} className="btn btn-g"><Icon n="plus" w={3} />给学生登分</Link>} />
       {sid && <div className="row"><span className="pill p-sky" style={{ height: 40, fontSize: 16 }}>只看{sName ?? '这个学生'}</span><button className="link" onClick={() => { sp.delete('s'); setSp(sp); setRange('1'); }}>看全部学生</button></div>}
       <div className="row" style={{ flexWrap: 'wrap', alignItems: 'flex-end', gap: 10 }}>
         <Tabs value={range} onChange={setRange} names={[['1', '今天'], ['7', '这周'], ['30', '这个月'], ['365', '一年内']]} />
@@ -545,10 +603,10 @@ export function Students() {
 // ---------------- 模型和价格（A-03 / A-04）----------------
 export function Catalog() {
   const [sp, setSp] = useSearchParams();
-  const tab = sp.get('tab') ?? 'models';
+  const practice = inPracticeMode(), tab = practice ? (sp.get('tab') === 'models' ? 'models' : 'price') : sp.get('tab') ?? 'models';
   return (
     <>
-      <Head title="模型和价格" />
+      <Head title="模型和价格" tour="admin-catalog" />
       <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['models', '把手（模型）'], ['points', '把手积分'], ['price', '计价规则'], ['fonts', '字体']]} />
       {tab === 'price' ? <PricingTab /> : tab === 'points' ? <HandlePoints /> : tab === 'models' ? <ModelsTab /> : <FontsTab />}
     </>
@@ -557,7 +615,8 @@ export function Catalog() {
 
 function PricingTab() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['pricing'], queryFn: () => api<{ version: number; rule: PricingRule; examples: any }>('/pricing') });
+  const practice = inPracticeMode(), key = practice ? ['pricing', 'practice'] : ['pricing'];
+  const q = useQuery({ queryKey: key, queryFn: () => api<{ version: number; rule: PricingRule; examples: any }>('/pricing') });
   const [rule, setRule] = useState<PricingRule | null>(null), [toast, setToast] = useState<string | null>(null);
   useEffect(() => { if (q.data && !rule) setRule(q.data.rule); }, [q.data, rule]);
   const prev = useQuery({ queryKey: ['pricing-preview', JSON.stringify(rule)], queryFn: () => api<any>('/admin/pricing/preview', { body: rule, idem: false }), enabled: !!rule });
@@ -692,11 +751,12 @@ const MODEL_PAGE = 60;
 
 function ModelsTab() {
   const qc = useQueryClient();
-  const manual = useToday().data?.printMode !== 'AUTO';
-  const q = useQuery({ queryKey: ['models', 'all'], queryFn: () => api<{ items: Model[] }>('/models?all=1'), refetchInterval: (qq) => (qq.state.data?.items.some((m) => m.status === 'VALIDATING') ? 4000 : false) });
-  const [view, setView] = useState('NEEDS_FILE'), [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>('ALL'), [kw, setKw] = useState(''), [shown, setShown] = useState(MODEL_PAGE);
+  const practice = inPracticeMode(), queryKey = practice ? ['models', 'practice', 'all'] : ['models', 'all'], queryRoot = practice ? ['models', 'practice'] : ['models'];
+  const manual = useToday(!practice).data?.printMode !== 'AUTO';
+  const q = useQuery({ queryKey, queryFn: () => api<{ items: Model[] }>('/models?all=1'), refetchInterval: (qq) => (qq.state.data?.items.some((m) => m.status === 'VALIDATING') ? 4000 : false) });
+  const [view, setView] = useState(practice ? 'ALL' : 'NEEDS_FILE'), [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>('ALL'), [kw, setKw] = useState(''), [shown, setShown] = useState(MODEL_PAGE);
   const [add, setAdd] = useState(false), [edit, setEdit] = useState<Model | null>(null), [upload, setUpload] = useState<Model | null>(null), [toast, setToast] = useState<{ m: string; ok: boolean } | null>(null);
-  const act = useMutation({ mutationFn: (p: { id: string; a: string }) => api(`/admin/models/${p.id}/${p.a}`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['models'] }), onError: (e: any) => setToast({ m: e.message, ok: false }) });
+  const act = useMutation({ mutationFn: (p: { id: string; a: string }) => api(`/admin/models/${p.id}/${p.a}`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: queryRoot }), onError: (e: any) => setToast({ m: e.message, ok: false }) });
   const all = q.data?.items ?? [];
   const groups: [string, string, (m: Model) => boolean][] = [
     ['NEEDS_FILE', '缺文件', (m) => m.status === 'NEEDS_FILE'],
@@ -717,7 +777,7 @@ function ModelsTab() {
       </div>
       <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
         <Tabs value={view} onChange={(v) => { setView(v); reset(); }} names={groups.map(([k2, l, f]) => [k2, `${l} · ${all.filter(f).length}`] as [string, string])} />
-        <button className="btn btn-w btn-sm" style={{ marginLeft: 'auto' }} onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一个清单外的把手</button>
+        {!practice && <button className="btn btn-w btn-sm" style={{ marginLeft: 'auto' }} onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一个清单外的把手</button>}
       </div>
       <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
         <Tabs value={grade} onChange={(v) => { setGrade(v as any); reset(); }} names={[['ALL', '全部年级'], ['LOW', '1-2年级'], ['HIGH', '4-6年级']]} />
@@ -735,7 +795,7 @@ function ModelsTab() {
             {m.estSeconds ? <span className="note" style={{ fontSize: 14 }}>约 {Math.round(m.estSeconds / 60)} 分钟 · {m.estGrams} 克 · <Coin s={14} />{m.price} 分</span> : null}
             <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginTop: 'auto' }}>
               {m.sourceUrl && ['NEEDS_FILE', 'INVALID'].includes(m.status) && <a className="btn btn-w btn-sm" href={m.sourceUrl} target="_blank" rel="noopener noreferrer"><Icon n="download" />去 MakerWorld 下载</a>}
-              {m.status !== 'VALIDATING' && m.status !== 'LISTED' && <button className="btn btn-b btn-sm" onClick={() => setUpload(m)}><Icon n="upload" />{m.status === 'NEEDS_FILE' ? '上传文件' : '换文件'}</button>}
+              {!practice && m.status !== 'VALIDATING' && m.status !== 'LISTED' && <button className="btn btn-b btn-sm" onClick={() => setUpload(m)}><Icon n="upload" />{m.status === 'NEEDS_FILE' ? '上传文件' : '换文件'}</button>}
               {['READY', 'UNLISTED'].includes(m.status) && <button className="btn btn-g btn-sm" onClick={() => act.mutate({ id: m.id, a: 'list' })}>放到把手库</button>}
               {m.status === 'LISTED' && <button className="btn btn-w btn-sm" onClick={() => act.mutate({ id: m.id, a: 'unlist' })}>下架</button>}
               {m.status === 'INVALID' && m.sourceUrl == null && <button className="btn btn-w btn-sm" onClick={() => act.mutate({ id: m.id, a: 'validate' })}>再检查一次</button>}
@@ -796,6 +856,7 @@ function AddModel({ onClose, onDone }: { onClose: () => void; onDone: () => void
 }
 
 function EditModel({ m, onClose, onDone }: { m: Model; onClose: () => void; onDone: () => void }) {
+  const practice = inPracticeMode();
   const [title, setTitle] = useState(m.title), [cat, setCat] = useState(m.category), [grade, setGrade] = useState<string>(m.gradeBand), [custom, setCustom] = useState<boolean>(m.customPrice), [points, setPoints] = useState<number>(m.price), [cover, setCover] = useState<File | null>(null), [err, setErr] = useState<string | null>(null);
   const go = useMutation({
     mutationFn: async () => { if (cover) { const f = new FormData(); f.set('cover', cover); await api(`/admin/models/${m.id}/cover`, { form: f }); } return api(`/admin/models/${m.id}`, { method: 'PATCH', body: { title, category: cat, gradeBand: grade, points: custom ? points : null } }); },
@@ -810,7 +871,7 @@ function EditModel({ m, onClose, onDone }: { m: Model; onClose: () => void; onDo
       <div className="col" style={{ gap: 8 }}><span className="lbl">要多少分</span>
         <div className="grid2"><button className={`choice${!custom ? ' on' : ''}`} onClick={() => setCustom(false)}>按规则自动算</button><button className={`choice${custom ? ' on' : ''}`} onClick={() => setCustom(true)}>自己定</button></div>
         {custom && <input className="input" type="number" min={1} value={points} onChange={(e) => setPoints(Number(e.target.value))} aria-label="积分" />}</div>
-      <div className="field"><label htmlFor="ec">换照片（可以不换）</label><input id="ec" type="file" accept="image/*" className="input" style={{ height: 'auto', padding: 12 }} onChange={(e) => setCover(e.target.files?.[0] ?? null)} /></div>
+      {!practice && <div className="field"><label htmlFor="ec">换照片（可以不换）</label><input id="ec" type="file" accept="image/*" className="input" style={{ height: 'auto', padding: 12 }} onChange={(e) => setCover(e.target.files?.[0] ?? null)} /></div>}
       {m.sourceUrl && <a className="link" href={m.sourceUrl} target="_blank" rel="noopener noreferrer" style={{ alignSelf: 'flex-start' }}>MakerWorld 原页面</a>}
       {err && <p className="err">{err}</p>}
       <button className="btn btn-g" disabled={go.isPending} onClick={() => go.mutate()}>保存</button>
@@ -851,7 +912,7 @@ export function Printers() {
   const cls: Record<string, string> = { IDLE: 'p-bam', PRINTING: 'p-skyx', RESERVED: 'p-sky', PAUSED: 'p-amber', NEEDS_BED_CLEAR: 'p-amber', ERROR: 'p-red', MAINTENANCE: 'p-gray', OFFLINE: 'p-gray' };
   return (
     <>
-      <Head title="打印机" actions={<button className="btn btn-w btn-sm" onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一台</button>} />
+      <Head title="打印机" tour="admin-printers" actions={<button className="btn btn-w btn-sm" onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一台</button>} />
       {q.isLoading ? <Loading /> : <>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 18 }}>
           {q.data.items.map((p: any) => (
@@ -875,7 +936,7 @@ export function Printers() {
           <button className="btn btn-w btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => gw.mutate()}>生成网关令牌（安装新网关用）</button>
         </section>
       </>}
-      {add && <AddPrinter onClose={() => setAdd(false)} onDone={() => { setAdd(false); setToast({ m: '加好了，网关正在连接', ok: true }); qc.invalidateQueries(); }} />}
+      {add && <AddPrinter gateways={q.data.gateways.filter((g: any) => !g.revokedAt)} onClose={() => setAdd(false)} onDone={() => { setAdd(false); setToast({ m: '加好了，网关正在连接', ok: true }); qc.invalidateQueries(); }} />}
       {detail && <Modal label="打印机详情" onClose={() => setDetail(null)}>
         <h2 style={{ fontSize: 24, fontWeight: 900 }}>{detail.name}</h2>
         <div className="col note" style={{ gap: 4 }}><span>型号：{detail.model} · 序列号：{detail.serial}</span><span>IP：{detail.lanIp} · {detail.driver === 'SIMULATED' ? '模拟打印机' : '局域网直连'}{detail.telemetry.firmware ? ` · 固件 ${detail.telemetry.firmware}` : ''}</span>
@@ -891,55 +952,60 @@ export function Printers() {
   );
 }
 
-function AddPrinter({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [f, setF] = useState({ name: '', serial: '', lanIp: '', accessCode: '', driver: 'LAN' }), [err, setErr] = useState<string | null>(null);
+function AddPrinter({ gateways, onClose, onDone }: { gateways: { id: string; name: string }[]; onClose: () => void; onDone: () => void }) {
+  const [f, setF] = useState({ name: '', serial: '', lanIp: '', accessCode: '', driver: 'LAN', gatewayId: gateways[0]?.id ?? '' }), [err, setErr] = useState<string | null>(null);
   const go = useMutation({ mutationFn: () => api('/admin/printers', { body: f }), onSuccess: onDone, onError: (e: any) => setErr(e.message) });
   const field = (k: keyof typeof f, label: string, ph = '', type = 'text') => <div className="field"><label htmlFor={`p-${k}`}>{label}</label><input id={`p-${k}`} type={type} className="input" value={f[k]} placeholder={ph} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></div>;
   return (
     <Modal label="加一台打印机" onClose={onClose}>
       <h2 style={{ fontSize: 24, fontWeight: 900 }}>加一台打印机</h2>
-      <p className="note">先在打印机屏幕上打开「局域网模式」和「开发者模式」，在同一页能看到 IP 和 8 位访问码。</p>
-      {field('name', '名字', 'P2S-01')}{field('serial', '序列号', '在打印机「设置 → 设备」里')}{field('lanIp', 'IP 地址', '192.168.1.40')}{field('accessCode', '访问码', '8 位', 'password')}
+      <p className="note">{f.driver === 'SIMULATED' ? '模拟打印机只用于软件验收和演示，不会连接或启动真实设备。' : '先在打印机屏幕上打开「局域网模式」和「开发者模式」，在同一页能看到 IP 和 8 位访问码。'}</p>
+      <div className="field"><label htmlFor="p-gatewayId">所属网关</label><select id="p-gatewayId" className="input" value={f.gatewayId} onChange={(e) => setF({ ...f, gatewayId: e.target.value })}><option value="">请选择网关</option>{gateways.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>{!gateways.length && <span className="note">请先生成网关令牌，再添加打印机。</span>}</div>
+      {field('name', '名字', 'P2S-01')}{field('serial', '序列号', f.driver === 'SIMULATED' ? 'SIM-LOCAL-01' : '在打印机「设置 → 设备」里')}{field('lanIp', 'IP 地址', f.driver === 'SIMULATED' ? '127.0.0.1' : '192.168.1.40')}{f.driver === 'LAN' && field('accessCode', '访问码', '8 位', 'password')}
       <div className="row"><button className={`chip${f.driver === 'LAN' ? ' on' : ''}`} onClick={() => setF({ ...f, driver: 'LAN' })}>真打印机</button><button className={`chip${f.driver === 'SIMULATED' ? ' on' : ''}`} onClick={() => setF({ ...f, driver: 'SIMULATED' })}>模拟打印机（演示用）</button></div>
       {err && <p className="err">{err}</p>}
-      <button className="btn btn-g" disabled={!f.name || !f.serial || !f.lanIp || go.isPending} onClick={() => go.mutate()}>加好了</button>
+      <button className="btn btn-g" disabled={!f.name || !f.serial || !f.lanIp || !f.gatewayId || go.isPending} onClick={() => go.mutate()}>加好了</button>
     </Modal>
   );
 }
 
 // ---------------- 账号和设置（A-02）----------------
 export function Accounts() {
+  const practice = inPracticeMode();
   const [sp, setSp] = useSearchParams();
   const tab = sp.get('tab') ?? 'people';
   return (
     <>
       <Head title="账号和设置" />
-      <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['people', '账号'], ['classes', '班级'], ['settings', '设置'], ['audit', '操作记录']]} />
+      <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={practice ? [['people', '练习名单'], ['classes', '班级']] : [['people', '账号'], ['classes', '班级'], ['settings', '设置'], ['audit', '操作记录']]} />
       {tab === 'people' ? <People /> : tab === 'classes' ? <Classes /> : tab === 'settings' ? <SettingsTab /> : <Audit />}
     </>
   );
 }
 
 function People() {
+  const practice = inPracticeMode();
+  const scope = practice ? 'practice' : 'live';
   const qc = useQueryClient();
-  const [q, setQ] = useState(''), [role, setRole] = useState(''), [toast, setToast] = useState<string | null>(null), [edit, setEdit] = useState<any>(null), [add, setAdd] = useState(false), [imp, setImp] = useState(false), [secret, setSecret] = useState<{ title: string; rows: { name: string; login: string; pwd: string }[] } | null>(null);
-  const list = useQuery({ queryKey: ['accounts', q, role], queryFn: () => api<{ items: any[] }>(`/admin/accounts?${new URLSearchParams({ ...(q ? { q } : {}), ...(role ? { role } : {}) })}`) });
-  const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
+  const [q, setQ] = useState(''), [role, setRole] = useState(''), [toast, setToast] = useState<string | null>(null), [edit, setEdit] = useState<any>(null), [profile, setProfile] = useState<any>(null), [add, setAdd] = useState(false), [imp, setImp] = useState(false), [secret, setSecret] = useState<{ title: string; rows: { name: string; login: string; pwd: string }[] } | null>(null);
+  const list = useQuery({ queryKey: ['accounts', scope, q, role], queryFn: () => api<{ items: any[] }>(`/admin/accounts?${new URLSearchParams({ ...(q ? { q } : {}), ...(role ? { role } : {}) })}`) });
+  const classes = useQuery({ queryKey: ['classes', scope], queryFn: () => api<{ items: any[] }>('/classes') });
   const roleName: Record<string, [string, string]> = { STUDENT: ['p-sky', '学生'], TEACHER: ['p-wis', '老师'], ADMIN: ['p-red', '管理员'] };
   return (
     <>
-      <div className="row" style={{ flexWrap: 'wrap' }}>
+      <div className="row" data-tour="admin-people" style={{ flexWrap: 'wrap' }}>
         <div style={{ position: 'relative', flex: 1, minWidth: 260 }}><label htmlFor="aq" className="sr">找人</label><input id="aq" className="input" placeholder="输入名字或学号找人" value={q} onChange={(e) => setQ(e.target.value)} style={{ paddingLeft: 48, background: '#fff' }} /><span style={{ position: 'absolute', left: 14, top: 14, color: '#6E6E6E' }}><Icon n="search" /></span></div>
-        {[['', '全部'], ['STUDENT', '学生'], ['TEACHER', '老师'], ['ADMIN', '管理员'], ['DISABLED', '已停用']].map(([k, l]) => <button key={k} className={`chip${role === k ? ' on' : ''}`} onClick={() => setRole(k)}>{l}</button>)}
-        <button className="btn btn-w btn-sm" onClick={() => setImp(true)}><Icon n="upload" />从表格导入学生</button><button className="btn btn-g btn-sm" onClick={() => setAdd(true)}><Icon n="plus" w={3} />加一个人</button>
+        {(practice ? [['', '全部'], ['STUDENT', '学生'], ['TEACHER', '老师'], ['DISABLED', '已停用']] : [['', '全部'], ['STUDENT', '学生'], ['TEACHER', '老师'], ['ADMIN', '管理员'], ['DISABLED', '已停用']]).map(([k, l]) => <button key={k} className={`chip${role === k ? ' on' : ''}`} onClick={() => setRole(k)}>{l}</button>)}
+        <button className="btn btn-w btn-sm" onClick={() => setImp(true)}><Icon n="upload" />{practice ? '练习导入学生' : '从表格导入学生'}</button><button className="btn btn-g btn-sm" onClick={() => setAdd(true)}><Icon n="plus" w={3} />{practice ? '加练习成员' : '加一个人'}</button>
       </div>
-      <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>名字</th><th>账号</th><th>身份</th><th>班级</th><th>最近登录</th><th /></tr></thead><tbody>
-        {list.data?.items.map((u) => <tr key={u.id}><td><span className="row" style={{ fontSize: 17 }}><Avatar name={u.name} s={36} />{u.name}</span></td><td>{u.login}</td><td>{u.status === 'DISABLED' ? <span className="pill p-gray">已停用</span> : <span className={`pill ${roleName[u.role][0]}`}>{roleName[u.role][1]}</span>}</td><td>{u.classes ?? '—'}</td><td className="muted">{u.role === 'STUDENT' ? '学生不用登录' : u.lastLoginAt ? timeAgo(u.lastLoginAt) : u.mustChange ? '还没登录过' : '—'}</td><td><button className="btn btn-w btn-sm" onClick={() => setEdit(u)}>管理</button></td></tr>)}
+      <div className="card" data-tour="admin-teacher-profile" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>名字</th><th>账号</th><th>身份</th><th>班级</th><th>最近登录</th><th /></tr></thead><tbody>
+        {list.data?.items.map((u) => <tr key={u.id}><td><span className="row" style={{ fontSize: 17 }}><Avatar name={u.name} s={36} />{u.name}</span></td><td>{u.login}</td><td>{u.status === 'DISABLED' ? <span className="pill p-gray">已停用</span> : <span className={`pill ${roleName[u.role][0]}`}>{roleName[u.role][1]}</span>}</td><td>{u.classes ?? '—'}</td><td className="muted">{practice ? '仅练习名单' : u.role === 'STUDENT' ? '学生不用登录' : u.lastLoginAt ? timeAgo(u.lastLoginAt) : u.mustChange ? '还没登录过' : '—'}</td><td>{u.role === 'TEACHER' && <button className="btn btn-w btn-sm" style={{ marginRight: 6 }} onClick={() => setProfile(u)}>看档案</button>}<button className="btn btn-w btn-sm" onClick={() => setEdit(u)}>管理</button></td></tr>)}
       </tbody></table></div>
-      <div className="row" style={{ padding: '12px 16px', borderRadius: 14, background: '#FFF0D5', color: '#9A5200', fontWeight: 800, fontSize: 14 }}><Icon n="alert" />修改身份或停用后，这个人所有登录会立即失效；系统至少保留一名管理员</div>
-      {add && <AddPerson classes={classes.data?.items ?? []} onClose={() => setAdd(false)} onDone={(r) => { setAdd(false); if (r.pwd) setSecret({ title: '账号建好了', rows: [{ ...r, pwd: r.pwd }] }); else setToast(`${r.name}加好了（学生不用登录）`); qc.invalidateQueries({ queryKey: ['accounts'] }); }} />}
-      {imp && <Import onClose={() => setImp(false)} onDone={(n) => { setImp(false); setToast(`导入了 ${n} 个学生（学生不用登录）`); qc.invalidateQueries({ queryKey: ['accounts'] }); }} />}
-      {edit && <EditPerson u={edit} classes={classes.data?.items ?? []} onClose={() => setEdit(null)} onReset={(pwd) => { setSecret({ title: '密码重置好了', rows: [{ name: edit.name, login: edit.login, pwd }] }); setEdit(null); }} onDone={() => { setEdit(null); qc.invalidateQueries({ queryKey: ['accounts'] }); }} />}
+      <div className="row" style={{ padding: '12px 16px', borderRadius: 14, background: practice ? '#EAF6FC' : '#FFF0D5', color: practice ? '#1D6386' : '#9A5200', fontWeight: 800, fontSize: 14 }}><Icon n="alert" />{practice ? '名单只存在当前浏览器内存，不会创建真实账号或登录凭证。' : '修改身份或停用后，这个人所有登录会立即失效；系统至少保留一名管理员'}</div>
+      {add && <AddPerson practice={practice} classes={classes.data?.items ?? []} onClose={() => setAdd(false)} onDone={(r) => { setAdd(false); if (r.pwd) setSecret({ title: '账号建好了', rows: [{ ...r, pwd: r.pwd }] }); else setToast(practice ? `${r.name}已加入练习名单，没有创建真实账号。` : `${r.name}加好了（学生不用登录）`); qc.invalidateQueries({ queryKey: ['accounts', scope] }); qc.invalidateQueries({ queryKey: ['classes', scope] }); }} />}
+      {imp && <Import practice={practice} onClose={() => setImp(false)} onDone={(n) => { setImp(false); setToast(practice ? `已导入 ${n} 名虚构学生，只保存在练习名单。` : `导入了 ${n} 个学生（学生不用登录）`); qc.invalidateQueries({ queryKey: ['accounts', scope] }); qc.invalidateQueries({ queryKey: ['classes', scope] }); }} />}
+      {edit && <EditPerson practice={practice} u={edit} classes={classes.data?.items ?? []} onClose={() => setEdit(null)} onReset={(pwd) => { setSecret({ title: '密码重置好了', rows: [{ name: edit.name, login: edit.login, pwd }] }); setEdit(null); }} onDone={() => { setEdit(null); qc.invalidateQueries({ queryKey: ['accounts', scope] }); qc.invalidateQueries({ queryKey: ['classes', scope] }); }} />}
+      {profile && <TeacherProfile teacher={profile} onClose={() => setProfile(null)} />}
       {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
       {secret && <Modal label="临时密码" onClose={() => setSecret(null)}>
         <h2 style={{ fontSize: 22, fontWeight: 900 }}>{secret.title}</h2><p className="note">临时密码只显示这一次。第一次登录会让他们自己改一个新密码。（学生不用登录，没有密码）</p>
@@ -950,17 +1016,35 @@ function People() {
   );
 }
 
+function TeacherProfile({ teacher, onClose }: { teacher: any; onClose: () => void }) {
+  const scope = inPracticeMode() ? 'practice' : 'live';
+  const q = useQuery({ queryKey: ['profile-teacher', scope, teacher.id], queryFn: () => api<any>(`/admin/profiles/teachers/${teacher.id}`) });
+  return <Modal label="教师动态档案" onClose={onClose}>
+    <div className="spread" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 }}><h2 style={{ flex: 1, minWidth: 180, fontSize: 24, fontWeight: 900 }}>{q.data?.teacher.name ?? '教师动态档案'}{q.data?.teacher && <span className="note" style={{ display: 'block', fontSize: 15, marginTop: 4 }}>{q.data.teacher.login} · {q.data.teacher.status === 'ACTIVE' ? '在职账号' : '已停用'}</span>}</h2><button type="button" className="btn btn-w btn-sm" aria-label="关闭教师动态档案" onClick={onClose}>关闭</button></div>
+    {q.isLoading ? <Loading /> : q.isError ? <div className="card" role="alert" style={{ padding: 16, color: '#B42A22' }}>教师档案暂时无法读取，请稍后重试。</div> : q.data ? <>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 8, margin: '12px 0' }}><span className="pill p-sky">当前负责班级 {q.data.classes.length}</span><span className="pill p-wis">有课堂操作记录 {q.data.teachingActions.length} 节</span><span className="pill p-bam">积分操作 {q.data.points.length} 笔</span></div>
+      <div className="col" style={{ gap: 16, maxHeight: '62vh', overflowY: 'auto' }}>
+        <section className="col" style={{ gap: 8 }}><b className="big">当前班级</b><div className="row" style={{ flexWrap: 'wrap' }}>{q.data.classes.map((c: any) => <span key={c.id} className="pill p-sky">{c.name}</span>)}{!q.data.classes.length && <span className="note">当前未分配班级</span>}</div></section>
+        <section className="col" style={{ gap: 8 }}><b className="big">历史班级关系</b>{q.data.history.map((h: any, i: number) => <div key={`${h.classId}-${h.fromAt}-${i}`} className="spread card" style={{ flexWrap: 'wrap', padding: '9px 12px' }}><span>{h.className}</span><span className="note">{fmtTime(h.fromAt)} — {h.untilAt ? fmtTime(h.untilAt) : '至今'} · {h.source === 'V2' ? '系统记录' : '历史补录'}</span></div>)}{!q.data.history.length && <span className="note">暂无可核实的历史关系记录</span>}</section>
+        <section className="col" style={{ gap: 8 }}><b className="big">课堂操作 · {q.data.teachingActions.length} 节</b>{q.data.teachingActions.slice(0, 80).map((a: any) => <div key={a.sessionId} className="spread card" style={{ padding: '9px 12px' }}><span>{a.className ?? '个人课程'} · {a.studentsChanged} 位学生</span><time className="note">{fmtTime(a.lessonAt)}</time></div>)}{!q.data.teachingActions.length && <span className="note">暂无课堂操作记录</span>}</section>
+        <section className="col" style={{ gap: 8 }}><b className="big">积分操作</b>{q.data.points.slice(0, 80).map((p: any) => <div key={p.id} className="spread card" style={{ padding: '9px 12px' }}><span>{p.reason || p.kind} · {p.amount > 0 ? '+' : ''}{p.amount}</span><time className="note">{fmtTime(p.at)}</time></div>)}{!q.data.points.length && <span className="note">暂无积分操作记录</span>}</section>
+        <section className="col" style={{ gap: 8 }}><b className="big">协助兑换与成品交付</b>{q.data.helpedOrders.slice(0, 80).map((o: any) => <div key={o.id} className="spread card" style={{ padding: '9px 12px' }}><span>{o.role} · {o.item} · {o.status}</span><time className="note">{fmtTime(o.at)}</time></div>)}{!q.data.helpedOrders.length && <span className="note">暂无相关记录</span>}</section>
+      </div>
+    </> : null}
+  </Modal>;
+}
+
 function ClassPicker({ classes, value, onChange }: { classes: any[]; value: string[]; onChange: (v: string[]) => void }) {
   return <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>{classes.map((c) => { const on = value.includes(c.id); return <button key={c.id} className={`chip${on ? ' on' : ''}`} aria-pressed={on} onClick={() => onChange(on ? value.filter((x) => x !== c.id) : [...value, c.id])}>{c.name}</button>; })}{!classes.length && <span className="note">还没有班级，先到「班级」里加一个</span>}</div>;
 }
 
-function AddPerson({ classes, onClose, onDone }: { classes: any[]; onClose: () => void; onDone: (r: { name: string; login: string; pwd: string | null }) => void }) {
+function AddPerson({ classes, onClose, onDone, practice = false }: { classes: any[]; onClose: () => void; onDone: (r: { name: string; login: string; pwd: string | null }) => void; practice?: boolean }) {
   const [f, setF] = useState({ login: '', displayName: '', role: 'STUDENT', classIds: [] as string[] }), [err, setErr] = useState<string | null>(null);
   const go = useMutation({ mutationFn: () => api<{ tempPassword: string | null }>('/admin/accounts', { body: f }), onSuccess: (r) => onDone({ name: f.displayName, login: f.login, pwd: r.tempPassword }), onError: (e: any) => setErr(e.message) });
   return (
     <Modal label="加一个人" onClose={onClose}>
       <h2 style={{ fontSize: 24, fontWeight: 900 }}>加一个人</h2>
-      <div className="row">{[['STUDENT', '学生'], ['TEACHER', '老师'], ['ADMIN', '管理员']].map(([k, l]) => <button key={k} className={`chip${f.role === k ? ' on' : ''}`} onClick={() => setF({ ...f, role: k, classIds: k === 'ADMIN' ? [] : f.classIds })}>{l}</button>)}</div>
+      <div className="row">{(practice ? [['STUDENT', '虚构学生'], ['TEACHER', '虚构老师']] : [['STUDENT', '学生'], ['TEACHER', '老师'], ['ADMIN', '管理员']]).map(([k, l]) => <button key={k} className={`chip${f.role === k ? ' on' : ''}`} onClick={() => setF({ ...f, role: k, classIds: k === 'ADMIN' ? [] : f.classIds })}>{l}</button>)}</div>
       <div className="field"><label htmlFor="pn">名字</label><input id="pn" className="input" value={f.displayName} onChange={(e) => setF({ ...f, displayName: e.target.value })} /></div>
       <div className="field"><label htmlFor="pl">{f.role === 'STUDENT' ? '学号' : '工号 / 账号'}（字母、数字）</label><input id="pl" className="input" value={f.login} onChange={(e) => setF({ ...f, login: e.target.value.trim() })} /></div>
       {f.role !== 'ADMIN' && <div className="col" style={{ gap: 8 }}><span className="lbl">{f.role === 'TEACHER' ? '教哪些班' : '在哪个班'}</span><ClassPicker classes={classes} value={f.classIds} onChange={(v) => setF({ ...f, classIds: v })} /></div>}
@@ -971,19 +1055,20 @@ function AddPerson({ classes, onClose, onDone }: { classes: any[]; onClose: () =
   );
 }
 
-function EditPerson({ u, classes, onClose, onDone, onReset }: { u: any; classes: any[]; onClose: () => void; onDone: () => void; onReset: (pwd: string) => void }) {
+function EditPerson({ u, classes, onClose, onDone, onReset, practice = false }: { u: any; classes: any[]; onClose: () => void; onDone: () => void; onReset: (pwd: string) => void; practice?: boolean }) {
   const [role, setRole] = useState(u.role), [cls, setCls] = useState<string[]>(u.classIds), [err, setErr] = useState<string | null>(null);
   const save = useMutation({ mutationFn: (body: any) => api(`/admin/accounts/${u.id}`, { method: 'PATCH', body }), onSuccess: onDone, onError: (e: any) => setErr(e.message) });
   const reset = useMutation({ mutationFn: () => api<{ tempPassword: string }>(`/admin/accounts/${u.id}/reset-password`, { method: 'POST' }), onSuccess: (r) => onReset(r.tempPassword), onError: (e: any) => setErr(e.message) });
   return (
     <Modal label="管理账号" onClose={onClose}>
       <h2 style={{ fontSize: 24, fontWeight: 900 }}>{u.name}（{u.login}）</h2>
-      <div className="col" style={{ gap: 8 }}><span className="lbl">身份</span><div className="row">{[['STUDENT', '学生'], ['TEACHER', '老师'], ['ADMIN', '管理员']].map(([k, l]) => <button key={k} className={`chip${role === k ? ' on' : ''}`} onClick={() => setRole(k)}>{l}</button>)}</div></div>
+      {practice && <p className="note" role="status">这是练习成员。保存只会更改当前浏览器里的虚构名单，不改真实权限或账号。</p>}
+      <div className="col" style={{ gap: 8 }}><span className="lbl">身份</span><div className="row">{(practice ? [['STUDENT', '学生'], ['TEACHER', '老师']] : [['STUDENT', '学生'], ['TEACHER', '老师'], ['ADMIN', '管理员']]).map(([k, l]) => <button key={k} className={`chip${role === k ? ' on' : ''}`} onClick={() => setRole(k)}>{l}</button>)}</div></div>
       {role !== 'ADMIN' && <div className="col" style={{ gap: 8 }}><span className="lbl">班级</span><ClassPicker classes={classes} value={cls} onChange={setCls} /></div>}
       {err && <p className="err">{err}</p>}
       <button className="btn btn-g" disabled={save.isPending} onClick={() => save.mutate({ role: role !== u.role ? role : undefined, classIds: cls })}>保存</button>
       <div className="row" style={{ flexWrap: 'wrap' }}>
-        {u.role !== 'STUDENT' && role !== 'STUDENT' && <button className="btn btn-w btn-sm" onClick={() => reset.mutate()}>{u.role === 'STUDENT' ? '设一个登录密码' : '重置密码'}</button>}
+        {!practice && u.role !== 'STUDENT' && role !== 'STUDENT' && <button className="btn btn-w btn-sm" onClick={() => reset.mutate()}>{u.role === 'STUDENT' ? '设一个登录密码' : '重置密码'}</button>}
         {u.role === 'STUDENT' && role !== 'STUDENT' && <span className="note">改成老师后保存，再回来点「重置密码」拿登录密码</span>}
         {u.status === 'ACTIVE' ? <button className="btn btn-wr btn-sm" onClick={() => save.mutate({ status: 'DISABLED' })}>停用</button> : <button className="btn btn-b btn-sm" onClick={() => save.mutate({ status: 'ACTIVE' })}>恢复</button>}
       </div>
@@ -991,32 +1076,34 @@ function EditPerson({ u, classes, onClose, onDone, onReset }: { u: any; classes:
   );
 }
 
-function Import({ onClose, onDone }: { onClose: () => void; onDone: (n: number) => void }) {
+function Import({ onClose, onDone, practice = false }: { onClose: () => void; onDone: (n: number) => void; practice?: boolean }) {
   const [csv, setCsv] = useState(''), [rows, setRows] = useState<any[] | null>(null), [err, setErr] = useState<string | null>(null);
-  const check = useMutation({ mutationFn: () => api<{ rows: any[]; ok: boolean }>('/admin/accounts/import', { body: { csv }, idem: false }), onSuccess: (r) => setRows(r.rows), onError: (e: any) => setErr(e.message) });
+  const check = useMutation({ mutationFn: () => api<{ rows: any[]; ok: boolean }>('/admin/accounts/import', { body: { csv }, idem: false }), onSuccess: (r) => { setErr(null); setRows(r.rows); }, onError: (e: any) => { setRows(null); setErr(e.message); } });
   const commit = useMutation({ mutationFn: () => api<{ created: any[] }>('/admin/accounts/import', { body: { csv, commit: true } }), onSuccess: (r) => onDone(r.created.length), onError: (e: any) => setErr(e.message) });
   const bad = rows?.some((r) => r.error);
   return (
-    <Modal label="从表格导入学生" onClose={onClose}>
-      <h2 style={{ fontSize: 24, fontWeight: 900 }}>从表格导入学生</h2>
-      <p className="note">每行一个学生：学号，姓名，班级（班级可以不填）。可以直接从 Excel 复制粘贴，或选择 CSV 文件。</p>
-      <input type="file" accept=".csv,.txt" className="input" style={{ height: 'auto', padding: 12 }} aria-label="选择 CSV 文件" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setCsv(await f.text()); setRows(null); } }} />
-      <textarea className="input" rows={6} value={csv} onChange={(e) => { setCsv(e.target.value); setRows(null); }} placeholder={'S2026001,林小悦,周六篆刻班\nS2026002,李想,周六篆刻班'} aria-label="学生名单" />
-      {rows && <div className="card" style={{ overflowX: 'auto', maxHeight: 260 }}><table className="tbl"><tbody>{rows.map((r) => <tr key={r.line}><td>{r.line}</td><td>{r.login}</td><td>{r.name}</td><td>{r.className}</td><td>{r.error ? <span className="err">{r.error}</span> : <span style={{ color: '#2B6E1C' }}>可以导入</span>}</td></tr>)}</tbody></table></div>}
+    <Modal label={practice ? '练习导入学生' : '从表格导入学生'} onClose={onClose}>
+      <h2 style={{ fontSize: 24, fontWeight: 900 }}>{practice ? '练习导入学生' : '从表格导入学生'}</h2>
+      {practice && <p className="note" role="status">练习导入只写入当前浏览器内存中的虚构名单，不会创建真实学生账号；刷新后会清空。</p>}
+      <p className="note">每行一个学生：学号，姓名，班级（班级可以不填）。支持 Excel 复制粘贴或 CSV 文件，每次最多 100 人；导入前会检查重复学号、班级和格式。</p>
+      <input type="file" accept=".csv,.txt" className="input" style={{ height: 'auto', padding: 12 }} aria-label="选择 CSV 文件" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setCsv(await f.text()); setRows(null); setErr(null); } }} />
+      <textarea className="input" rows={6} value={csv} onChange={(e) => { setCsv(e.target.value); setRows(null); setErr(null); }} placeholder={'S2026001,林小悦,周六篆刻班\nS2026002,李想,周六篆刻班'} aria-label="学生名单" />
+      {rows && <><p className="note" role="status">已检查 {rows.length} 条；{rows.filter((r) => r.error).length ? `有 ${rows.filter((r) => r.error).length} 条需要修正。` : '全部可以导入。'}</p><div className="card" style={{ overflowX: 'auto', maxHeight: 260 }}><table className="tbl"><tbody>{rows.map((r) => <tr key={r.line}><td>{r.line}</td><td>{r.login}</td><td>{r.name}</td><td>{r.className}</td><td>{r.error ? <span className="err">{r.error}</span> : <span style={{ color: '#2B6E1C' }}>可以导入</span>}</td></tr>)}</tbody></table></div></>}
       {err && <p className="err">{err}</p>}
-      {!rows || bad ? <button className="btn btn-b" disabled={!csv.trim() || check.isPending} onClick={() => check.mutate()}>{bad ? '改好了，再检查一次' : '先检查一下'}</button> : <button className="btn btn-g" disabled={commit.isPending} onClick={() => commit.mutate()}>导入 {rows.length} 个学生</button>}
+      {!rows || bad ? <button className="btn btn-b" disabled={!csv.trim() || check.isPending} onClick={() => check.mutate()}>{bad ? '改好了，再检查一次' : '先检查一下'}</button> : <button className="btn btn-g" disabled={commit.isPending} onClick={() => commit.mutate()}>{practice ? `加入练习名单 ${rows.length} 人` : `导入 ${rows.length} 个学生`}</button>}
     </Modal>
   );
 }
 
 function Classes() {
+  const scope = inPracticeMode() ? 'practice' : 'live';
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
+  const q = useQuery({ queryKey: ['classes', scope], queryFn: () => api<{ items: any[] }>('/classes') });
   const [name, setName] = useState('');
-  const add = useMutation({ mutationFn: () => api('/admin/classes', { body: { name } }), onSuccess: () => { setName(''); qc.invalidateQueries({ queryKey: ['classes'] }); } });
+  const add = useMutation({ mutationFn: () => api('/admin/classes', { body: { name } }), onSuccess: () => { setName(''); qc.invalidateQueries({ queryKey: ['classes', scope] }); } });
   return (
     <>
-      <div className="row" style={{ maxWidth: 560 }}><input className="input" placeholder="新班级名字，比如：周六篆刻班" value={name} onChange={(e) => setName(e.target.value)} aria-label="班级名字" style={{ background: '#fff' }} /><button className="btn btn-g" disabled={!name.trim()} onClick={() => add.mutate()}>加班级</button></div>
+      <div className="row" data-tour="admin-classes" style={{ maxWidth: 560 }}><input className="input" placeholder="新班级名字，比如：周六篆刻班" value={name} onChange={(e) => setName(e.target.value)} aria-label="班级名字" style={{ background: '#fff' }} /><button className="btn btn-g" disabled={!name.trim()} onClick={() => add.mutate()}>加班级</button></div>
       <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>班级</th><th>学生</th><th>老师</th></tr></thead><tbody>{q.data?.items.map((c) => <tr key={c.id}><td style={{ fontSize: 17 }}>{c.name}</td><td>{c.students} 人</td><td>{c.teachers ?? '还没有老师'}</td></tr>)}</tbody></table></div>
       <p className="note">学生和老师的班级在「账号」里点「管理」修改</p>
     </>
@@ -1032,9 +1119,16 @@ function SettingsTab() {
   if (!s) return <Loading />;
   const set = (k: string, v: any) => setS({ ...s, [k]: v });
   return (
-    <div className="card col" style={{ padding: 24, maxWidth: 720, gap: 18 }}>
+    <div className="card col" data-tour="admin-settings" style={{ padding: 24, maxWidth: 720, gap: 18 }}>
       <label className="row">每个老师每天最多发 <input className="input" type="number" value={s.teacherDailyGrantLimit} onChange={(e) => set('teacherDailyGrantLimit', e.target.value)} style={{ width: 140 }} aria-label="老师每日上限" /> 分</label>
       <label className="row">学生超过 <input className="input" type="number" min={3} max={120} value={s.absentAlertDays} onChange={(e) => set('absentAlertDays', e.target.value)} style={{ width: 110 }} aria-label="多久没来提醒" /> 天没上课（没被登分），在「今天」提醒</label>
+      <section className="col" style={{ gap: 10, borderTop: '1px solid var(--line)', paddingTop: 16 }} aria-labelledby="lesson-credit-policy-title">
+        <b id="lesson-credit-policy-title">请假、缺课和补课的课时规则</b>
+        <p className="note" style={{ margin: 0 }}>实际到课始终扣 1 节。以下规则只影响之后结束的课堂；修改设置不会追溯扣除历史课时。</p>
+        <label className="row"><input type="checkbox" checked={Boolean(s.chargeMakeupLessonCredits)} onChange={(e) => set('chargeMakeupLessonCredits', e.target.checked)} /> 补课到课扣 1 节（默认开启）</label>
+        <label className="row"><input type="checkbox" checked={Boolean(s.chargeExcusedLessonCredits)} onChange={(e) => set('chargeExcusedLessonCredits', e.target.checked)} /> 请假扣 1 节（默认关闭）</label>
+        <label className="row"><input type="checkbox" checked={Boolean(s.chargeAbsentLessonCredits)} onChange={(e) => set('chargeAbsentLessonCredits', e.target.checked)} /> 缺课扣 1 节（默认关闭）</label>
+      </section>
       <div className="field"><label htmlFor="pl2">成品放在哪</label><input id="pl2" className="input" value={s.pickupLocation} onChange={(e) => set('pickupLocation', e.target.value)} /></div>
       <div className="field"><label htmlFor="ph2">什么时候可以发</label><input id="ph2" className="input" value={s.pickupHours} onChange={(e) => set('pickupHours', e.target.value)} /></div>
       <button className="btn btn-g" style={{ alignSelf: 'flex-start' }} onClick={() => save.mutate()}>保存</button>
@@ -1045,7 +1139,7 @@ function SettingsTab() {
 
 function Audit() {
   const q = useQuery({ queryKey: ['audit'], queryFn: () => api<{ items: any[] }>('/admin/audit') });
-  return <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>时间</th><th>谁</th><th>做了什么</th><th>对象</th></tr></thead><tbody>{q.data?.items.map((a, i) => <tr key={i}><td className="muted">{timeAgo(a.createdAt)}</td><td>{a.actor ?? '系统'}</td><td>{a.action}</td><td className="muted">{a.entityType} {a.entityId?.slice(-6) ?? ''}</td></tr>)}</tbody></table></div>;
+  return <div className="card" data-tour="admin-audit" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>时间</th><th>谁</th><th>做了什么</th><th>对象</th></tr></thead><tbody>{q.data?.items.map((a, i) => <tr key={i}><td className="muted">{timeAgo(a.createdAt)}</td><td>{a.actor ?? '系统'}</td><td>{a.action}</td><td className="muted">{a.entityType} {a.entityId?.slice(-6) ?? ''}</td></tr>)}</tbody></table></div>;
 }
 
 export { COLORS, humanFailure, useMemo };

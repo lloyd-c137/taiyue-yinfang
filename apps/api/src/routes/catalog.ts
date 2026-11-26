@@ -5,6 +5,8 @@ import { requireAuth, requireRole, assertCanActOnStudent } from '../lib/auth';
 import { sha256Hex } from '../lib/crypto';
 import { currentRule, price } from '../services/tasks';
 import { enqueueStmt } from '../services/gateway';
+import { assertCanReadFile } from '../services/file-access';
+import { classmateModelCounts } from '../services/shop-analytics';
 import { kick, invalidate } from '../lib/hub';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
@@ -12,6 +14,7 @@ export const catalog = new Hono<H>();
 catalog.use('*', requireAuth());
 
 const MAX_MODEL = 100 * 1024 * 1024, MAX_IMG = 5 * 1024 * 1024, MAX_FONT = 40 * 1024 * 1024;
+const PUBLIC_KINDS = new Set(['cover', 'proof', 'font', 'issue_photo']);
 
 async function putFile(env: Env, key: string, kind: string, file: File, actorId: string, allowed: RegExp, max: number) {
   if (!allowed.test(file.name.toLowerCase())) throw bad('文件类型不对');
@@ -26,10 +29,9 @@ async function putFile(env: Env, key: string, kind: string, file: File, actorId:
 const ext = (name: string) => (name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? 'bin');
 
 // ---------- 文件读取 ----------
-const PUBLIC_KINDS = new Set(['cover', 'proof', 'font', 'issue_photo']);
 catalog.get('/files/*', async (c) => {
   const key = decodeURIComponent(c.req.path.replace(/^.*?\/files\//, ''));
-  const f = await one<{ kind: string; content_type: string }>(c.env.DB, 'SELECT kind, content_type FROM files WHERE key=?', key);
+  const f = await one<{ kind: string; content_type: string; created_by: string | null }>(c.env.DB, 'SELECT kind, content_type, created_by FROM files WHERE key=?', key);
   if (!f) throw notFound();
   if (!PUBLIC_KINDS.has(f.kind) && !['ADMIN', 'TECH'].includes(c.get('actor').role)) throw forbidden();
   const obj = await c.env.FILES.get(key);
@@ -53,16 +55,13 @@ catalog.get('/models', requireRole('TEACHER', 'ADMIN'), async (c) => {
     ORDER BY CASE grade_band WHEN 'LOW' THEN 0 WHEN 'HIGH' THEN 1 ELSE 2 END, COALESCE(source_rank, 9999), title`);
   // 真实热度（不造假）：近 30 天兑换次数；选了学生时再算「同班几人换过（近 90 天）」和「他自己换过几次」
   const since30 = new Date(Date.now() - 30 * 86400_000).toISOString(), since90 = new Date(Date.now() - 90 * 86400_000).toISOString();
-  const pop = new Map((await all<{ m: string; n: number }>(c.env.DB, `SELECT handle_model_id AS m, COUNT(*) AS n FROM print_tasks WHERE created_at >= ? AND status NOT IN ('CANCELLED','REJECTED') GROUP BY 1`, since30)).map((r) => [r.m, r.n]));
+  const pop = new Map((await all<{ m: string; n: number }>(c.env.DB, `SELECT handle_model_id AS m, COUNT(*) AS n FROM print_tasks WHERE store_id=? AND created_at >= ? AND status NOT IN ('CANCELLED','REJECTED') GROUP BY 1`, a.storeId, since30)).map((r) => [r.m, r.n]));
   const sid = c.req.query('forStudent');
   let mates = new Map<string, number>(), mine = new Map<string, number>();
   if (sid) {
     await assertCanActOnStudent(c.env.DB, a, sid);
-    mates = new Map((await all<{ m: string; n: number }>(c.env.DB, `SELECT t.handle_model_id AS m, COUNT(DISTINCT t.student_id) AS n FROM print_tasks t
-      WHERE t.created_at >= ? AND t.status NOT IN ('CANCELLED','REJECTED') AND t.student_id <> ?
-        AND t.student_id IN (SELECT user_id FROM class_members WHERE member_role='STUDENT' AND class_id IN (SELECT class_id FROM class_members WHERE user_id=? AND member_role='STUDENT'))
-      GROUP BY 1`, since90, sid, sid)).map((r) => [r.m, r.n]));
-    mine = new Map((await all<{ m: string; n: number }>(c.env.DB, `SELECT handle_model_id AS m, COUNT(*) AS n FROM print_tasks WHERE student_id=? AND status NOT IN ('CANCELLED','REJECTED') GROUP BY 1`, sid)).map((r) => [r.m, r.n]));
+    mates = new Map((await classmateModelCounts(c.env.DB, a.storeId, sid, since90)).map((r) => [r.m, r.n]));
+    mine = new Map((await all<{ m: string; n: number }>(c.env.DB, `SELECT handle_model_id AS m, COUNT(*) AS n FROM print_tasks WHERE student_id=? AND store_id=? AND status NOT IN ('CANCELLED','REJECTED') GROUP BY 1`, sid, a.storeId)).map((r) => [r.m, r.n]));
   }
   const items = rows.filter((m) => gradeMatches(m.gradeBand, grade)).map((m) => ({ ...m, autoList: !!m.autoList, price: handlePointsFor(rule, m.estGrams ?? 10, 'PLA', m.points), customPrice: m.points != null,
     popular30: pop.get(m.id) ?? 0, classmates: mates.get(m.id) ?? 0, mine: mine.get(m.id) ?? 0 }));
@@ -94,7 +93,7 @@ catalog.post('/admin/models', requireRole('ADMIN'), async (c) => {
   await c.env.DB.batch([
     stmt(c.env.DB, `INSERT INTO models (id, title, category, status, source_key, cover_key, license_note, grade_band, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       mid, title, category, status, src.key, coverKey, licenseNote, gradeBand, a.id, t, t),
-    ...(manual ? [] : [enqueueStmt(c.env.DB, 'model.validate', { modelId: mid, sourceKey: src.key, sourceSha256: src.sha, uploadPrefix: `models/${mid}/` }, { modelId: mid, dedupe: `validate:${mid}:1` })]),
+    ...(manual ? [] : [enqueueStmt(c.env.DB, 'model.validate', { modelId: mid, sourceKey: src.key, sourceSha256: src.sha, uploadPrefix: `models/${mid}/` }, { storeId: a.storeId, modelId: mid, dedupe: `validate:${mid}:1` })]),
     auditStmt(c.env.DB, a.id, 'model.create', 'model', mid, { title }),
   ]);
   if (!manual) kick(c.env, a.storeId, c.executionCtx.waitUntil.bind(c.executionCtx));
@@ -140,7 +139,7 @@ catalog.post('/admin/models/:id/file', requireRole('ADMIN'), async (c) => {
   await c.env.DB.batch([
     stmt(c.env.DB, "UPDATE models SET status='VALIDATING', source_key=?, cover_key=?, auto_list=?, invalid_reason=NULL, version=?, updated_at=? WHERE id=? AND status<>'VALIDATING'",
       src.key, coverKey, autoList ? 1 : 0, v, now(), m.id),
-    enqueueStmt(c.env.DB, 'model.validate', { modelId: m.id, sourceKey: src.key, sourceSha256: src.sha, uploadPrefix: `models/${m.id}/` }, { modelId: m.id, dedupe: `validate:${m.id}:${v}` }),
+    enqueueStmt(c.env.DB, 'model.validate', { modelId: m.id, sourceKey: src.key, sourceSha256: src.sha, uploadPrefix: `models/${m.id}/` }, { storeId: a.storeId, modelId: m.id, dedupe: `validate:${m.id}:${v}` }),
     auditStmt(c.env.DB, a.id, 'model.file', 'model', m.id, { autoList }),
   ]);
   kick(c.env, a.storeId, c.executionCtx.waitUntil.bind(c.executionCtx));
@@ -156,7 +155,7 @@ catalog.post('/admin/models/:id/validate', requireRole('ADMIN'), async (c) => {
   const f = await one<any>(c.env.DB, 'SELECT sha256 FROM files WHERE key=?', m.source_key);
   await c.env.DB.batch([
     stmt(c.env.DB, "UPDATE models SET status='VALIDATING', invalid_reason=NULL, version=version+1, updated_at=? WHERE id=?", now(), m.id),
-    enqueueStmt(c.env.DB, 'model.validate', { modelId: m.id, sourceKey: m.source_key, sourceSha256: f?.sha256, uploadPrefix: `models/${m.id}/` }, { modelId: m.id, dedupe: `validate:${m.id}:${m.version + 1}` }),
+    enqueueStmt(c.env.DB, 'model.validate', { modelId: m.id, sourceKey: m.source_key, sourceSha256: f?.sha256, uploadPrefix: `models/${m.id}/` }, { storeId: a.storeId, modelId: m.id, dedupe: `validate:${m.id}:${m.version + 1}` }),
   ]);
   kick(c.env, a.storeId, c.executionCtx.waitUntil.bind(c.executionCtx));
   return c.json({ ok: true });

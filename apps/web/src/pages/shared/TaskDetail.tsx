@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ISSUE_TYPES, SEAL_STYLES, FriendlyStatus } from '@taiyue/shared';
 import { api, fileUrl } from '../../lib/api';
@@ -16,12 +16,13 @@ export interface TaskView {
 export const itemName = (t: Pick<TaskView, 'handle' | 'base'>) => `${t.handle.title}${t.base ? ` +「${t.base.text}」` : ''}`;
 const STEP_OF: Record<FriendlyStatus, number> = { wait: 0, queue: 1, print: 2, ready: 3, gone: 4, oops: 2, cancelled: 0 };
 
-export function TaskDetail() {
+export function TaskDetail({ practice = false }: { practice?: boolean } = {}) {
   const { id } = useParams();
   const me = useMe();
   const nav = useNavigate();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['task', id], queryFn: () => api<{ task: TaskView; events: any[]; issues: any[]; pickup: { location: string; hours: string } | null }>(`/tasks/${id}`), refetchInterval: (qq) => (qq.state.data?.task.friendly === 'print' ? 10_000 : false) });
+  const taskKey = practice ? ['task', 'practice', id] : ['task', id];
+  const q = useQuery({ queryKey: taskKey, queryFn: () => api<{ task: TaskView; events: any[]; issues: any[]; pickup: { location: string; hours: string } | null }>(`/tasks/${id}`), refetchInterval: (qq) => (qq.state.data?.task.friendly === 'print' && !practice ? 10_000 : false) });
   const [confirm, setConfirm] = useState(false), [msg, setMsg] = useState<{ ok: boolean; t: string; s?: string } | null>(null), [issue, setIssue] = useState(false), [log, setLog] = useState(false);
   const cancel = useMutation({
     mutationFn: () => api<{ cancelled?: boolean; requested?: boolean }>(`/tasks/${id}/cancel`, { body: {} }),
@@ -66,7 +67,7 @@ export function TaskDetail() {
         <div className="col" style={{ gap: 0 }}>{events.map((e, i) => <div key={i} className="row" style={{ alignItems: 'flex-start', paddingBottom: 12 }}><span className="dot" style={{ width: 14, height: 14, marginTop: 4 }} /><div><b style={{ fontSize: 15 }}>{e.note ?? e.toStatus}</b><div className="note" style={{ fontSize: 13 }}>{timeAgo(e.createdAt)}{e.actorName ? ` · ${e.actorName}` : ''}</div></div></div>)}</div>
         <button className="btn btn-w" onClick={() => setLog(false)}>关上</button>
       </Modal>}
-      {issue && <IssueModal taskId={t.id} onClose={() => setIssue(false)} onDone={() => { setIssue(false); qc.invalidateQueries({ queryKey: ['task', id] }); setMsg({ ok: true, t: '已经告诉管理员了', s: '处理进展会显示在这里' }); }} />}
+      {issue && <IssueModal taskId={t.id} onClose={() => setIssue(false)} onDone={() => { setIssue(false); qc.invalidateQueries({ queryKey: taskKey }); setMsg({ ok: true, t: '已经告诉管理员了', s: practice ? '仅更新练习记录，不会创建真实工单。' : '处理进展会显示在这里' }); }} />}
       {msg && <Feedback ok={msg.ok} title={msg.t} sub={msg.s} button="知道了" onClose={() => setMsg(null)} />}
     </div>
   );

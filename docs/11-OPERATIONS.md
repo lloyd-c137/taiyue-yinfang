@@ -39,7 +39,7 @@
 | 队列死信 | > 0 | 告警 |
 | D1 容量 | > 70% | 告警 |
 
-日志：Workers Logs（结构化 JSON，带请求 ID、用户 ID、无敏感字段），保留 30 天；审计日志在 D1 长期保留。
+应用诊断日志：API 请求完成/失败记录状态码、耗时和请求 ID；未处理 API 异常及 Gateway 事件失败写入 D1 `app_logs`，保留 30 天并由夜间任务清理。当前 V1.3 `TECH` 后台没有诊断日志浏览页面。请求正文、Authorization/Cookie、密码、P2S LAN 访问码及 Token 不记录。Cloudflare Workers Logs 仍是 D1 故障时的兜底运行日志；业务审计和任务事件继续保留在原表中。
 
 ## 5. 安全运维
 

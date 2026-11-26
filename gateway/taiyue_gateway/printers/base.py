@@ -17,6 +17,7 @@ class Telemetry:
     bed: float | None = None
     jobName: str | None = None
     firmware: str | None = None
+    chamberLight: str | None = None
     ams: list[dict] = field(default_factory=list)   # {slot, hex, material, remain}
     hms: list[dict] = field(default_factory=list)   # {code, severity, text}
 

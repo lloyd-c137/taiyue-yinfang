@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
+import { useState } from 'react';
 import { api, ApiErr } from '../lib/api';
 import { useAuth, logout } from '../lib/auth';
 import { Feedback, Icon, Mascot } from '../components/ui';
@@ -43,42 +42,6 @@ export function Login() {
         </div>
       </main>
       {err && <Feedback ok={false} title="没登录成功" sub={err} button="知道了" onClose={() => setErr(null)} />}
-    </div>
-  );
-}
-
-export function Mfa({ mode }: { mode: 'verify' | 'setup' }) {
-  const { refresh } = useAuth();
-  const [code, setCode] = useState(''), [err, setErr] = useState<string | null>(null), [qr, setQr] = useState<string | null>(null), [secret, setSecret] = useState('');
-  const [shake, doShake] = useShake();
-  useEffect(() => {
-    if (mode !== 'setup') return;
-    api<{ secret: string; uri: string }>('/auth/mfa/setup').then(async (r) => { setSecret(r.secret); setQr(await QRCode.toDataURL(r.uri, { width: 220, margin: 1 })); }).catch((e) => setErr(e.message));
-  }, [mode]);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try { await api('/auth/mfa', { body: { code }, idem: false }); refresh(); }
-    catch (e) { setErr((e as ApiErr).message); setCode(''); doShake(); }
-  };
-  return (
-    <div className="ty phone">
-      <main className="page" style={{ alignItems: 'center', paddingTop: 40 }}>
-        <Mascot s={96} />
-        <h1 style={{ fontSize: 26, fontWeight: 900, textAlign: 'center' }}>{mode === 'setup' ? '先绑定手机验证器' : '输入 6 位验证码'}</h1>
-        {mode === 'setup' && <>
-          <p className="note" style={{ textAlign: 'center' }}>用手机上的验证器 App（如 Google Authenticator、微软验证器）扫这个码</p>
-          {qr && <img src={qr} alt="验证器二维码" style={{ width: 220, height: 220 }} />}
-          {secret && <p className="note" style={{ fontSize: 13, wordBreak: 'break-all', textAlign: 'center' }}>扫不了？手动输入：{secret}</p>}
-        </>}
-        <form onSubmit={submit} className={`col ${shake}`} style={{ width: '100%' }}>
-          <label htmlFor="code" className="sr">验证码</label>
-          <input id="code" className="input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-            style={{ textAlign: 'center', fontSize: 32, letterSpacing: 12, height: 68, fontVariantNumeric: 'tabular-nums' }} autoFocus />
-          <button className="btn btn-g" disabled={code.length !== 6}>确认</button>
-          <button type="button" className="link" style={{ alignSelf: 'center', color: '#6E6E6E' }} onClick={logout}>换个账号</button>
-        </form>
-      </main>
-      {err && <Feedback ok={false} title="验证码不对" sub={err} button="再试一次" onClose={() => setErr(null)} />}
     </div>
   );
 }

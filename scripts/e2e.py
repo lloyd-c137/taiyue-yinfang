@@ -4,7 +4,7 @@
 前置：本地 `pnpm dev:api`（全新数据库）+ 本脚本会自己启动门店网关（模拟打印机）。
 用法：python3 scripts/e2e.py [--api http://localhost:8787] [--font /path/to/cjk.ttc]
 """
-import argparse, base64, hashlib, hmac, io, json, os, struct, subprocess, sys, time
+import argparse, io, json, os, subprocess, sys, time
 from pathlib import Path
 import httpx
 
@@ -42,11 +42,6 @@ class U:
         res = s.r(m, p, j, **kw)
         if res.status_code >= 300: print(f'    {s.name} {m} {p} → {res.status_code} {res.text[:300]}'); raise SystemExit(1)
         return res.json()
-
-def totp(secret):
-    k = base64.b32decode(secret + '=' * ((8 - len(secret) % 8) % 8)); c = struct.pack('>Q', int(time.time() // 30))
-    h = hmac.new(k, c, hashlib.sha1).digest(); o = h[-1] & 15
-    return str((struct.unpack('>I', h[o:o + 4])[0] & 0x7fffffff) % 1000000).zfill(6)
 
 def wait(fn, msg, timeout=90):
     t0 = time.time()
@@ -114,8 +109,8 @@ for s in (s1, s2): adm.ok('PATCH', f"/admin/accounts/{s['id']}", {'classIds': [c
 
 print('打印机、网关、字体、把手')
 gw = adm.ok('POST', '/admin/gateways', {'name': 'e2e 网关'})
-p1 = adm.ok('POST', '/admin/printers', {'name': f'P2S-A{suffix}', 'serial': f'SIMA{suffix}', 'lanIp': '10.0.0.11', 'driver': 'SIMULATED'})['id']
-p2 = adm.ok('POST', '/admin/printers', {'name': f'P2S-B{suffix}', 'serial': f'SIMB{suffix}', 'lanIp': '10.0.0.12', 'driver': 'SIMULATED'})['id']
+p1 = adm.ok('POST', '/admin/printers', {'name': f'P2S-A{suffix}', 'serial': f'SIMA{suffix}', 'lanIp': '10.0.0.11', 'driver': 'SIMULATED', 'gatewayId': gw['id']})['id']
+p2 = adm.ok('POST', '/admin/printers', {'name': f'P2S-B{suffix}', 'serial': f'SIMB{suffix}', 'lanIp': '10.0.0.12', 'driver': 'SIMULATED', 'gatewayId': gw['id']})['id']
 font = find_font()
 fid = adm.ok('POST', '/admin/fonts', files={'file': (Path(font).name, open(font, 'rb').read())}, data={'name': '测试宋体', 'styleTag': '宋', 'licenseNote': 'SIL OFL'})['id']
 env = dict(os.environ, TAIYUE_API=args.api, TAIYUE_GATEWAY_TOKEN=gw['token'], TAIYUE_DATA_DIR=str(ROOT / 'gateway/var/e2e'), TAIYUE_SIM_SPEED='400', TAIYUE_SIM_JOB_SECONDS='1200', PYTHONPATH=str(ROOT / 'gateway'))

@@ -1,9 +1,10 @@
 import { Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
-import { Env, ApiError, one, now } from '../lib/core';
+import { Env, ApiError, one, now, sameOriginRequest } from '../lib/core';
 import { sha256Hex } from '../lib/crypto';
 import { hubStub } from '../lib/hub';
 import { loadSession, COOKIE } from '../lib/auth';
+import { assertGatewayCanReadFile, assertGatewayCanWriteFile } from '../services/file-access';
 
 type H = { Bindings: Env };
 export const gateway = new Hono<H>();
@@ -26,23 +27,19 @@ gateway.get('/connect', async (c) => {
   return hubStub(c.env, g.store_id).fetch(req);
 });
 
-const ALLOWED_READ = /^(models|tasks|fonts)\//;
-// 模型 ID：ULID，或 MakerWorld 清单导入的 mw-<模型号>
-const ALLOWED_WRITE = /^(?:(?:models|tasks)\/[0-9A-Z]{26}|models\/mw-[0-9]{1,12})\/[A-Za-z0-9._-]{1,80}$/;
-
 gateway.get('/files/*', async (c) => {
-  await gw(c);
+  const gatewayIdentity = await gw(c);
   const key = decodeURIComponent(c.req.path.replace(/^.*?\/gateway\/files\//, ''));
-  if (!ALLOWED_READ.test(key)) throw new ApiError(403, 'FORBIDDEN', 'not allowed');
+  await assertGatewayCanReadFile(c.env.DB, gatewayIdentity, key);
   const obj = await c.env.FILES.get(key);
   if (!obj) throw new ApiError(404, 'NOT_FOUND', 'missing');
-  return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType ?? 'application/octet-stream' } });
+  return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType ?? 'application/octet-stream', 'content-length': String(obj.size), 'cache-control': 'no-store' } });
 });
 
 gateway.put('/files/*', async (c) => {
   const g = await gw(c);
   const key = decodeURIComponent(c.req.path.replace(/^.*?\/gateway\/files\//, ''));
-  if (!ALLOWED_WRITE.test(key)) throw new ApiError(403, 'FORBIDDEN', 'bad key');
+  await assertGatewayCanWriteFile(c.env.DB, g, key);
   const buf = await c.req.arrayBuffer();
   if (buf.byteLength > 200 * 1024 * 1024) throw new ApiError(413, 'TOO_LARGE', 'too large');
   const ct = c.req.header('content-type') ?? 'application/octet-stream';
@@ -57,8 +54,9 @@ gateway.put('/files/*', async (c) => {
 export const realtime = new Hono<H>();
 realtime.get('/', async (c) => {
   if (c.req.header('upgrade') !== 'websocket') throw new ApiError(426, 'UPGRADE', 'websocket required');
+  if (!sameOriginRequest(c.req.raw, c.env.APP_ENV)) throw new ApiError(403, 'CSRF', '请求来源不对');
   const s = await loadSession(c.env, getCookie(c, COOKIE));
-  if (!s || s.mfa_pending) throw new ApiError(401, 'UNAUTHENTICATED', '请先登录');
-  const req = new Request('https://hub/ws/browser', { headers: { upgrade: 'websocket', 'x-user-id': s.user_id, 'x-user-role': s.role, 'x-store-id': s.store_id } });
+  if (!s) throw new ApiError(401, 'UNAUTHENTICATED', '请先登录');
+  const req = new Request('https://hub/ws/browser', { headers: { upgrade: 'websocket', 'x-user-id': s.user_id, 'x-user-role': s.role, 'x-session-id': s.id, 'x-store-id': s.store_id } });
   return hubStub(c.env, s.store_id).fetch(req);
 });

@@ -78,7 +78,7 @@ orders.get('/orders/:id', async (c) => {
 /** 开始打印：这时才真正扣学生的分 */
 orders.post('/orders/:id/start', async (c) => {
   const a = c.get('actor'); const db = c.env.DB;
-  const t = await loadTask(db, c.req.param('id'));
+  const t = await loadTask(db, c.req.param('id'), a.storeId);
   if (t.cancel_requested_at) throw conflict('老师申请取消了这单，先处理取消');
   await transition(db, t, 'manual_start', { type: 'USER', id: a.id }, {
     set: { started_at: now(), captured: t.points_total > 0 ? 1 : 0, progress: 0 }, note: `${a.displayName} 开始手动打印`,
@@ -91,8 +91,8 @@ orders.post('/orders/:id/start', async (c) => {
 /** 打好了：进入「发成品」，通知下单的老师 */
 orders.post('/orders/:id/finish', async (c) => {
   const a = c.get('actor'); const db = c.env.DB;
-  let t = await loadTask(db, c.req.param('id'));
-  if (t.status === 'PAUSED') { await transition(db, t, 'resume', { type: 'USER', id: a.id }); t = await loadTask(db, t.id); }
+  let t = await loadTask(db, c.req.param('id'), a.storeId);
+  if (t.status === 'PAUSED') { await transition(db, t, 'resume', { type: 'USER', id: a.id }); t = await loadTask(db, t.id, a.storeId); }
   for (let i = 0; i < 5; i++) {
     try {
       await transition(db, t, 'finish', { type: 'USER', id: a.id }, {
@@ -110,7 +110,7 @@ orders.post('/orders/:id/finish', async (c) => {
 orders.post('/orders/:id/fail', async (c) => {
   const a = c.get('actor'); const db = c.env.DB;
   const { note } = await c.req.json<{ note?: string }>().catch(() => ({ note: undefined }));
-  const t = await loadTask(db, c.req.param('id'));
+  const t = await loadTask(db, c.req.param('id'), a.storeId);
   await transition(db, t, 'fail', { type: 'USER', id: a.id }, {
     set: { failure_code: 'PRINT_FAILED', failure_detail: note?.slice(0, 200) || '技术员标记没打好' }, note: `没打好${note ? `：${note.slice(0, 200)}` : ''}`,
     extra: [auditStmt(db, a.id, 'order.fail', 'print_task', t.id)],
@@ -122,7 +122,7 @@ orders.post('/orders/:id/fail', async (c) => {
 /** 还没开始做的订单：技术员取消，扣的分退回给学生 */
 orders.post('/orders/:id/cancel', async (c) => {
   const a = c.get('actor');
-  const t = await loadTask(c.env.DB, c.req.param('id'));
+  const t = await loadTask(c.env.DB, c.req.param('id'), a.storeId);
   if (!['QUEUED', 'PREPARING', 'READY', 'PENDING_REVIEW'].includes(t.status)) throw conflict('已经开始做了，请用「没打好」转到有问题再退分');
   const { note } = await c.req.json<{ note?: string }>().catch(() => ({ note: undefined }));
   await cancelTask(c.env, a, t, note || '技术员取消');

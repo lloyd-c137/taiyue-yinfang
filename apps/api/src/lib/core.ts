@@ -11,6 +11,7 @@ export interface Env {
   STORE_ID: string;
   DATA_KEY: string;
   SETUP_TOKEN?: string;
+  P2S_ALLOWED_PUBLIC_IPS?: string;
 }
 
 export interface Actor { id: string; role: Role; displayName: string; storeId: string; mustChangePassword: boolean; sessionId: string }
@@ -24,9 +25,65 @@ export const forbidden = (msg = '没有权限做这件事') => new ApiError(403,
 export const notFound = (msg = '找不到') => new ApiError(404, 'NOT_FOUND', msg);
 export const conflict = (msg: string, code = 'CONFLICT', details?: unknown) => new ApiError(409, code, msg, details);
 export const unprocessable = (msg: string, code = 'UNPROCESSABLE', details?: unknown) => new ApiError(422, code, msg, details);
+export const isGuardFailure = (error: unknown) => /x\s*=\s*1/i.test(String((error as any)?.message ?? error));
+export const idempotencyRecordKey = (method: string, path: string, key: string) => `${method.toUpperCase()}:${path}:${key}`;
+export function boundedListLimit(raw: string | undefined, fallback = 100, maximum = 200) {
+  if (raw == null || raw.trim() === '') return fallback;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? Math.max(1, Math.min(maximum, parsed)) : fallback;
+}
 
 export const now = () => new Date().toISOString();
+
+export function sameOriginRequest(request: Request, appEnv?: string) {
+  const origin = request.headers.get('origin');
+  if (!origin) return false;
+  try {
+    const source = new URL(origin), target = new URL(request.url);
+    if (source.origin === target.origin) return true;
+    const loopbacks = new Set(['localhost', '127.0.0.1', '::1']);
+    return appEnv === 'dev' && source.protocol === target.protocol && loopbacks.has(source.hostname) && loopbacks.has(target.hostname);
+  } catch { return false; }
+}
 export const id = () => ulid();
+
+type DiagnosticLog = {
+  level: 'DEBUG' | 'INFO' | 'WARN' | 'ERROR'; service: string; event: string; storeId?: string | null;
+  requestId?: string | null; actorId?: string | null; method?: string | null;
+  path?: string | null; status?: number | null; durationMs?: number | null;
+  errorCode?: string | null; message?: string | null; context?: unknown;
+};
+
+const SECRET_KEY = /(password|passwd|access.?code|authorization|cookie|token|secret|private.?key|credential)/i;
+function redactDiagnostic(value: unknown, depth = 0): unknown {
+  if (depth > 5) return '[truncated]';
+  if (typeof value === 'string') return value
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[REDACTED]')
+    .replace(/(Basic\s+)[A-Za-z0-9+/=]+/gi, '$1[REDACTED]')
+    .replace(/(https?:\/\/)[^/@:\s]+:[^/@\s]+@/gi, '$1[REDACTED]@')
+    .replace(/(["']?(?:password|passwd|access[_ -]?code|authorization|cookie|token|secret)["']?\s*[:=]\s*["']?)[^\s,;&"'}]+/gi, '$1[REDACTED]')
+    .slice(0, 6000);
+  if (Array.isArray(value)) return value.slice(0, 30).map((item) => redactDiagnostic(item, depth + 1));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value as Record<string, unknown>).slice(0, 40).map(([key, item]) => [key, SECRET_KEY.test(key) ? '[REDACTED]' : redactDiagnostic(item, depth + 1)]));
+  return value;
+}
+
+/** Best-effort searchable diagnostics. Never pass request bodies or credentials here. */
+export async function writeDiagnosticLog(db: D1Database, entry: DiagnosticLog) {
+  const safe = { ...entry, message: redactDiagnostic(String(entry.message ?? '').slice(0, 6000)) as string, context: redactDiagnostic(entry.context ?? {}) };
+  const row = { id: id(), ...safe, contextJson: JSON.stringify(safe.context), createdAt: now() };
+  try {
+    await db.prepare(`INSERT INTO app_logs
+      (id, store_id, level, service, event, request_id, actor_id, method, path, status, duration_ms, error_code, message, context_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(row.id, row.storeId ?? null, row.level, row.service, row.event, row.requestId ?? null, row.actorId ?? null,
+        row.method ?? null, row.path ?? null, row.status ?? null, row.durationMs ?? null,
+        row.errorCode ?? null, row.message || null, row.contextJson, row.createdAt).run();
+  } catch {
+    // Keep a safe copy in the platform log if searchable storage is temporarily unavailable.
+    console.error(JSON.stringify({ ...row, event: 'diagnostic_storage_failed', context: row.context }));
+  }
+}
 
 /** 门店时区的日期 YYYY-MM-DD 与 YYMMDD */
 export function storeDate(tz = 'Asia/Shanghai', d = new Date()) {
@@ -57,6 +114,19 @@ export const auditStmt = (db: D1Database, actorId: string | null, action: string
   stmt(db, 'INSERT INTO audit_logs (id, actor_id, action, entity_type, entity_id, detail_json, ip, created_at) VALUES (?,?,?,?,?,?,?,?)',
     id(), actorId, action, entityType, entityId, detail === undefined ? null : JSON.stringify(detail), ip ?? null, now());
 
+/** Versioned, minimal domain fact. Keep free text and sensitive fields out of payloads. */
+export const domainEventStmt = (db: D1Database, input: {
+  actor: Actor; type: string; entityType: string; entityId: string; payload?: Record<string, unknown>;
+  studentId?: string | null; teacherId?: string | null; occurredAt?: string; correlationId?: string; source?: 'API' | 'SYSTEM' | 'IMPORT';
+}) => {
+  const recordedAt = now();
+  return stmt(db, `INSERT INTO domain_events
+    (id,type,schema_version,store_id,actor_id,actor_role,entity_type,entity_id,student_id,teacher_id,occurred_at,recorded_at,correlation_id,source,payload_json)
+    VALUES(?,?,1,?,?,?,?,?,?,?,?,?,?,?,?)`, id(), input.type, input.actor.storeId, input.actor.id,
+    input.actor.role === 'ADMIN' ? 'ADMIN' : 'TEACHER', input.entityType, input.entityId, input.studentId ?? null, input.teacherId ?? null,
+    input.occurredAt ?? recordedAt, recordedAt, input.correlationId ?? id(), input.source ?? 'API', JSON.stringify(input.payload ?? {}));
+};
+
 export const notifyStmt = (db: D1Database, userId: string, type: string, title: string, link?: string) =>
   stmt(db, 'INSERT INTO notifications (id, user_id, type, title, link, created_at) VALUES (?,?,?,?,?,?)', id(), userId, type, title, link ?? null, now());
 
@@ -77,6 +147,10 @@ export const DEFAULT_SETTINGS = {
   telemetryFreshSeconds: 15,
   qd18Clearance: 0.3,
   allowBaseOnlyTasks: false,
+  /** 到课仍扣课；补课、请假和缺课按门店明确配置。 */
+  chargeMakeupLessonCredits: true,
+  chargeExcusedLessonCredits: false,
+  chargeAbsentLessonCredits: false,
   /** 超过这么多天没上课（没被登分）就在「今天」提醒 */
   absentAlertDays: 14,
 };
