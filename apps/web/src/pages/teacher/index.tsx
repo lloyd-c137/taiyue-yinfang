@@ -89,8 +89,10 @@ export function TeacherClassroom() {
     <main className="page" style={{ gap: 14 }}>
       {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 仅限当前浏览器演示</b><p className="note" style={{ margin: 0 }}>学生名单是虚构的，状态不会写入课堂、积分、课时、订单、生产或经营统计。刷新页面会重新开始。</p><div className="row" style={{ gap: 12 }}><Link to="/t" className="note">退出练习</Link>{current?.status === 'COMPLETED' && <button className="btn btn-b" onClick={() => { resetPracticeClassroom(); void qc.invalidateQueries({ queryKey }); }}>再练一次</button>}</div></section>}
       <p className="note">{practice ? '这是虚构课堂演示；所有状态都只保存在当前页面内存中。' : '按门店时区显示。只有实际到课或补课会尝试扣除课时；积分仍可单独登记。'}</p>
-      {query.error ? <Feedback ok={false} title="课堂暂时打不开" sub={(query.error as Error).message} button="知道了" onClose={() => void query.refetch()} /> : null}
-      {!query.data?.sessions.length ? <Empty text="今天没有排给你的课堂" /> : <>
+      {query.error ? <Feedback ok={false} title="课堂暂时打不开" sub={(query.error as Error).message} button="知道了" onClose={() => void query.refetch()} /> : !query.data?.sessions.length ? <section className="card col" style={{ gap: 8, padding: 16 }} data-tour="teacher-classroom">
+        <Empty text="今天没有排给你的课堂" />
+        <p className="note" data-tour="teacher-attendance">课程安排由管理员维护。课堂出现后，先核对名单，再按实际情况记录到课。</p>
+      </section> : <>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-tour="teacher-classroom">{query.data.sessions.map((session) => <button key={session.id} className={`chip${current?.id === session.id ? ' on' : ''}`} onClick={() => setSelectedId(session.id)}>{new Date(session.startsAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} · {session.className || '个人课'}</button>)}</div>
         {current && <section className="card col" style={{ gap: 12, padding: 16 }} data-tour="teacher-attendance">
           <div className="spread"><div><h2 style={{ fontSize: 21, fontWeight: 900 }}>{current.className || '个人课程'}</h2><span className="note">{new Date(current.startsAt).toLocaleString('zh-CN', { hour: '2-digit', minute: '2-digit' })}–{new Date(current.endsAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span></div><span className="pill p-sky">{current.status === 'COMPLETED' ? '已结束' : '课堂'}</span></div>

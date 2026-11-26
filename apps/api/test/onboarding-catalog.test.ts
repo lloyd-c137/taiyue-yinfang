@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { ADMIN_GUIDE, ONBOARDING_VERSION, onboardingStepsForOperation, TEACHER_GUIDE } from '@taiyue/shared';
 import { onboardingEvidenceIds } from '../src/routes/onboarding';
 
-const readWebPages = (paths: string[]) => paths.map((path) => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n');
+const readWebPages = (paths: string[]) => paths.map((path) => readFileSync(resolve(process.cwd(), '../web/src/pages', path), 'utf8')).join('\n');
 const pageTargets = (source: string) => new Set([...source.matchAll(/\b(?:data-)?tour="([a-z][a-z-]+)"/g)].map(([, target]) => target));
-const teacherTargets = pageTargets(readWebPages(['../../web/src/pages/teacher/index.tsx']));
+const teacherTargets = pageTargets(readWebPages(['teacher/index.tsx']));
 const adminTargets = pageTargets(readWebPages([
-  '../../web/src/pages/admin/index.tsx',
-  '../../web/src/pages/admin/ScheduleAdmin.tsx',
-  '../../web/src/pages/admin/CoursePackages.tsx',
-  '../../web/src/pages/admin/Followups.tsx',
+  'admin/index.tsx',
+  'admin/ScheduleAdmin.tsx',
+  'admin/CoursePackages.tsx',
+  'admin/Followups.tsx',
 ]));
 
 describe('role-specific onboarding catalog', () => {
