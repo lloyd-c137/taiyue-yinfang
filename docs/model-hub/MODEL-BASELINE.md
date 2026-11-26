@@ -11,7 +11,7 @@
 | duplicate IDs | 0 | Parsed ID count vs unique count |
 | unique model names | 482 | Nine excess duplicate-title rows; some repeat labels are different models |
 | grades | 1–2年级: 241; 4–6年级: 208; both: 42 | CSV aggregate |
-| missing weighted rating | 0 | CSV column aggregate |
+| missing weighted rating | 77 | CSV column aggregate; do not fill from another rating field |
 | missing average-star rating | 77 | CSV column aggregate |
 | unique source category strings | 30 | CSV aggregate; largest groups are toys/games 105, décor/household 90, animals/miniatures 79 |
 | missing author / category / URL | 0 / 0 / 0 | CSV column aggregates |
