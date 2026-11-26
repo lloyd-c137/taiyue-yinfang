@@ -6,7 +6,7 @@ Updated: 2026-11-26 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Latest implementation commit: `8cbd0c8` (mobile admin guide no longer overlaps page content), on `feat/taiyue-v2-platform`. PR #11 remains open and draft.
+- Latest implementation commit: `b0d227d` (teacher print-task practice flow and browser evidence), on `feat/taiyue-v2-platform`. PR #11 remains open and draft.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: teacher order review, print progress, issue reports, and cancellation can now be practiced with two in-memory synthetic tasks. Browser verified search, issue history, queued cancellation, in-progress cancellation request, reset-on-refresh, and 390×844/1280×800 layouts; no task/issue/cancel request reached the Worker during practice. Earlier administrator CSV import practice uses the real preview UI with a memory-only directory; duplicate validation, class assignment, and refresh reset were browser verified. The mobile onboarding launcher returns to document flow after page content, so it cannot cover student choices. Account creation and membership changes reject missing, inactive, or cross-store classes; role-only changes close historical membership and clear stale class links.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), open and draft; its head matched the pushed branch during final verification. Production remains undeployed.
