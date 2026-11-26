@@ -433,6 +433,22 @@ check(len(created_results) == 1 and len(concurrent_conflicts) == 1 and
 if created_session_id:
     ok('POST', f"/admin/sessions/{created_session_id}/cancel", {}, admin)
 
+enrollment_rollback_sql = (
+    f"SELECT (SELECT COUNT(*) FROM enrollments WHERE store_id='main' AND student_id='{student['id']}') AS enrollments, "
+    f"(SELECT COUNT(*) FROM audit_logs WHERE action='enrollment.created' AND json_extract(detail_json,'$.studentId')='{student['id']}') AS audits, "
+    f"(SELECT COUNT(*) FROM domain_events WHERE store_id='main' AND student_id='{student['id']}' AND type='enrollment.created') AS events;"
+)
+enrollment_rollback_baseline = d1_rows(enrollment_rollback_sql)
+d1("CREATE TRIGGER fail_enrollment_event_for_test BEFORE INSERT ON domain_events "
+   "WHEN NEW.type='enrollment.created' BEGIN SELECT RAISE(ABORT,'injected enrollment event failure'); END;")
+enrollment_failure_status, _, _, _ = call('POST', '/admin/courses/enrollments', {
+    'studentId': student['id'], 'courseType': '回滚验证', 'enrolledAt': (now - timedelta(days=21)).isoformat(),
+}, admin)
+d1('DROP TRIGGER fail_enrollment_event_for_test;')
+enrollment_rollback_after = d1_rows(enrollment_rollback_sql)
+check(enrollment_failure_status >= 500 and enrollment_rollback_after == enrollment_rollback_baseline,
+      f"failed enrollment-event write rolls back enrollment and audit "
+      f"(status={enrollment_failure_status}, unchanged={enrollment_rollback_after == enrollment_rollback_baseline})")
 enrollment, _ = ok('POST', '/admin/courses/enrollments', {
     'studentId': student['id'], 'courseType': '书法基础', 'enrolledAt': (now - timedelta(days=20)).isoformat(),
 }, admin)
