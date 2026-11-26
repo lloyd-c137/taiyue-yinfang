@@ -598,6 +598,23 @@ check(order_status == 200 and order['status'] == 'QUEUED' and order_retry_status
       order_retry_headers.get('x-idempotent-replay') == '1' and changed_order_status == 409 and changed_order['code'] == 'IDEMPOTENCY_CONFLICT' and
       reserved_wallet['available'] == 80 and reserved_wallet['held'] == 20,
       'wish redemption reserves real points once and rejects changed-payload replay')
+cancel_rollback_sql = (
+    f"SELECT (SELECT status FROM print_tasks WHERE id='{order['id']}' AND store_id='main') AS status, "
+    f"COALESCE((SELECT balance FROM wallets WHERE user_id='{student['id']}'),0) AS balance, "
+    f"COALESCE((SELECT held FROM wallets WHERE user_id='{student['id']}'),0) AS held, "
+    f"(SELECT COUNT(*) FROM point_ledger WHERE task_id='{order['id']}' AND kind='RELEASE') AS releases, "
+    f"(SELECT COUNT(*) FROM audit_logs WHERE actor_id='{teacher['id']}' AND entity_id='{order['id']}' AND action='task.cancel') AS audits;"
+)
+cancel_rollback_baseline = d1_rows(cancel_rollback_sql)
+d1(f"CREATE TRIGGER fail_cancel_event_for_test BEFORE INSERT ON task_events "
+   f"WHEN NEW.actor_id='{teacher['id']}' AND NEW.to_status='CANCELLED' "
+   "BEGIN SELECT RAISE(ABORT,'injected task cancellation event failure'); END;")
+cancel_failure_status, _, _, _ = call('POST', f"/tasks/{order['id']}/cancel", {'reason': '取消回滚故障注入'}, teacher_token)
+d1('DROP TRIGGER fail_cancel_event_for_test;')
+cancel_rollback_after = d1_rows(cancel_rollback_sql)
+check(cancel_failure_status >= 500 and cancel_rollback_after == cancel_rollback_baseline,
+      f"failed cancellation event rolls back task and point release "
+      f"(status={cancel_failure_status}, unchanged={cancel_rollback_after == cancel_rollback_baseline})")
 cancelled, _ = ok('POST', f"/tasks/{order['id']}/cancel", {'reason': '隔离集成取消'}, teacher_token)
 released_wallet, _ = ok('GET', f"/wallet?studentId={student['id']}", token=teacher_token)
 order_detail, _ = ok('GET', f"/tasks/{order['id']}", token=teacher_token)
