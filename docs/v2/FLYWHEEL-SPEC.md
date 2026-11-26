@@ -1,6 +1,6 @@
 # V2.0 Data Flywheel Specification
 
-**Status: partial baseline exists.** Course/attendance facts, follow-up, and teacher-mediated wishlists now have authoritative rows; minimal V2 domain events accompany core writes. Full metrics, experiments, and improvement measurement remain incomplete. Existing `events` are product behavior evidence and must not be substituted for business facts.
+**Status: partial baseline exists.** Course/attendance facts, follow-up, and teacher-mediated wishlists now have authoritative rows; minimal V2 domain events accompany core writes. Migration `0041` adds a first operating product experiment: classes receive stable, balanced STANDARD/COMPACT roster assignments, teacher classroom exposure is recorded idempotently, operation outcomes are joined through the existing versioned behavior events, and administrator results include real lesson/attendance/credit facts plus a low-sample warning. This starts the teacher-efficiency measurement loop, but does not yet establish causal improvement, demonstrate reliable outcome data at useful sample sizes, or complete the other flywheel loops. Existing `events` are product behavior evidence and must not be substituted for business facts.
 
 ## Flywheel
 

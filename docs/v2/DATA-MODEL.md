@@ -1,6 +1,6 @@
 # V2.0 Data Model
 
-**Status: partial implementation.** Migrations `0024`–`0038` add enrollments, packages, an independent append-only course-credit ledger, recurring schedules, lesson instances, attendance snapshots, correction history, forward-only class relationship history, follow-ups, domain events, teacher-mediated wishlists, onboarding progress, durable per-student lesson-credit outcomes, optional administrator-only student contact details, and schema versioning for minimized product events. Existing V1.2 tables remain authoritative for users, current classes, points, catalog, print tasks, audit, and product events. Legacy class relationship dates remain unknown and are not backfilled.
+**Status: partial implementation.** Migrations `0024`–`0038` add enrollments, packages, an independent append-only course-credit ledger, recurring schedules, lesson instances, attendance snapshots, correction history, forward-only class relationship history, follow-ups, domain events, teacher-mediated wishlists, onboarding progress, durable per-student lesson-credit outcomes, optional administrator-only student contact details, and schema versioning for minimized product events. Migration `0041` adds class-level experiment definitions and stable assignments plus per-lesson teacher exposure records. Existing V1.2 tables remain authoritative for users, current classes, points, catalog, print tasks, audit, and product events. Legacy class relationship dates remain unknown and are not backfilled.
 
 ## Proposed entities
 
@@ -23,7 +23,7 @@
 | `admin/analytics/lessons` | Recomputable attendance and credit-coverage metrics from sessions, roster snapshots, outcomes, and ledger; never inferred from points |
 | `domain_events` | Only reliable cross-domain events that need durable correlation; not full event sourcing |
 | `events` | Product behavior evidence with per-version property allowlists; no new student identifiers or client timestamps |
-| `experiments` / assignments | Optional stable cohorts, exposure, primary and guardrail metrics |
+| `experiments`, `experiment_assignments`, `experiment_exposures` | Store-scoped experiment configuration, stable class cohorts, idempotent per-lesson teacher exposure; results are derived from versioned operation events and authoritative lesson/attendance/credit rows |
 
 ## Invariants
 

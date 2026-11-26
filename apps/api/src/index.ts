@@ -14,6 +14,7 @@ import { profiles } from './routes/profiles';
 import { followups } from './routes/followups';
 import { wishlists } from './routes/wishlists';
 import { onboarding } from './routes/onboarding';
+import { experiments } from './routes/experiments';
 import { gateway, realtime } from './routes/gateway';
 import { everyMinute, nightly } from './services/housekeeping';
 import { loadSession, COOKIE } from './lib/auth';
@@ -62,6 +63,7 @@ app.use('/api/v1/*', idempotencyMiddleware());
 app.get('/api/v1/health', (c) => c.json({ ok: true, env: c.env.APP_ENV }));
 app.route('/api/v1/auth', auth);
 app.route('/api/v1/realtime', realtime);
+app.route('/api/v1/experiments', experiments);
 // Mount the separate TECH_OWNER console before the /api/v1 analytics router,
 // whose wildcard authentication middleware is scoped to the whole API prefix.
 app.route('/api/v1/tech', tech);

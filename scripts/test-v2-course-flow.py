@@ -527,6 +527,72 @@ ok('POST', '/auth/password', {
 }, teacher_token)
 me, _ = ok('GET', '/auth/me', token=teacher_token)
 check(me['user']['mustChangePassword'] is False, 'teacher password change completes in the active session')
+
+experiment_class, _ = ok('POST', '/admin/classes', {'name': f'实验集成班-{suffix}'}, admin)
+ok('PATCH', f"/admin/accounts/{teacher['id']}", {'classIds': [klass['id'], experiment_class['id']]}, admin)
+experiment_student, _ = ok('POST', '/admin/accounts', {
+    'login': f'experiment-student-{suffix}', 'displayName': '实验样例学生', 'role': 'STUDENT',
+    'classIds': [experiment_class['id']],
+}, admin)
+experiment_lesson, _ = ok('POST', '/admin/sessions', {
+    'classId': experiment_class['id'], 'startsAt': (now - timedelta(hours=5)).isoformat(),
+    'endsAt': (now - timedelta(hours=4)).isoformat(), 'source': 'EXTRA',
+}, admin)
+invalid_experiment_status, invalid_experiment, _, _ = call('POST', '/experiments/admin', {
+    'name': '跨门店实验', 'hypothesis': '测试拒绝跨门店班级', 'classIds': [klass['id'], secondary_class['id']],
+    'durationDays': 7, 'primaryMetric': 'MEDIAN_DURATION',
+}, admin)
+experiment, _ = ok('POST', '/experiments/admin', {
+    'name': '课堂名单紧凑排版集成测试', 'hypothesis': '紧凑名单降低滚动和课堂处理时长，不增加失败。',
+    'classIds': [klass['id'], experiment_class['id']], 'durationDays': 14, 'primaryMetric': 'MEDIAN_DURATION',
+}, admin)
+active_conflict_status, active_conflict, _, _ = call('POST', '/experiments/admin', {
+    'name': '不应同时运行', 'hypothesis': '当前门店只允许一项活动实验。',
+    'classIds': [klass['id'], experiment_class['id']], 'durationDays': 7, 'primaryMetric': 'COMPLETION_RATE',
+}, admin)
+standard_class = next(row['classId'] for row in experiment['assignments'] if row['variant'] == 'STANDARD')
+compact_class = next(row['classId'] for row in experiment['assignments'] if row['variant'] == 'COMPACT')
+standard_session = session if standard_class == klass['id'] else experiment_lesson
+compact_session = session if compact_class == klass['id'] else experiment_lesson
+standard_flow, compact_flow = f"experiment-standard-{suffix}", f"experiment-compact-{suffix}"
+teacher_standard_assignment, _ = ok('GET', f"/experiments/teacher/active?classId={standard_class}", token=teacher_token)
+teacher_compact_assignment, _ = ok('GET', f"/experiments/teacher/active?classId={compact_class}", token=teacher_token)
+standard_exposure, _ = ok('POST', '/experiments/teacher/exposures', {
+    'experimentId': experiment['id'], 'lessonSessionId': standard_session['id'], 'flowId': standard_flow,
+}, teacher_token)
+standard_exposure_retry, _ = ok('POST', '/experiments/teacher/exposures', {
+    'experimentId': experiment['id'], 'lessonSessionId': standard_session['id'], 'flowId': standard_flow,
+}, teacher_token)
+compact_exposure, _ = ok('POST', '/experiments/teacher/exposures', {
+    'experimentId': experiment['id'], 'lessonSessionId': compact_session['id'], 'flowId': compact_flow,
+}, teacher_token)
+wrong_role_experiment_status, _, _, _ = call('GET', '/experiments/admin', token=teacher_token)
+second_store_experiments, _ = ok('GET', '/experiments/admin', token=secondary_admin, base_url=secondary_base)
+ok('POST', '/events', {'events': [
+    {'name': 'classroom_open', 'sessionId': standard_flow, 'props': {'rosterSize': 1}},
+    {'name': 'classroom_attendance_saved', 'sessionId': standard_flow, 'props': {'rosterSize': 1}},
+    {'name': 'classroom_completed', 'sessionId': standard_flow, 'props': {'durationSeconds': 42, 'rosterSize': 1, 'consumedCredits': 1, 'noValidCredits': 0}},
+    {'name': 'classroom_open', 'sessionId': compact_flow, 'props': {'rosterSize': 1}},
+    {'name': 'classroom_failed', 'sessionId': compact_flow, 'props': {'stage': 'attendance'}},
+]}, teacher_token)
+experiment_list, _ = ok('GET', '/experiments/admin', token=admin)
+experiment_result = next(row for row in experiment_list['items'] if row['id'] == experiment['id'])
+metrics_by_variant = {row['variant']: row for row in experiment_result['metrics']}
+check(invalid_experiment_status == 400 and invalid_experiment.get('code') == 'EXPERIMENT_CLASS_INVALID' and
+      active_conflict_status == 409 and active_conflict.get('code') == 'EXPERIMENT_ALREADY_ACTIVE' and
+      len(experiment['assignments']) == 2 and {row['variant'] for row in experiment['assignments']} == {'STANDARD', 'COMPACT'} and
+      teacher_standard_assignment['assignment']['variant'] == 'STANDARD' and teacher_compact_assignment['assignment']['variant'] == 'COMPACT' and
+      standard_exposure['recorded'] and standard_exposure_retry['recorded'] and standard_exposure_retry['idempotent'] and compact_exposure['recorded'] and
+      wrong_role_experiment_status == 403 and second_store_experiments['items'] == [] and
+      metrics_by_variant['STANDARD']['completedFlows'] == 1 and metrics_by_variant['STANDARD']['medianDurationSeconds'] == 42 and
+      metrics_by_variant['COMPACT']['failedFlows'] == 1 and metrics_by_variant['COMPACT']['failureRate'] == 1 and
+      experiment_result['evidence'] == 'INSUFFICIENT',
+      'classroom experiment balances stable cohorts, scopes access, records exposures idempotently, and reports descriptive outcomes with low-sample warning')
+finished_experiment, _ = ok('POST', f"/experiments/admin/{experiment['id']}/finish", {}, admin)
+after_experiment, _ = ok('GET', f"/experiments/teacher/active?classId={standard_class}", token=teacher_token)
+check(finished_experiment['status'] == 'COMPLETED' and after_experiment['assignment'] is None,
+      'finishing an experiment stops new teacher exposures while preserving its result rows')
+
 teacher_guide, _ = ok('GET', '/onboarding/progress', token=teacher_token)
 admin_guide, _ = ok('GET', '/onboarding/progress', token=admin)
 reviewed, _ = ok('POST', '/onboarding/steps/teacher-workbench', {'action': 'review'}, teacher_token)

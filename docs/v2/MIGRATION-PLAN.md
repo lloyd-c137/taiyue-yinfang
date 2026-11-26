@@ -1,6 +1,6 @@
 # V2.0 Migration Plan
 
-**Status: V2 migrations through `0040` applied in isolated local D1 only.** `pnpm test:v1-upgrade` builds a V1.2 baseline using migrations `0001`, `0012`, and `0013`, seeds representative legacy facts, then applies every current migration through `0040` and checks preservation, intentional V2 non-backfills, session behavior, and foreign-key integrity. The course-flow integration also initializes a clean database through `0040`. No shared or production database was changed. All implementation work uses new sequential migration files. Never edit a migration already present on main or assumed applied elsewhere.
+**Status: V2 migrations through `0041` applied in isolated local D1 only.** `pnpm test:v1-upgrade` builds a V1.2 baseline using migrations `0001`, `0012`, and `0013`, seeds representative legacy facts, then applies every current migration through `0041` and checks preservation, intentional V2 non-backfills, session behavior, and foreign-key integrity. The course-flow integration also initializes a clean database through `0041`. No shared or production database was changed. All implementation work uses new sequential migration files. Never edit a migration already present on main or assumed applied elsewhere.
 
 ## Sequence
 
@@ -17,7 +17,7 @@
 11. `0035` stores request fingerprints for body-bound idempotency; `0036` permits tutorial `REVIEWED` status without treating it as operational completion.
 12. `0037` adds an optional administrator-managed student details row. Existing students are left blank; guardian phone is encrypted by the API with `DATA_KEY`. This migration does not fabricate enrollment, guardian-consent, or other historical facts.
 13. `0038` versions behavior events without rewriting historical payloads; `0039` indexes ledger reversals; `0040` snapshots per-session attendance credit policy and backfills only the policy/outcomes needed to keep already recorded decisions stable.
-14. Add experiment tables only when an actual experiment flow is ready.
+14. `0041` adds an active-experiment uniqueness guard, class-level assignments, and idempotent per-lesson exposure rows for the initial classroom roster experiment.
 
 ## Data safety
 

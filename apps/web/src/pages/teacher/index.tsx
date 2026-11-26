@@ -51,12 +51,14 @@ export function TeacherHome() {
   );
 }
 
-type LessonSession = { id: string; className: string | null; startsAt: string; endsAt: string; status: string; roster: { studentId: string; studentName: string; status: string }[] };
+type LessonSession = { id: string; classId: string | null; className: string | null; startsAt: string; endsAt: string; status: string; roster: { studentId: string; studentName: string; status: string }[] };
 export function TeacherClassroom() {
   const qc = useQueryClient();
   const practice = inPracticeMode();
   const scope = practice ? 'practice' : 'live';
   const flowRef = useRef(new Map<string, { flowId: string; startedAt: number }>());
+  const exposureRequests = useRef(new Set<string>());
+  const [exposedExperiment, setExposedExperiment] = useState<{ lessonSessionId: string; experimentId: string; variant: 'STANDARD' | 'COMPACT' } | null>(null);
   const queryKey = ['teacher-sessions-today', practice ? 'practice' : 'live'];
   const query = useQuery({ queryKey, queryFn: () => api<{ sessions: LessonSession[]; timezone: string }>('/teacher/sessions/today'), refetchInterval: 30_000 });
   const [selectedId, setSelectedId] = useState(''), [statuses, setStatuses] = useState<Record<string, string>>({}), [message, setMessage] = useState('');
@@ -64,13 +66,35 @@ export function TeacherClassroom() {
   const [rewardResult, setRewardResult] = useState<any>(null), [rewardError, setRewardError] = useState('');
   const rewardKey = useRef('');
   const current = query.data?.sessions.find((session) => session.id === selectedId) ?? query.data?.sessions[0];
+  const classroomExperiment = useQuery({
+    queryKey: ['classroom-experiment-assignment', current?.id, current?.classId, practice ? 'practice' : 'live'],
+    enabled: !practice && !!current?.classId && current.status !== 'COMPLETED', retry: false,
+    queryFn: () => api<{ assignment: { experimentId: string; classId: string; variant: 'STANDARD' | 'COMPACT' } | null }>(`/experiments/teacher/active?classId=${encodeURIComponent(current!.classId!)}`),
+  });
+  const displayedExperiment = current && exposedExperiment?.lessonSessionId === current.id ? exposedExperiment : null;
   const attendeeKey = current?.roster.filter((row) => ['PRESENT', 'MAKEUP'].includes(row.status)).map((row) => row.studentId).join(',') ?? '';
   const attendees = current?.roster.filter((row) => ['PRESENT', 'MAKEUP'].includes(row.status)) ?? [];
   const rewardReasons = useQuery({ queryKey: ['classroom-reward-reasons', scope], queryFn: () => api<{ items: { id: string; direction: string; label: string; defaultAmount: number }[] }>('/reason-templates'), enabled: current?.status === 'COMPLETED' && attendees.length > 0 });
   const rewardQuota = useQuery({ queryKey: ['classroom-reward-quota', scope], queryFn: () => api<{ granted: number; limit: number }>('/points/quota'), enabled: current?.status === 'COMPLETED' && attendees.length > 0 });
   useEffect(() => { if (current) { setSelectedId(current.id); setStatuses(Object.fromEntries(current.roster.map((row) => [row.studentId, row.status]))); setMessage(''); } }, [current?.id]);
   useEffect(() => { setRewardIds(attendees.map((row) => row.studentId)); setRewardResult(null); setRewardError(''); rewardKey.current = ''; }, [current?.id, attendeeKey]);
+  useEffect(() => { setExposedExperiment(null); }, [current?.id]);
   useEffect(() => { if (!current || current.status === 'COMPLETED') return; const flowId = newFlowId(); flowRef.current.set(current.id, { flowId, startedAt: Date.now() }); track('classroom_open', { sessionId: flowId, props: { rosterSize: current.roster.length } }); }, [current?.id]);
+  useEffect(() => {
+    const assignment = classroomExperiment.data?.assignment;
+    const flow = current ? flowRef.current.get(current.id) : null;
+    if (practice || !current || current.status === 'COMPLETED' || !assignment || !flow) return;
+    const requestKey = `${assignment.experimentId}:${current.id}`;
+    if (exposureRequests.current.has(requestKey)) return;
+    exposureRequests.current.add(requestKey);
+    void api<{ recorded: boolean; variant: 'STANDARD' | 'COMPACT' }>('/experiments/teacher/exposures', {
+      body: { experimentId: assignment.experimentId, lessonSessionId: current.id, flowId: flow.flowId },
+    }).then((result) => {
+      if (result.recorded && result.variant === assignment.variant && flowRef.current.has(current.id)) {
+        setExposedExperiment({ lessonSessionId: current.id, experimentId: assignment.experimentId, variant: result.variant });
+      }
+    }).catch(() => { exposureRequests.current.delete(requestKey); });
+  }, [practice, current?.id, current?.status, classroomExperiment.data?.assignment?.experimentId]);
   const save = useMutation({ mutationFn: (session: LessonSession) => api('/teacher/sessions/' + encodeURIComponent(session.id) + '/attendance', { body: { records: session.roster.filter((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED').map((row) => ({ studentId: row.studentId, status: statuses[row.studentId] })) } }), onSuccess: (_, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_attendance_saved', { sessionId: flow.flowId, props: { rosterSize: session.roster.length } }); qc.invalidateQueries({ queryKey }); }, onError: (_, session) => { const flow = flowRef.current.get(session.id); if (flow) track('classroom_failed', { sessionId: flow.flowId, props: { stage: 'attendance' } }); } });
   const close = useMutation({ mutationFn: async (session: LessonSession) => {
     const records = session.roster.filter((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED').map((row) => ({ studentId: row.studentId, status: statuses[row.studentId] }));
@@ -95,10 +119,12 @@ export function TeacherClassroom() {
         <p className="note" data-tour="teacher-attendance">课程安排由管理员维护。课堂出现后，先核对名单，再按实际情况记录到课。</p>
       </section> : <>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-tour="teacher-classroom">{query.data.sessions.map((session) => <button key={session.id} className={`chip${current?.id === session.id ? ' on' : ''}`} onClick={() => setSelectedId(session.id)}>{new Date(session.startsAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} · {session.className || '个人课'}</button>)}</div>
-        {current && <section className="card col" style={{ gap: 12, padding: 16 }} data-tour="teacher-attendance">
+        {current && <section className="card col" style={{ gap: 12, padding: 16 }} data-tour="teacher-attendance" data-experiment-variant={displayedExperiment?.variant ?? 'STANDARD'}>
           <div className="spread"><div><h2 style={{ fontSize: 21, fontWeight: 900 }}>{current.className || '个人课程'}</h2><span className="note">{new Date(current.startsAt).toLocaleString('zh-CN', { hour: '2-digit', minute: '2-digit' })}–{new Date(current.endsAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span></div><span className="pill p-sky">{current.status === 'COMPLETED' ? '已结束' : '课堂'}</span></div>
+          {displayedExperiment?.variant === 'COMPACT' && <p className="note" role="status">实验试用：已启用紧凑名单排版。</p>}
+          {classroomExperiment.isError && <p className="note" role="status">实验分组暂时无法读取，课堂操作仍可继续。</p>}
           <button className="btn btn-w" disabled={current.status === 'COMPLETED'} onClick={() => setStatuses(Object.fromEntries(current.roster.map((row) => [row.studentId, 'PRESENT'])))}>全班确认到课</button>
-          {current.roster.map((row) => <div className="spread" key={row.studentId} style={{ minHeight: 54, borderBottom: '1px solid #eee' }}><b>{row.studentName}</b><select className="input" aria-label={`${row.studentName}到课状态`} style={{ width: 150, padding: '8px 10px' }} disabled={current.status === 'COMPLETED'} value={statuses[row.studentId] ?? row.status} onChange={(event) => setStatuses((prev) => ({ ...prev, [row.studentId]: event.target.value }))}>
+          {current.roster.map((row) => <div className={`spread lesson-roster-row${displayedExperiment?.variant === 'COMPACT' ? ' compact' : ''}`} key={row.studentId} style={{ minHeight: displayedExperiment?.variant === 'COMPACT' ? 48 : 54, borderBottom: '1px solid #eee' }}><b>{row.studentName}</b><select className="input" aria-label={`${row.studentName}到课状态`} style={{ width: 150, padding: '8px 10px' }} disabled={current.status === 'COMPLETED'} value={statuses[row.studentId] ?? row.status} onChange={(event) => setStatuses((prev) => ({ ...prev, [row.studentId]: event.target.value }))}>
             <option value="UNCONFIRMED">待确认</option><option value="PRESENT">正常到课</option><option value="EXCUSED">请假</option><option value="ABSENT">缺课</option><option value="MAKEUP">补课到课</option><option value="CANCELLED">取消</option>
           </select></div>)}
           {message && <p className="note" role="status">{message}</p>}
