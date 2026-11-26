@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { ADMIN_GUIDE, ONBOARDING_VERSION, onboardingStepsForOperation, TEACHER_GUIDE } from '@taiyue/shared';
 import { onboardingEvidenceIds } from '../src/routes/onboarding';
+
+const readWebPages = (paths: string[]) => paths.map((path) => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n');
+const pageTargets = (source: string) => new Set([...source.matchAll(/\b(?:data-)?tour="([a-z][a-z-]+)"/g)].map(([, target]) => target));
+const teacherTargets = pageTargets(readWebPages(['../../web/src/pages/teacher/index.tsx']));
+const adminTargets = pageTargets(readWebPages([
+  '../../web/src/pages/admin/index.tsx',
+  '../../web/src/pages/admin/ScheduleAdmin.tsx',
+  '../../web/src/pages/admin/CoursePackages.tsx',
+  '../../web/src/pages/admin/Followups.tsx',
+]));
 
 describe('role-specific onboarding catalog', () => {
   it('covers the 18 required teacher tasks without student login', () => {
@@ -19,6 +30,11 @@ describe('role-specific onboarding catalog', () => {
 
   it('anchors every guide step to a stable page target for spotlight positioning', () => {
     expect([...TEACHER_GUIDE, ...ADMIN_GUIDE].every((step) => /^[a-z][a-z-]+$/.test(step.target ?? ''))).toBe(true);
+  });
+
+  it('maps every teacher and administrator step to a rendered page anchor', () => {
+    expect(TEACHER_GUIDE.filter((step) => !teacherTargets.has(step.target ?? '')).map((step) => step.id)).toEqual([]);
+    expect(ADMIN_GUIDE.filter((step) => !adminTargets.has(step.target ?? '')).map((step) => step.id)).toEqual([]);
   });
 
   it('keeps operational verification distinct from content review', () => {
