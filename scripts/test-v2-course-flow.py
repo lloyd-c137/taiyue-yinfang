@@ -433,6 +433,28 @@ check(len(created_results) == 1 and len(concurrent_conflicts) == 1 and
 if created_session_id:
     ok('POST', f"/admin/sessions/{created_session_id}/cancel", {}, admin)
 
+schedule_rollback_note = f"排课原子回滚-{suffix}"
+schedule_rollback_body = {'classId': klass['id'], 'source': 'EXTRA',
+                          'localDate': (now.date() + timedelta(days=8)).isoformat(),
+                          'startsLocal': '19:00', 'durationMinutes': 45, 'note': schedule_rollback_note}
+schedule_rollback_sql = (
+    f"SELECT (SELECT COUNT(*) FROM lesson_sessions WHERE store_id='main' AND class_id='{klass['id']}' AND note='{schedule_rollback_note}') AS sessions, "
+    f"(SELECT COUNT(*) FROM lesson_roster r JOIN lesson_sessions s ON s.id=r.lesson_session_id AND s.store_id=r.store_id WHERE s.store_id='main' AND s.note='{schedule_rollback_note}') AS roster, "
+    f"(SELECT COUNT(*) FROM audit_logs a JOIN lesson_sessions s ON s.id=a.entity_id WHERE s.store_id='main' AND s.note='{schedule_rollback_note}' AND a.action='lesson_session.created') AS audits, "
+    f"(SELECT COUNT(*) FROM domain_events e JOIN lesson_sessions s ON s.id=e.entity_id WHERE s.store_id='main' AND s.note='{schedule_rollback_note}' AND e.type='schedule.session.created') AS events;"
+)
+schedule_rollback_baseline = d1_rows(schedule_rollback_sql)
+d1(f"CREATE TRIGGER fail_schedule_event_for_test BEFORE INSERT ON domain_events "
+   f"WHEN NEW.type='schedule.session.created' AND NEW.actor_id='{setup['id']}' "
+   "BEGIN SELECT RAISE(ABORT,'injected schedule event failure'); END;")
+schedule_failure_status, _, _, _ = call('POST', '/admin/sessions', schedule_rollback_body, admin,
+                                        {'idempotency-key': f'schedule-rollback-{suffix}'})
+d1('DROP TRIGGER fail_schedule_event_for_test;')
+schedule_rollback_after = d1_rows(schedule_rollback_sql)
+check(schedule_failure_status >= 500 and schedule_rollback_after == schedule_rollback_baseline,
+      f"failed schedule-event write rolls back session, roster, and audit "
+      f"(status={schedule_failure_status}, unchanged={schedule_rollback_after == schedule_rollback_baseline})")
+
 enrollment_rollback_sql = (
     f"SELECT (SELECT COUNT(*) FROM enrollments WHERE store_id='main' AND student_id='{student['id']}') AS enrollments, "
     f"(SELECT COUNT(*) FROM audit_logs WHERE action='enrollment.created' AND json_extract(detail_json,'$.studentId')='{student['id']}') AS audits, "
