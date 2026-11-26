@@ -29,7 +29,7 @@ export const TEACHER_GUIDE: OnboardingStep[] = [
   { id: 'teacher-print-status', chapter: '生产与交付', title: '查看打印进度', detail: '识别排队、准备、打印、完成和异常状态；不确定设备状态时先检查，不要重复启动。', path: '/t/tasks', kind: 'read', target: 'teacher-tasks' },
   { id: 'teacher-cancel-issue', chapter: '生产与交付', title: '反馈问题或申请取消', detail: '打开对应订单详情提交问题或取消申请；正式退款由管理员按权限处理。', path: '/t/tasks', kind: 'action', target: 'teacher-tasks' },
   { id: 'teacher-handoff', chapter: '生产与交付', title: '登记成品交付', detail: '确认成品交到正确学生手中后再登记交付，避免把打印完成误记为已交付。', path: '/t/handout', kind: 'action', target: 'teacher-handoff' },
-  { id: 'teacher-help', chapter: '生产与交付', title: '使用帮助和新手引导', detail: '按任务分段学习，重新打开引导可查看章节、恢复进度或重新学习。', path: '/t', kind: 'read', target: 'teacher-workbench' },
+  { id: 'teacher-help', chapter: '生产与交付', title: '使用帮助和新手引导', detail: '按任务分段学习；在学习中心查看所有章节、恢复进度或重新学习。', path: '/t/help', kind: 'read', target: 'teacher-help-center' },
 ];
 
 export const ADMIN_GUIDE: OnboardingStep[] = [
@@ -58,7 +58,7 @@ export const ADMIN_GUIDE: OnboardingStep[] = [
   { id: 'admin-student-followup', chapter: '数据与跟进', title: '跟进需要关注的学生', detail: '查看触发依据，记录实际行动、结果和下次安排；把后续变化作为观察而非因果结论。', path: '/a/followups', kind: 'action', target: 'admin-followups' },
   { id: 'admin-data-export', chapter: '数据与跟进', title: '使用数据中心和导出', detail: '先选合理的日期范围。导出会留审计记录，表格内容需要妥善保存。', path: '/a/data', kind: 'action', target: 'admin-data' },
   { id: 'admin-security', chapter: '账号、安全与帮助', title: '检查账号权限与审计', detail: '老师只能查看授权教学范围；管理员专属档案、财务和经营数据不得通过分享链接外泄。', path: '/a/accounts?tab=audit', kind: 'read', target: 'admin-audit' },
-  { id: 'admin-help', chapter: '账号、安全与帮助', title: '继续学习帮助内容', detail: '按当前任务分段学习。教程会区分已阅读内容与已验证的实际操作。', path: '/a', kind: 'read', target: 'admin-workbench' },
+  { id: 'admin-help', chapter: '账号、安全与帮助', title: '继续学习帮助内容', detail: '按当前任务分段学习。学习中心区分已阅读内容与已验证的实际操作。', path: '/a/help', kind: 'read', target: 'admin-help-center' },
 ];
 
 /** Match a successful business request to the lesson it demonstrates. The API

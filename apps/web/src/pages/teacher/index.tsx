@@ -38,6 +38,7 @@ export function TeacherHome() {
           <Link to="/t/print" className="btn btn-b" style={{ minHeight: 96, flexDirection: 'column', gap: 6, fontSize: 19 }}><Icon n="printer" s={32} />帮学生兑换</Link>
         </div>
         <p className="note" style={{ fontSize: 15 }}>学生不用登录：想兑换模型的同学来找你，你帮他挑、帮他下单，做好后在「发成品」交给他。</p>
+        <Link to="/t/help" className="card row" style={{ padding: '12px 14px', gap: 10, color: '#3C3C3C', textDecoration: 'none' }}><Icon n="book" /><span className="col" style={{ flex: 1, gap: 2 }}><b>学习中心</b><span className="note" style={{ fontSize: 14 }}>查看课堂、登分、兑换和交付的分步帮助</span></span><Icon n="chev" s={18} /></Link>
         {oops.map((t) => <Link key={t.id} to={`/t/tasks/${t.id}`} className="card row" style={{ padding: '14px 16px', background: '#FDE3E1', borderColor: '#F4B9B4', color: '#B42A22', textDecoration: 'none' }}><Icon n="alert" s={26} /><b style={{ flex: 1, fontSize: 16 }}>{t.studentName}的{itemName(t)}没打好，管理员在处理</b></Link>)}
         <div className="spread"><h2 className="sec">本班在做的</h2><Link to="/t/tasks" className="link">全部 · 搜索</Link></div>
         {tasks.isLoading ? <Loading /> : active.length === 0 ? <p className="note">现在没有在做的</p> : active.map((t) => (

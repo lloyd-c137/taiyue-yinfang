@@ -14,6 +14,7 @@ import { CoursePackages } from './pages/admin/CoursePackages';
 import { ScheduleAdmin } from './pages/admin/ScheduleAdmin';
 import { Followups } from './pages/admin/Followups';
 import { OnboardingGuide } from './components/OnboardingGuide';
+import { LearningCenter } from './pages/shared/LearningCenter';
 
 export function App() {
   const { me, loading } = useAuth();
@@ -32,6 +33,7 @@ export function App() {
     <><Routes>
       {me.role === 'TEACHER' && <>
         <Route path="/t" element={<TeacherHome />} />
+        <Route path="/t/help" element={<LearningCenter />} />
         <Route path="/t/classroom" element={<TeacherClassroom />} />
         <Route path="/practice/teacher/classroom" element={<TeacherClassroom />} />
         <Route path="/practice/teacher/points" element={<PracticeTeacherPoints />} />
@@ -48,6 +50,7 @@ export function App() {
       </>}
       {me.role === 'ADMIN' && <>
         <Route path="/a" element={<AdminShell><Today /></AdminShell>} />
+        <Route path="/a/help" element={<AdminShell><LearningCenter /></AdminShell>} />
         <Route path="/a/data" element={<AdminShell><Data /></AdminShell>} />
         <Route path="/a/print" element={<AdminShell><Print /></AdminShell>} />
         <Route path="/a/pickup" element={<AdminShell><Pickup /></AdminShell>} />

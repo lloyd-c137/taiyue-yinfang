@@ -8,12 +8,13 @@ const readWebPages = (paths: string[]) => paths.map((path) => readFileSync(resol
 const pageTargets = (source: string) => new Set([...source.matchAll(/\b(?:data-)?tour="([a-z][a-z-]+)"/g)].map(([, target]) => target));
 const adminIndex = readWebPages(['admin/index.tsx']);
 const peoplePage = adminIndex.slice(adminIndex.indexOf('function People()'), adminIndex.indexOf('function AddPerson('));
-const teacherTargets = pageTargets(readWebPages(['teacher/index.tsx']));
+const teacherTargets = pageTargets(readWebPages(['teacher/index.tsx', 'shared/LearningCenter.tsx']));
 const adminTargets = pageTargets(readWebPages([
   'admin/index.tsx',
   'admin/ScheduleAdmin.tsx',
   'admin/CoursePackages.tsx',
   'admin/Followups.tsx',
+  'shared/LearningCenter.tsx',
 ]));
 
 describe('role-specific onboarding catalog', () => {

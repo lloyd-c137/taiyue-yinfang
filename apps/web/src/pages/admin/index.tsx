@@ -15,6 +15,7 @@ const NAV = [
   { to: '/a/courses', icon: 'book', label: '报名与课包' },
   { to: '/a/schedule', icon: 'calendar', label: '班级与排课' },
   { to: '/a/followups', icon: 'alert', label: '学生跟进' },
+  { to: '/a/help', icon: 'book', label: '学习中心' },
   { to: '/a/catalog', icon: 'cube', label: '模型和价格' }, { to: '/a/printers', icon: 'wrench', label: '打印机' }, { to: '/a/accounts', icon: 'users', label: '账号和设置' },
 ];
 

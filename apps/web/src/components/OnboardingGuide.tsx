@@ -10,7 +10,7 @@ export function OnboardingGuide({ me }: { me: Me }) {
   const steps = (me.role === 'TEACHER' ? TEACHER_GUIDE : ADMIN_GUIDE) as OnboardingStep[];
   const chapters = [...new Set(steps.map((step) => step.chapter))];
   const location = useLocation(), client = useQueryClient(), panel = useRef<HTMLElement>(null), launcherButton = useRef<HTMLButtonElement>(null), opener = useRef<HTMLButtonElement>(null), bubble = useRef<HTMLElement>(null), waiting = useRef<HTMLElement>(null);
-  const manualStepSelection = useRef(false);
+  const manualStepSelection = useRef(false), manualGuideChapter = useRef(false);
   const [open, setOpen] = useState(false), [chapter, setChapter] = useState(chapters[0]);
   const [activeStepId, setActiveStepId] = useState('');
   const [browseGuide, setBrowseGuide] = useState(false);
@@ -19,6 +19,20 @@ export function OnboardingGuide({ me }: { me: Me }) {
   const [targetWaitExpired, setTargetWaitExpired] = useState(false);
   const pageInteractionEnabled = useRef(false);
   useEffect(() => { setChapter(chapters[0]); }, [me.role]);
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const stepId = (event as CustomEvent<{ stepId?: string }>).detail?.stepId;
+      const selected = steps.find((step) => step.id === stepId);
+      manualGuideChapter.current = !!selected;
+      if (selected) { manualStepSelection.current = true; setActiveStepId(selected.id); setChapter(selected.chapter); }
+      opener.current = launcherButton.current;
+      setPaused(false);
+      setBrowseGuide(true);
+      setOpen(true);
+    };
+    window.addEventListener('taiyue:guide-open', onOpen);
+    return () => window.removeEventListener('taiyue:guide-open', onOpen);
+  }, [me.role]);
   const pauseKey = `taiyue.guide.paused.v${ONBOARDING_VERSION}.${me.id}`;
   const [paused, setPaused] = useState(() => { try { return localStorage.getItem(pauseKey) === '1'; } catch { return false; } });
   const progress = useQuery({ queryKey: ['onboarding', me.id], queryFn: () => api<{ steps: { stepId: string; status: string }[] }>('/onboarding/progress') });
@@ -32,7 +46,11 @@ export function OnboardingGuide({ me }: { me: Me }) {
   const activeIndex = steps.findIndex((step) => step.id === activeStep?.id);
   pageInteractionEnabled.current = !!spotlight || targetPending;
   const launcher = { ...launcherStyle, bottom: me.role === 'TEACHER' ? 'calc(82px + env(safe-area-inset-bottom))' : '18px' };
-  useEffect(() => { if (open && progress.data && next) setChapter(next.chapter); }, [open, progress.data, next]);
+  useEffect(() => {
+    if (!open || !progress.data) return;
+    if (manualGuideChapter.current) { manualGuideChapter.current = false; return; }
+    if (next) setChapter(next.chapter);
+  }, [open, progress.data, next?.id]);
   useEffect(() => {
     if (!open) return;
     const selected = steps.find((step) => step.id === activeStepId);
