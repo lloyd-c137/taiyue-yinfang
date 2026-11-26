@@ -528,15 +528,16 @@ ok('POST', '/auth/password', {
 me, _ = ok('GET', '/auth/me', token=teacher_token)
 check(me['user']['mustChangePassword'] is False, 'teacher password change completes in the active session')
 
-experiment_class, _ = ok('POST', '/admin/classes', {'name': f'实验集成班-{suffix}'}, admin)
-ok('PATCH', f"/admin/accounts/{teacher['id']}", {'classIds': [klass['id'], experiment_class['id']]}, admin)
+experiment_class, _ = ok('POST', '/admin/classes', {'name': f'实验紧凑班-{suffix}'}, admin)
+experiment_standard_class, _ = ok('POST', '/admin/classes', {'name': f'实验常规班-{suffix}'}, admin)
+ok('PATCH', f"/admin/accounts/{teacher['id']}", {'classIds': [klass['id'], experiment_class['id'], experiment_standard_class['id']]}, admin)
 experiment_student, _ = ok('POST', '/admin/accounts', {
     'login': f'experiment-student-{suffix}', 'displayName': '实验样例学生', 'role': 'STUDENT',
     'classIds': [experiment_class['id']],
 }, admin)
-experiment_lesson, _ = ok('POST', '/admin/sessions', {
-    'classId': experiment_class['id'], 'startsAt': (now - timedelta(hours=5)).isoformat(),
-    'endsAt': (now - timedelta(hours=4)).isoformat(), 'source': 'EXTRA',
+experiment_standard_student, _ = ok('POST', '/admin/accounts', {
+    'login': f'exp-std-{suffix}', 'displayName': '常规组实验学生', 'role': 'STUDENT',
+    'classIds': [experiment_standard_class['id']],
 }, admin)
 invalid_experiment_status, invalid_experiment, _, _ = call('POST', '/experiments/admin', {
     'name': '跨门店实验', 'hypothesis': '测试拒绝跨门店班级', 'classIds': [klass['id'], secondary_class['id']],
@@ -544,16 +545,42 @@ invalid_experiment_status, invalid_experiment, _, _ = call('POST', '/experiments
 }, admin)
 experiment, _ = ok('POST', '/experiments/admin', {
     'name': '课堂名单紧凑排版集成测试', 'hypothesis': '紧凑名单降低滚动和课堂处理时长，不增加失败。',
-    'classIds': [klass['id'], experiment_class['id']], 'durationDays': 14, 'primaryMetric': 'MEDIAN_DURATION',
+    'classIds': [experiment_standard_class['id'], experiment_class['id']], 'durationDays': 14, 'primaryMetric': 'MEDIAN_DURATION',
 }, admin)
 active_conflict_status, active_conflict, _, _ = call('POST', '/experiments/admin', {
     'name': '不应同时运行', 'hypothesis': '当前门店只允许一项活动实验。',
-    'classIds': [klass['id'], experiment_class['id']], 'durationDays': 7, 'primaryMetric': 'COMPLETION_RATE',
+    'classIds': [experiment_standard_class['id'], experiment_class['id']], 'durationDays': 7, 'primaryMetric': 'COMPLETION_RATE',
 }, admin)
 standard_class = next(row['classId'] for row in experiment['assignments'] if row['variant'] == 'STANDARD')
 compact_class = next(row['classId'] for row in experiment['assignments'] if row['variant'] == 'COMPACT')
-standard_session = session if standard_class == klass['id'] else experiment_lesson
-compact_session = session if compact_class == klass['id'] else experiment_lesson
+experiment_student_by_class = {
+    experiment_standard_class['id']: experiment_standard_student,
+    experiment_class['id']: experiment_student,
+}
+for class_id in (standard_class, compact_class):
+    experiment_student_for_class = experiment_student_by_class[class_id]
+    experiment_enrollment, _ = ok('POST', '/admin/courses/enrollments', {
+        'studentId': experiment_student_for_class['id'], 'courseType': '名单实验验证', 'enrolledAt': now.isoformat(),
+    }, admin)
+    package_time = datetime.now(timezone.utc).isoformat()
+    ok('POST', '/admin/courses/packages', {
+        'studentId': experiment_student_for_class['id'], 'enrollmentId': experiment_enrollment['id'],
+        'name': '实验验证课包', 'purchasedCredits': 1, 'giftedCredits': 0, 'paidAmountCents': None,
+        'purchasedAt': package_time, 'validFrom': package_time, 'expiresAt': None,
+    }, admin, {'idempotency-key': f'experiment-package-{suffix}-{class_id}'})
+experiment_started_at = datetime.fromisoformat(experiment['startsAt'].replace('Z', '+00:00'))
+experiment_session_start = max(datetime.now(timezone.utc), experiment_started_at + timedelta(seconds=1))
+experiment_sessions = {}
+for class_id in (standard_class, compact_class):
+    experiment_sessions[class_id], _ = ok('POST', '/admin/sessions', {
+        'classId': class_id, 'startsAt': experiment_session_start.isoformat(),
+        'endsAt': (experiment_session_start + timedelta(hours=1)).isoformat(), 'source': 'EXTRA',
+    }, admin)
+time_until_session = (experiment_session_start - datetime.now(timezone.utc)).total_seconds()
+if time_until_session > 0:
+    time.sleep(time_until_session + 0.1)
+standard_session = experiment_sessions[standard_class]
+compact_session = experiment_sessions[compact_class]
 standard_flow, compact_flow = f"experiment-standard-{suffix}", f"experiment-compact-{suffix}"
 teacher_standard_assignment, _ = ok('GET', f"/experiments/teacher/active?classId={standard_class}", token=teacher_token)
 teacher_compact_assignment, _ = ok('GET', f"/experiments/teacher/active?classId={compact_class}", token=teacher_token)
@@ -566,6 +593,15 @@ standard_exposure_retry, _ = ok('POST', '/experiments/teacher/exposures', {
 compact_exposure, _ = ok('POST', '/experiments/teacher/exposures', {
     'experimentId': experiment['id'], 'lessonSessionId': compact_session['id'], 'flowId': compact_flow,
 }, teacher_token)
+attendance_guide_before_experiment, _ = ok('POST', '/onboarding/steps/teacher-attendance', {'action': 'verify'}, teacher_token)
+standard_attendance, _ = ok('POST', f"/teacher/sessions/{standard_session['id']}/attendance", {
+    'records': [{'studentId': experiment_student_by_class[standard_class]['id'], 'status': 'PRESENT'}],
+}, teacher_token)
+compact_attendance, _ = ok('POST', f"/teacher/sessions/{compact_session['id']}/attendance", {
+    'records': [{'studentId': experiment_student_by_class[compact_class]['id'], 'status': 'PRESENT'}],
+}, teacher_token)
+standard_completion, _ = ok('POST', f"/teacher/sessions/{standard_session['id']}/close", {}, teacher_token)
+compact_completion, _ = ok('POST', f"/teacher/sessions/{compact_session['id']}/close", {}, teacher_token)
 wrong_role_experiment_status, _, _, _ = call('GET', '/experiments/admin', token=teacher_token)
 second_store_experiments, _ = ok('GET', '/experiments/admin', token=secondary_admin, base_url=secondary_base)
 ok('POST', '/events', {'events': [
@@ -573,7 +609,8 @@ ok('POST', '/events', {'events': [
     {'name': 'classroom_attendance_saved', 'sessionId': standard_flow, 'props': {'rosterSize': 1}},
     {'name': 'classroom_completed', 'sessionId': standard_flow, 'props': {'durationSeconds': 42, 'rosterSize': 1, 'consumedCredits': 1, 'noValidCredits': 0}},
     {'name': 'classroom_open', 'sessionId': compact_flow, 'props': {'rosterSize': 1}},
-    {'name': 'classroom_failed', 'sessionId': compact_flow, 'props': {'stage': 'attendance'}},
+    {'name': 'classroom_attendance_saved', 'sessionId': compact_flow, 'props': {'rosterSize': 1}},
+    {'name': 'classroom_completed', 'sessionId': compact_flow, 'props': {'durationSeconds': 30, 'rosterSize': 1, 'consumedCredits': 1, 'noValidCredits': 0}},
 ]}, teacher_token)
 experiment_list, _ = ok('GET', '/experiments/admin', token=admin)
 experiment_result = next(row for row in experiment_list['items'] if row['id'] == experiment['id'])
@@ -583,11 +620,17 @@ check(invalid_experiment_status == 400 and invalid_experiment.get('code') == 'EX
       len(experiment['assignments']) == 2 and {row['variant'] for row in experiment['assignments']} == {'STANDARD', 'COMPACT'} and
       teacher_standard_assignment['assignment']['variant'] == 'STANDARD' and teacher_compact_assignment['assignment']['variant'] == 'COMPACT' and
       standard_exposure['recorded'] and standard_exposure_retry['recorded'] and standard_exposure_retry['idempotent'] and compact_exposure['recorded'] and
+      standard_attendance['changed'] == 1 and compact_attendance['changed'] == 1 and
+      len(standard_completion['creditResults']) == 1 and standard_completion['creditResults'][0]['status'] == 'CONSUMED' and
+      len(compact_completion['creditResults']) == 1 and compact_completion['creditResults'][0]['status'] == 'CONSUMED' and
       wrong_role_experiment_status == 403 and second_store_experiments['items'] == [] and
       metrics_by_variant['STANDARD']['completedFlows'] == 1 and metrics_by_variant['STANDARD']['medianDurationSeconds'] == 42 and
-      metrics_by_variant['COMPACT']['failedFlows'] == 1 and metrics_by_variant['COMPACT']['failureRate'] == 1 and
+      metrics_by_variant['COMPACT']['completedFlows'] == 1 and metrics_by_variant['COMPACT']['medianDurationSeconds'] == 30 and
+      all(row['scheduledSessions'] == 1 and row['completedSessions'] == 1 and row['attended'] == 1 and
+          row['attendanceDenominator'] == 1 and row['attendanceRate'] == 1 and row['consumedCredits'] == 1 and
+          row['noValidCredits'] == 0 and row['creditCoverageRate'] == 1 for row in metrics_by_variant.values()) and
       experiment_result['evidence'] == 'INSUFFICIENT',
-      'classroom experiment balances stable cohorts, scopes access, records exposures idempotently, and reports descriptive outcomes with low-sample warning')
+      'classroom experiment balances cohorts and joins exposure metrics to actual attendance and consumed-credit records with a low-sample warning')
 finished_experiment, _ = ok('POST', f"/experiments/admin/{experiment['id']}/finish", {}, admin)
 after_experiment, _ = ok('GET', f"/experiments/teacher/active?classId={standard_class}", token=teacher_token)
 check(finished_experiment['status'] == 'COMPLETED' and after_experiment['assignment'] is None,
@@ -598,11 +641,11 @@ admin_guide, _ = ok('GET', '/onboarding/progress', token=admin)
 reviewed, _ = ok('POST', '/onboarding/steps/teacher-workbench', {'action': 'review'}, teacher_token)
 wrong_review_status, wrong_review, _, _ = call('POST', '/onboarding/steps/teacher-workbench', {'action': 'verify'}, teacher_token)
 wrong_role_status, _, _, _ = call('POST', '/onboarding/steps/teacher-workbench', {'action': 'review'}, admin)
-missing_attendance, _ = ok('POST', '/onboarding/steps/teacher-attendance', {'action': 'verify'}, teacher_token)
+verified_attendance, _ = ok('POST', '/onboarding/steps/teacher-attendance', {'action': 'verify'}, teacher_token)
 verified_package, _ = ok('POST', '/onboarding/steps/admin-packages', {'action': 'verify'}, admin)
 check(teacher_guide['version'] == 2 and admin_guide['version'] == 2 and reviewed['status'] == 'REVIEWED' and
       wrong_review_status == 400 and wrong_review['code'] == 'ONBOARDING_STEP_INVALID' and wrong_role_status == 400 and
-      missing_attendance['verified'] is False and verified_package['verified'] is True,
+      attendance_guide_before_experiment['verified'] is False and verified_attendance['verified'] is True and verified_package['verified'] is True,
       'guide reading, actual-evidence checks, and role isolation behave truthfully')
 
 catalog, _ = ok('GET', f"/models?forStudent={student['id']}", token=teacher_token)
