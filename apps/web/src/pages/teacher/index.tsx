@@ -354,7 +354,10 @@ export function TeacherPrint() {
         {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构兑换</b><p className="note" style={{ margin: 0 }}>学生、作品、印章和积分都是演示数据。提交只模拟积分预留，不创建真实订单、打印任务或经营记录；刷新页面会重置。</p><Link to="/t" className="note">退出练习</Link></section>}
         <Steps names={['学生', '把手', '底座', '确认']} cur={step} />
         {stu && step > 0 && <div className="card row" style={{ padding: '12px 14px' }}><Avatar name={stu.name} s={44} /><b style={{ flex: 1, fontSize: 17 }}>{stu.name}</b><span className="note">有 {stu.available} 分</span></div>}
-        {step === 0 && <StudentPicker practice={practice} single selected={stu ? [stu.id] : []} onToggle={(s) => { setStu(s); setStuId(s.id); setBase(null); setDesign(null); setText(''); }} />}
+        {step === 0 && <section className="col" style={{ gap: 10 }} data-tour="teacher-catalog">
+          <StudentPicker practice={practice} single selected={stu ? [stu.id] : []} onToggle={(s) => { setStu(s); setStuId(s.id); setBase(null); setDesign(null); setText(''); }} />
+          <p className="note">选好学生后可以浏览作品、收藏喜欢的印章，并设置心愿目标。</p>
+        </section>}
         {step === 1 && stu && <HandlePicker practice={practice} value={handle} onChange={(x) => setHandle(x.id)} available={stu.available} studentId={stu.id} flow={flow} />}
         {step === 2 && <div className="col">
           <b className="big">要不要配一个印章底座？</b>
