@@ -395,17 +395,19 @@ export function TeacherPrint() {
   );
 }
 
-export function Handout() {
+export function Handout({ practice = false }: { practice?: boolean } = {}) {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['tasks', 'ready'], queryFn: () => api<{ items: (TaskView & { studentName: string })[] }>('/tasks?status=COMPLETED') });
+  const taskKey = practice ? ['tasks', 'ready', 'practice'] : ['tasks', 'ready'];
+  const q = useQuery({ queryKey: taskKey, queryFn: () => api<{ items: (TaskView & { studentName: string })[] }>('/tasks?status=COMPLETED') });
   const [sel, setSel] = useState<string[]>([]), [ok, setOk] = useState<number | null>(null), [err, setErr] = useState<string | null>(null), [confirm, setConfirm] = useState(false);
-  const go = useMutation({ mutationFn: () => api<{ done: string[] }>('/pickups/confirm', { body: { taskIds: sel } }), onSuccess: (r) => { setConfirm(false); setOk(r.done.length); setSel([]); qc.invalidateQueries(); }, onError: (e: any) => { setConfirm(false); setErr(e.message); } });
+  const go = useMutation({ mutationFn: () => api<{ done: string[] }>('/pickups/confirm', { body: { taskIds: sel } }), onSuccess: (r) => { setConfirm(false); setOk(r.done.length); setSel([]); practice ? qc.invalidateQueries({ queryKey: taskKey }) : qc.invalidateQueries(); }, onError: (e: any) => { setConfirm(false); setErr(e.message); } });
   const items = q.data?.items ?? [];
   const chosen = items.filter((t) => sel.includes(t.id));
   return (
     <div className="ty phone">
       <Topbar title="发成品" back={false} />
       <main className="page" data-tour="teacher-handoff">
+        {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 成品交付</b><p className="note" style={{ margin: 0 }}>学生和成品都是虚构练习数据。确认只会从当前练习列表移除成品，不会记录真实交付或写入经营数据；刷新会重新开始。</p><Link to="/t/handout" className="note">退出练习</Link></section>}
         <p className="big">学生在你面前？点一下他的名字</p>
         {q.isLoading ? <Loading /> : items.length === 0 ? <Empty text="现在没有要发的成品" /> : items.map((t) => { const on = sel.includes(t.id); return (
           <button key={t.id} className={`choice${on ? ' on' : ''}`} aria-pressed={on} style={{ width: '100%', minHeight: 84 }} onClick={() => setSel((x) => (on ? x.filter((y) => y !== t.id) : [...x, t.id]))}>
@@ -413,16 +415,16 @@ export function Handout() {
             <div style={{ width: 56 }}><HandleImg coverKey={t.handle.coverKey} title={t.handle.title} /></div>
             <span className={`check${on ? ' on' : ''}`} style={{ width: 30, height: 30 }}>{on && <Icon n="check" s={18} w={3.2} />}</span></button>); })}
       </main>
-      <div className="foot"><button className="btn btn-g" style={{ width: '100%' }} disabled={!sel.length} onClick={() => setConfirm(true)}>{sel.length ? `已交给 ${sel.length} 位学生` : '先点学生'}</button></div>
+      <div className="foot"><button className="btn btn-g" style={{ width: '100%' }} disabled={!sel.length} onClick={() => setConfirm(true)}>{sel.length ? practice ? `练习交付 ${sel.length} 位学生` : `已交给 ${sel.length} 位学生` : '先点学生'}</button></div>
       {confirm && <Modal label="确认交付" onClose={() => setConfirm(false)}>
         <h2 style={{ fontSize: 24, fontWeight: 900 }}>核对一下</h2>
         {chosen.map((t) => <div key={t.id} className="row"><Avatar name={t.studentName} /><b style={{ flex: 1 }}>{t.studentName}</b><span className="note">{itemName(t)}</span></div>)}
         {chosen.some((t) => t.base) && <div className="row" style={{ padding: '12px 14px', borderRadius: 14, background: '#FFF0D5', color: '#9A5200', fontWeight: 800 }}><Icon n="wrench" />有底座的先装好横销和卡簧（小零件别单独给孩子）</div>}
-        <div className="row"><button className="btn btn-g" style={{ flex: 2 }} disabled={go.isPending} onClick={() => go.mutate()}>都交给他们了</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => setConfirm(false)}>再看看</button></div>
+        <div className="row"><button className="btn btn-g" style={{ flex: 2 }} disabled={go.isPending} onClick={() => go.mutate()}>{practice ? '模拟交付完成' : '都交给他们了'}</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => setConfirm(false)}>再看看</button></div>
       </Modal>}
-      {ok != null && <Feedback ok title={`发好了 ${ok} 件`} button="继续" onClose={() => setOk(null)} />}
+      {ok != null && <Feedback ok title={practice ? '练习交付完成' : `发好了 ${ok} 件`} sub={practice ? `已模拟交付 ${ok} 件虚构成品；没有修改真实交付记录。` : undefined} button="继续" onClose={() => setOk(null)} />}
       {err && <Feedback ok={false} title="没成功" sub={err} button="知道了" onClose={() => setErr(null)} />}
-      <Tabbar items={TEACHER_TABS} />
+      {!practice && <Tabbar items={TEACHER_TABS} />}
     </div>
   );
 }

@@ -37,6 +37,7 @@ export function App() {
         <Route path="/practice/teacher/points" element={<PracticeTeacherPoints />} />
         <Route path="/practice/teacher/redemption" element={<PracticeTeacherRedemption />} />
         <Route path="/practice/teacher/tasks/*" element={<PracticeTeacherTasks />} />
+        <Route path="/practice/teacher/handout" element={<PracticeTeacherHandout />} />
         <Route path="/t/points" element={<TeacherPoints />} />
         <Route path="/t/print" element={<TeacherPrint />} />
         <Route path="/t/handout" element={<Handout />} />
@@ -184,6 +185,17 @@ function PracticeTeacherTasks() {
     setReady(true);
   }, [client]);
   return ready ? <Routes><Route index element={<TeacherTasks practice />} /><Route path=":id" element={<TaskDetail practice />} /></Routes> : <div className="ty phone"><Loading /></div>;
+}
+
+function PracticeTeacherHandout() {
+  const client = useQueryClient();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    resetPracticePickup();
+    client.removeQueries({ queryKey: ['tasks', 'ready', 'practice'] });
+    setReady(true);
+  }, [client]);
+  return ready ? <Handout practice /> : <div className="ty phone"><Loading /></div>;
 }
 
 function PracticeTeacherRedemption() {

@@ -176,7 +176,7 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   const pointsPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/teacher/points';
   const classroomPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/teacher/classroom';
   const followupsPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/followups';
-  const pickupPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/delivery';
+  const pickupPractice = typeof window !== 'undefined' && ['/practice/admin/delivery', '/practice/teacher/handout'].includes(window.location.pathname);
   const pricingPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/catalog';
   const redemptionPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/teacher/redemption';
   const tasksPractice = typeof window !== 'undefined' && window.location.pathname.startsWith('/practice/teacher/tasks');
@@ -674,7 +674,7 @@ async function practiceApi(path: string, method: string, body?: unknown) {
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; form?: FormData; idem?: boolean; idempotencyKey?: string } = {}): Promise<T> {
   const method = opts.method ?? (opts.body !== undefined || opts.form ? 'POST' : 'GET');
-  if (inPracticeMode() && path !== '/auth/me') return await practiceApi(path, method, opts.body) as T;
+  if (inPracticeMode() && !['/auth/me', '/auth/login'].includes(path)) return await practiceApi(path, method, opts.body) as T;
   const headers: Record<string, string> = { 'x-requested-with': 'taiyue' };
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
   if (method !== 'GET' && opts.idem !== false && !opts.form) headers['idempotency-key'] = opts.idempotencyKey ?? newKey();
