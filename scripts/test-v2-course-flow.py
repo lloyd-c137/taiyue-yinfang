@@ -534,6 +534,20 @@ d1(f"DELETE FROM lesson_roster WHERE lesson_session_id='{session['id']}' AND sto
 check(today_session is not None and any(row['studentId'] == student['id'] for row in today_session['roster']) and
       all(row['studentId'] != secondary_student['id'] and row['studentName'] != '隔离门店学生' for row in today_session['roster']),
       'teacher today-session roster excludes mismatched foreign-store membership rows')
+foreign_personal_session = f'cross-store-session-{suffix}'
+foreign_lesson_start = (now - timedelta(hours=3)).isoformat()
+foreign_lesson_end = (now - timedelta(hours=2, minutes=30)).isoformat()
+d1(f"INSERT INTO class_members(class_id,user_id,member_role) VALUES('{secondary_class['id']}','{teacher['id']}','TEACHER'); "
+   f"INSERT INTO lesson_sessions(id,store_id,student_id,starts_at,ends_at,status,source,created_by,created_at,updated_at) "
+   f"VALUES('{foreign_personal_session}','main','{secondary_student['id']}','{foreign_lesson_start}','{foreign_lesson_end}','SCHEDULED','EXTRA','{setup['id']}','{now.isoformat()}','{now.isoformat()}'); "
+   f"INSERT INTO lesson_roster(lesson_session_id,store_id,student_id,snapshot_class_id,snapshot_student_name) "
+   f"VALUES('{foreign_personal_session}','main','{secondary_student['id']}','{secondary_class['id']}','隔离门店个人课学生')")
+today_sessions_after_corrupt_membership, _ = ok('GET', '/teacher/sessions/today', token=teacher_token)
+d1(f"DELETE FROM lesson_roster WHERE lesson_session_id='{foreign_personal_session}'; "
+   f"DELETE FROM lesson_sessions WHERE id='{foreign_personal_session}'; "
+   f"DELETE FROM class_members WHERE class_id='{secondary_class['id']}' AND user_id='{teacher['id']}' AND member_role='TEACHER'")
+check(not any(item['id'] == foreign_personal_session for item in today_sessions_after_corrupt_membership['sessions']),
+      'foreign class-membership corruption cannot expose a cross-store student lesson to a teacher')
 
 experiment_class, _ = ok('POST', '/admin/classes', {'name': f'实验紧凑班-{suffix}'}, admin)
 experiment_standard_class, _ = ok('POST', '/admin/classes', {'name': f'实验常规班-{suffix}'}, admin)

@@ -368,14 +368,18 @@ schedule.get('/teacher/sessions/today', requireAuth(), requireRole('TEACHER'), a
   const actor = c.get('actor'), tz = (await one<{ timezone: string }>(c.env.DB, 'SELECT timezone FROM stores WHERE id=?', actor.storeId))?.timezone ?? 'Asia/Shanghai';
   const { start, end } = localDayUtc(new Date(), tz);
   const sessions = await all<any>(c.env.DB, `SELECT DISTINCT s.id,s.class_id AS classId,s.student_id AS studentId,s.starts_at AS startsAt,s.ends_at AS endsAt,s.status,s.source,c.name AS className
-    FROM lesson_sessions s LEFT JOIN classes c ON c.id=s.class_id
+    FROM lesson_sessions s LEFT JOIN classes c ON c.id=s.class_id AND c.store_id=s.store_id
     LEFT JOIN class_members t ON t.class_id=s.class_id AND t.user_id=? AND t.member_role='TEACHER'
     LEFT JOIN lesson_roster r ON r.lesson_session_id=s.id AND r.store_id=s.store_id
     WHERE s.store_id=? AND s.starts_at>=? AND s.starts_at<? AND (s.class_id IS NULL OR c.store_id=?) AND (t.user_id IS NOT NULL OR r.student_id IN
-      (SELECT st.user_id FROM class_members tm JOIN class_members st ON st.class_id=tm.class_id AND st.member_role='STUDENT' WHERE tm.user_id=? AND tm.member_role='TEACHER'))
-    ORDER BY s.starts_at`, actor.id, actor.storeId, start, end, actor.storeId, actor.id);
+      (SELECT st.user_id FROM class_members tm JOIN classes tc ON tc.id=tm.class_id AND tc.store_id=?
+        JOIN class_members st ON st.class_id=tm.class_id AND st.member_role='STUDENT'
+        JOIN users su ON su.id=st.user_id AND su.store_id=tc.store_id AND su.role='STUDENT'
+        WHERE tm.user_id=? AND tm.member_role='TEACHER'))
+    ORDER BY s.starts_at`, actor.id, actor.storeId, start, end, actor.storeId, actor.storeId, actor.id);
   const result = await Promise.all(sessions.map(async (session) => ({ ...session, roster: await all<any>(c.env.DB, `SELECT r.student_id AS studentId,r.snapshot_student_name AS studentName,r.attendance_status AS status,r.note
-    FROM lesson_roster r WHERE r.lesson_session_id=? AND r.store_id=? ORDER BY r.snapshot_student_name`, session.id, actor.storeId) })));
+    FROM lesson_roster r JOIN users u ON u.id=r.student_id AND u.store_id=r.store_id
+    WHERE r.lesson_session_id=? AND r.store_id=? ORDER BY r.snapshot_student_name`, session.id, actor.storeId) })));
   return c.json({ sessions: result, timezone: tz });
 });
 
