@@ -815,6 +815,24 @@ for days_ago in (45, 42):
 insight_list, _ = ok('GET', '/admin/followups/insights', token=admin)
 absence_insight = next(item for item in insight_list['items']
                        if item['studentId'] == followup_student['id'] and item['type'] == 'CONSECUTIVE_ABSENCE')
+followup_rollback_sql = (
+    f"SELECT (SELECT COUNT(*) FROM followup_records WHERE store_id='main' AND student_id='{followup_student['id']}') AS records, "
+    f"(SELECT COUNT(*) FROM audit_logs WHERE actor_id='{setup['id']}' AND action='followup.created' "
+    f"AND json_extract(detail_json,'$.studentId')='{followup_student['id']}') AS audits, "
+    f"(SELECT COUNT(*) FROM domain_events WHERE store_id='main' AND student_id='{followup_student['id']}' AND type='followup.created') AS events;"
+)
+followup_rollback_baseline = d1_rows(followup_rollback_sql)
+d1(f"CREATE TRIGGER fail_followup_event_for_test BEFORE INSERT ON domain_events "
+   f"WHEN NEW.type='followup.created' AND NEW.actor_id='{setup['id']}' "
+   "BEGIN SELECT RAISE(ABORT,'injected followup event failure'); END;")
+followup_failure_status, _, _, _ = call('POST', '/admin/followups', {
+    'insightId': absence_insight['id'], 'action': '跟进回滚故障注入', 'assigneeId': setup['id'],
+}, admin)
+d1('DROP TRIGGER fail_followup_event_for_test;')
+followup_rollback_after = d1_rows(followup_rollback_sql)
+check(followup_failure_status >= 500 and followup_rollback_after == followup_rollback_baseline,
+      f"failed follow-up event write rolls back record and audit "
+      f"(status={followup_failure_status}, unchanged={followup_rollback_after == followup_rollback_baseline})")
 followup_status, followup, _, _ = call('POST', '/admin/followups', {
     'insightId': absence_insight['id'], 'action': '联系学生，了解近期上课困难并商量合适安排',
     'assigneeId': setup['id'], 'nextFollowupAt': (now + timedelta(days=2)).isoformat(),
