@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Rehearse guarded legacy TECH-console D1 migration compatibility in SQLite.
+"""Audit legacy TECH-console schema conflicts using isolated SQLite fixtures.
 
-Uses only synthetic rows and an in-memory SQLite database. The ordinary main
-chain is first shown to fail on this lineage, then an explicit allowlist skips
-audited equivalent DDL and compares the result to a fresh main schema. This is
-not an online migration tool and does not reconcile Cloudflare's migration ledger.
+Uses only synthetic rows and in-memory SQLite. It reproduces migration hazards,
+including the populated-model foreign-key failure, then runs a deliberately
+FK-disabled schema comparison to identify duplicate DDL. This is not a D1
+migration rehearsal or an online migration tool.
 """
 from __future__ import annotations
 
@@ -60,6 +60,28 @@ def apply_migration(db: sqlite3.Connection, sql: str) -> None:
         if db.in_transaction:
             db.rollback()
         raise
+
+
+def assert_populated_legacy_model_rebuild_blocker() -> None:
+    """Reproduce main 0012's deferred-FK failure with a legacy order present."""
+    db = sqlite3.connect(":memory:")
+    db.execute("PRAGMA foreign_keys=ON")
+    for migration in LEGACY_MIGRATIONS:
+        apply_migration(db, (LEGACY_FIXTURES / migration).read_text(encoding="utf-8"))
+    db.execute("INSERT INTO users(id,store_id,login,display_name,role,password_hash,password_salt,password_iter,created_at,updated_at,preferred_locale) VALUES ('admin','main','admin-fixture','Fixture Admin','ADMIN','hash','salt',210000,'2026-01-01','2026-01-01','en-US')")
+    db.execute("INSERT INTO models(id,title,category,status,created_by,created_at,updated_at) VALUES ('model','Fixture Model','交通','LISTED','admin','2026-01-01','2026-01-01')")
+    db.execute("INSERT INTO print_tasks(id,task_no,store_id,student_id,created_by,created_by_role,handle_model_id,handle_color,snapshot_json,quantity,handle_points,points_total,rule_version,status,status_changed_at,created_at,updated_at) VALUES ('task','FIXTURE-ORDER-1','main','admin','admin','ADMIN','model','red','{}',1,15,15,1,'PICKED_UP','2026-01-02','2026-01-01','2026-01-02')")
+    try:
+        apply_migration(db, (ROOT / "db/migrations/0012_teacher_only_makerworld.sql").read_text(encoding="utf-8"))
+    except sqlite3.IntegrityError as exc:
+        assert "FOREIGN KEY constraint failed" in str(exc), f"unexpected 0012 failure: {exc}"
+        # SQLite reports no final FK mismatch: the failure is caused by the
+        # deferred violation counter from dropping a referenced parent table.
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert db.execute("SELECT id FROM print_tasks WHERE id='task'").fetchone() == ("task",)
+        print("CONFIRMED BLOCKER main 0012 models rebuild fails with FK enforcement when legacy print_tasks references a model")
+    else:
+        raise AssertionError("expected main 0012 to fail on the populated legacy FK fixture")
 
 
 def statements(sql: str):
@@ -290,8 +312,9 @@ def main() -> None:
     print("PASS guarded isolated replay skips only audited duplicate device schema, restores locale, and applies main 0016-0041")
     print("PASS shared table columns and main indexes match a fresh database upgraded through all main migrations")
     print("PASS guarded replay preserves balances, ledger, model/order, Gateway command ownership, legacy favorites, and auth separation")
-    print("PASS no legacy TECH_OWNER was silently promoted and no FK violations were introduced")
-    print("LIMITATION guarded replay is test-only; D1 migration ledger reconciliation and a production-ready bridge remain NOT_TESTED")
+    print("PASS no legacy TECH_OWNER was silently promoted in the FK-disabled schema-comparison simulation")
+    assert_populated_legacy_model_rebuild_blocker()
+    print("LIMITATION schema-comparison replay disables connection-level FK enforcement and is not D1 migration proof")
 
 
 if __name__ == "__main__":
