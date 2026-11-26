@@ -9,7 +9,7 @@ Updated: 2026-11-26 (Asia/Singapore)
 - Latest implementation commit: `e9b5568` (teacher handoff practice flow), on `feat/taiyue-v2-platform`. PR #11 remains open and draft.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: teacher order review, print progress, issue/cancel reporting, and handoff can now be practiced with synthetic data; simulated handoff resets on refresh and never calls task or pickup endpoints. Practice direct-link login now permits only `/auth/login` and `/auth/me` through real authentication. Earlier administrator CSV import practice uses the real preview UI with a memory-only directory; duplicate validation, class assignment, and refresh reset were browser verified. The mobile onboarding launcher returns to document flow after page content, so it cannot cover student choices. Account creation and membership changes reject missing, inactive, or cross-store classes; role-only changes close historical membership and clear stale class links.
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), OPEN/DRAFT at head `8d2b925b9a71a6934a456f5d7ff75956f0df3fce`. `gh pr checks 11` reports no checks on this branch. Production remains undeployed.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), OPEN/DRAFT with the student-picker and teacher-handoff milestones pushed. `gh pr checks 11` reports no checks on this branch. Production remains undeployed.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
