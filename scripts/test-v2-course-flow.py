@@ -527,6 +527,13 @@ ok('POST', '/auth/password', {
 }, teacher_token)
 me, _ = ok('GET', '/auth/me', token=teacher_token)
 check(me['user']['mustChangePassword'] is False, 'teacher password change completes in the active session')
+d1(f"INSERT INTO lesson_roster(lesson_session_id,store_id,student_id,snapshot_class_id,snapshot_student_name) VALUES('{session['id']}','{secondary_store}','{secondary_student['id']}','{secondary_class['id']}','隔离门店学生')")
+today_sessions, _ = ok('GET', '/teacher/sessions/today', token=teacher_token)
+today_session = next((item for item in today_sessions['sessions'] if item['id'] == session['id']), None)
+d1(f"DELETE FROM lesson_roster WHERE lesson_session_id='{session['id']}' AND store_id='{secondary_store}' AND student_id='{secondary_student['id']}'")
+check(today_session is not None and any(row['studentId'] == student['id'] for row in today_session['roster']) and
+      all(row['studentId'] != secondary_student['id'] and row['studentName'] != '隔离门店学生' for row in today_session['roster']),
+      'teacher today-session roster excludes mismatched foreign-store membership rows')
 
 experiment_class, _ = ok('POST', '/admin/classes', {'name': f'实验紧凑班-{suffix}'}, admin)
 experiment_standard_class, _ = ok('POST', '/admin/classes', {'name': f'实验常规班-{suffix}'}, admin)
