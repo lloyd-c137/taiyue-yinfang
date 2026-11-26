@@ -9,7 +9,7 @@ Updated: 2026-11-26 (Asia/Singapore)
 - Latest implementation commit: `ae2295c` (classroom roster experiment and picker spacing), on `feat/taiyue-v2-platform`. The experiment slice and picker correction are committed; PR #11 remains open and draft.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: the first classroom roster experiment is implemented through migration `0041`, with stable class assignment, idempotent teacher exposure, descriptive admin results, and an explicit insufficient-sample state. API/Worker integration, authenticated admin/teacher browser flows, all 71 API + 9 shared tests, typecheck, build, i18n, and V1.2 migration rehearsal pass. The populated attendance/credit result path and useful-sample measurement still need evidence. Existing CSV export isolation, role-aware learning center, teacher handoff, and class-membership protections remain validated milestones.
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), OPEN/DRAFT with the student-picker, teacher-handoff, learning-center, export-isolation, and V1.2 upgrade-rehearsal milestones pushed. `gh pr checks 11` reports no checks on this branch. Production remains undeployed.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), OPEN/DRAFT; classroom roster experiment and picker inset follow-up are pushed with the earlier teacher-handoff, learning-center, export-isolation, and V1.2 migration milestones. `gh pr checks 11` reports no checks on this branch. Production remains undeployed.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
