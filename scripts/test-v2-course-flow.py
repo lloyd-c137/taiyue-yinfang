@@ -149,6 +149,7 @@ secondary_student, _ = ok('POST', '/admin/accounts', {
 pop_snapshot = json.dumps({'handle': {'title': '隔离热门测试'}}, ensure_ascii=False).replace("'", "''")
 d1(f"INSERT INTO print_tasks(id,task_no,store_id,student_id,created_by,created_by_role,handle_model_id,handle_color,base_color,snapshot_json,quantity,handle_points,base_points,points_total,rule_version,status,status_changed_at,created_at,updated_at) "
    f"VALUES('cross-pop-{suffix}','CROSS-POP-{suffix}','main','{setup['id']}','{setup['id']}','ADMIN','mw-1218053','red',NULL,'{pop_snapshot}',1,20,0,20,1,'PENDING_REVIEW','{now.isoformat()}','{now.isoformat()}','{now.isoformat()}');")
+foreign_task_no = f'FOREIGN-{suffix}'
 main_catalog, _ = ok('GET', '/models', token=admin)
 secondary_catalog, _ = ok('GET', '/models', token=secondary_admin, base_url=secondary_base)
 main_fixture_model = next((item for item in main_catalog['items'] if item['id'] == 'mw-1218053'), None)
@@ -156,6 +157,8 @@ secondary_fixture_model = next((item for item in secondary_catalog['items'] if i
 check(main_fixture_model is not None and secondary_fixture_model is not None and
       main_fixture_model['popular30'] == secondary_fixture_model['popular30'] + 1,
       'cross-store catalog popularity counts only each runtime store’s own redemptions')
+d1(f"INSERT INTO print_tasks(id,task_no,store_id,student_id,created_by,created_by_role,handle_model_id,handle_color,base_color,snapshot_json,quantity,handle_points,base_points,points_total,rule_version,status,status_changed_at,created_at,updated_at) "
+   f"VALUES('cross-task-{suffix}','{foreign_task_no}','{secondary_store}','{secondary_student['id']}','{secondary_admin_id}','ADMIN','mw-1218053','blue',NULL,'{pop_snapshot}',1,20,0,20,1,'PENDING_REVIEW','{now.isoformat()}','{now.isoformat()}','{now.isoformat()}');")
 
 main_me_status, main_me_with_secondary_cookie, _, _ = call('GET', '/auth/me', token=secondary_admin)
 secondary_me_status, secondary_me_with_main_cookie, _, _ = call('GET', '/auth/me', token=admin, base_url=secondary_base)
@@ -546,6 +549,10 @@ ok('POST', '/events', {'events': [
     {'schemaVersion': 2, 'name': 'shop_search', 'sessionId': flow_id, 'props': {'q': '13800138000', 'results': 0}},
     {'schemaVersion': 2, 'name': 'redeem_submit', 'sessionId': flow_id, 'modelId': model['id'], 'studentId': student['id'], 'props': {'total': 20, 'withBase': False, 'qty': 1, 'taskId': 'private-order-id'}},
 ]}, teacher_token)
+secondary_flow_id = f'v2-secondary-flow-{suffix}'
+ok('POST', '/events', {'events': [
+    {'schemaVersion': 2, 'name': 'shop_open', 'sessionId': secondary_flow_id, 'ts': now.isoformat(), 'props': {}},
+]}, secondary_admin, base_url=secondary_base)
 events_csv, _ = ok('GET', '/admin/analytics/export?type=events', token=admin)
 event_rows = list(csv.DictReader(io.StringIO(events_csv.lstrip('\ufeff'))))
 flow_rows = [row for row in event_rows if row['流程ID'] == flow_id]
@@ -942,9 +949,25 @@ check(observed_metrics['absenceFollowupsWithFullWindow'] == 1 and observed_metri
 csv_status, csv_body, _, csv_headers = call('GET', '/admin/analytics/export?type=classes&from=2000-01-01T00%3A00%3A00Z&to=2099-01-01T00%3A00%3A00Z', token=admin)
 check(csv_status == 200 and csv_headers.get('content-type', '').startswith('text/csv') and csv_body.startswith('\ufeff学生,学号'),
       'admin analytics export returns store-scoped CSV')
+ok('POST', '/points/grants', {
+    'studentIds': [secondary_student['id']], 'direction': 'ADD', 'amount': 3, 'reason': '跨门店导出隔离测试',
+}, secondary_admin, extra={'idempotency-key': f'foreign-export-points-{suffix}'}, base_url=secondary_base)
+secondary_classes_csv, _ = ok('GET', '/admin/analytics/export?type=classes&from=2000-01-01T00%3A00%3A00Z&to=2099-01-01T00%3A00%3A00Z', token=secondary_admin, base_url=secondary_base)
+check('隔离门店学生' not in csv_body and '隔离门店学生' in secondary_classes_csv,
+      'class activity export excludes foreign-store students in both store runtimes')
+secondary_events_csv, _ = ok('GET', '/admin/analytics/export?type=events', token=secondary_admin, base_url=secondary_base)
+check(secondary_flow_id not in events_csv and secondary_flow_id in secondary_events_csv,
+      'behavior event export is isolated to the current store')
+main_redemptions_csv, _ = ok('GET', '/admin/analytics/export?type=redemptions', token=admin)
+secondary_redemptions_csv, _ = ok('GET', '/admin/analytics/export?type=redemptions', token=secondary_admin, base_url=secondary_base)
+check(foreign_task_no not in main_redemptions_csv and foreign_task_no in secondary_redemptions_csv,
+      'redemption analytics export is isolated to the current store')
 report_status, report_body, _, report_headers = call('GET', '/admin/reports/export', token=admin)
 check(report_status == 200 and report_headers.get('content-type', '').startswith('text/csv') and report_body.startswith('\ufeff任务号,学生'),
       'admin print report export returns CSV')
+secondary_report_csv, _ = ok('GET', '/admin/reports/export', token=secondary_admin, base_url=secondary_base)
+check(foreign_task_no not in report_body and foreign_task_no in secondary_report_csv,
+      'print report export is isolated to the current store')
 invalid_status, invalid_data, _, _ = call('GET', '/admin/analytics/export?type=bad%0d%0aX-Test%3a+injected', token=admin)
 check(invalid_status == 400 and invalid_data['code'] == 'INVALID_EXPORT_TYPE', 'analytics export rejects unrecognized filename type')
 teacher_export_status, _, _, _ = call('GET', '/admin/analytics/export?type=classes', token=teacher_token)
