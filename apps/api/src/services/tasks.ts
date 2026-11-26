@@ -48,9 +48,13 @@ export const captureStmts = (db: D1Database, t: TaskRow) =>
   t.points_total > 0 ? ledgerStmts(db, t.student_id, 'CAPTURE', t.points_total, { taskId: t.id, reason: `打印${itemLabel(t)}`, key: `task:${t.id}:capture` }) : [];
 
 // ---------- 报价 ----------
-export interface PriceInput { handleModelId: string; baseDesignId?: string | null; quantity: number; studentId: string }
+export interface PriceInput { handleModelId: string; baseDesignId?: string | null; quantity: number; studentId: string; fulfillmentType?: 'PRINT' | 'STOCK' }
 export async function price(db: D1Database, p: PriceInput) {
   const { version, rule } = await currentRule(db);
+  const settings = await getSettings(db);
+  if (p.fulfillmentType === 'STOCK' && !settings.readyStampRedeemEnabled) throw unprocessable('暂不支持直接兑换');
+  if (p.fulfillmentType === 'STOCK' && !p.baseDesignId) throw unprocessable('直接兑换需要先设计印章底座');
+  if (p.fulfillmentType === 'STOCK' && settings.readyStampExtraPoints < 1) throw unprocessable('直接兑换积分设置无效');
   const m = await one<any>(db, "SELECT id, title, category, status, points, est_grams, handle_stl_key, cover_key FROM models WHERE id=? AND kind='HANDLE'", p.handleModelId);
   if (!m || m.status !== 'LISTED') throw bad('这个把手现在不能选');
   const handlePoints = handlePointsFor(rule, m.est_grams ?? 10, 'PLA', m.points);
@@ -62,11 +66,13 @@ export async function price(db: D1Database, p: PriceInput) {
     design = { id: d.id, name: d.name, design: JSON.parse(d.design_json) };
     basePoints = basePointsFor(rule, { widthMm: design.design.width, heightMm: design.design.height, baseMm: design.design.base, reliefMm: design.design.relief });
   }
-  return { version, model: m, design, q: quote(handlePoints, basePoints, p.quantity) };
+  const baseQuote = quote(handlePoints, basePoints, p.quantity);
+  const extraPoints = p.fulfillmentType === 'STOCK' ? settings.readyStampExtraPoints * p.quantity : 0;
+  return { version, model: m, design, q: { ...baseQuote, standardTotal: baseQuote.total, extraPoints, total: baseQuote.total + extraPoints }, readyStampRedeemEnabled: settings.readyStampRedeemEnabled, readyStampExtraPoints: settings.readyStampExtraPoints };
 }
 
 // ---------- 创建任务 ----------
-export async function createTask(env: Env, actor: Actor, input: { studentId: string; handleModelId: string; handleColor: string; baseDesignId?: string | null; baseColor?: string | null; quantity: number; expectedTotal: number }) {
+export async function createTask(env: Env, actor: Actor, input: { studentId: string; handleModelId: string; handleColor: string; baseDesignId?: string | null; baseColor?: string | null; quantity: number; fulfillmentType?: 'PRINT' | 'STOCK'; expectedTotal: number }) {
   const db = env.DB;
   if (!colorById(input.handleColor)) throw bad('把手颜色不对');
   if (input.baseDesignId && !colorById(input.baseColor ?? '')) throw bad('请选底座颜色');
@@ -74,8 +80,9 @@ export async function createTask(env: Env, actor: Actor, input: { studentId: str
   const pr = await price(db, input);
   if (pr.q.total !== input.expectedTotal) throw conflict(`价格刚刚变了，现在需要 ${pr.q.total} 分`, 'PRICE_CHANGED', { total: pr.q.total });
   const settings = await getSettings(db);
-  const review = actor.role === 'STUDENT' && (settings.reviewMode === 'ALL' || (settings.reviewMode === 'THRESHOLD' && pr.q.total > settings.reviewThresholdPoints));
-  const status: TaskStatus = review ? 'PENDING_REVIEW' : 'QUEUED';
+  const stock = input.fulfillmentType === 'STOCK';
+  const review = !stock && actor.role === 'STUDENT' && (settings.reviewMode === 'ALL' || (settings.reviewMode === 'THRESHOLD' && pr.q.total > settings.reviewThresholdPoints));
+  const status: TaskStatus = stock ? 'COMPLETED' : review ? 'PENDING_REVIEW' : 'QUEUED';
   const tz = await storeTz(db, actor.storeId);
   const day = storeDate(tz).short;
   const taskId = id();
@@ -84,18 +91,19 @@ export async function createTask(env: Env, actor: Actor, input: { studentId: str
     handle: { id: pr.model.id, title: pr.model.title, stlKey: pr.model.handle_stl_key, coverKey: pr.model.cover_key, color: input.handleColor, points: pr.q.handlePoints },
     base: pr.design ? { id: pr.design.id, name: pr.design.name, design: pr.design.design, color: input.baseColor, points: pr.q.basePoints } : null,
     quantity: input.quantity,
+    fulfillmentType: stock ? 'STOCK' : 'PRINT',
   };
   const student = await one<{ display_name: string }>(db, 'SELECT display_name FROM users WHERE id=?', input.studentId);
   const itemName = `${pr.model.title}${pr.design ? ` +「${sealText(pr.design.design)}」` : ''}`;
   const stmts = [
     stmt(db, `INSERT INTO print_tasks (id, task_no, store_id, student_id, created_by, created_by_role, handle_model_id, handle_color, base_design_id, base_color,
-        snapshot_json, quantity, handle_points, base_points, points_total, rule_version, status, review_required, status_changed_at, created_at, updated_at)
-      VALUES (?, 'TY-' || ? || '-' || printf('%04d', (SELECT COUNT(*) + 1 FROM print_tasks WHERE task_no LIKE ?)), ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        snapshot_json, quantity, handle_points, base_points, points_total, rule_version, status, captured, review_required, pickup_code, finished_at, status_changed_at, created_at, updated_at)
+      VALUES (?, 'TY-' || ? || '-' || printf('%04d', (SELECT COUNT(*) + 1 FROM print_tasks WHERE task_no LIKE ?)), ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       taskId, day, `TY-${day}-%`, actor.storeId, input.studentId, actor.id, actor.role, input.handleModelId, input.handleColor, input.baseDesignId ?? null, input.baseColor ?? null,
-      JSON.stringify(snapshot), input.quantity, pr.q.handlePoints, pr.q.basePoints, pr.q.total, pr.version, status, review ? 1 : 0, ts, ts, ts),
-    ...(pr.q.total > 0 ? ledgerStmts(db, input.studentId, 'HOLD', pr.q.total, { taskId, actorId: actor.id, reason: `预留：打印${itemName}`, key: `task:${taskId}:hold` }) : []),
-    stmt(db, 'INSERT INTO task_events (id, task_id, from_status, to_status, actor_type, actor_id, note, created_at) VALUES (?,?,?,?,?,?,?,?)', id(), taskId, null, status, 'USER', actor.id, actor.role === 'STUDENT' ? '学生提交' : `${actor.displayName} 帮忙提交`, ts),
-    auditStmt(db, actor.id, 'task.create', 'print_task', taskId, { total: pr.q.total, review }),
+      JSON.stringify(snapshot), input.quantity, pr.q.handlePoints, pr.q.basePoints, pr.q.total, pr.version, status, stock ? 1 : 0, review ? 1 : 0, stock ? pickupCode() : null, stock ? ts : null, ts, ts, ts),
+    ...(pr.q.total > 0 ? ledgerStmts(db, input.studentId, stock ? 'DEDUCT' : 'HOLD', pr.q.total, { taskId, actorId: actor.id, reason: stock ? `兑换：${itemName}` : `预留：打印${itemName}`, key: stock ? `task:${taskId}:stock-redemption` : `task:${taskId}:hold` }) : []),
+    stmt(db, 'INSERT INTO task_events (id, task_id, from_status, to_status, actor_type, actor_id, note, created_at) VALUES (?,?,?,?,?,?,?,?)', id(), taskId, null, status, 'USER', actor.id, stock ? '直接兑换' : actor.role === 'STUDENT' ? '学生提交' : `${actor.displayName} 帮忙提交`, ts),
+    auditStmt(db, actor.id, 'task.create', 'print_task', taskId, { total: pr.q.total, review, fulfillmentType: stock ? 'STOCK' : 'PRINT' }),
   ];
   if (review) {
     const teachers = await all<{ user_id: string }>(db, `SELECT DISTINCT t.user_id FROM class_members s JOIN class_members t ON t.class_id=s.class_id AND t.member_role='TEACHER' WHERE s.user_id=? AND s.member_role='STUDENT'`, input.studentId);
@@ -103,7 +111,7 @@ export async function createTask(env: Env, actor: Actor, input: { studentId: str
   }
   if (actor.id !== input.studentId) stmts.push(notifyStmt(db, input.studentId, 'task', `${actor.displayName}帮你提交了打印：${itemName}`, `/s/tasks/${taskId}`));
   await runBatch(db, stmts, { insufficient: `积分不够，需要 ${pr.q.total} 分` });
-  return { id: taskId, status, total: pr.q.total };
+  return { id: taskId, status, total: pr.q.total, fulfillmentType: stock ? 'STOCK' : 'PRINT' };
 }
 
 // ---------- 展示 ----------
@@ -115,6 +123,7 @@ export function presentTask(t: TaskRow, viewerRole: string, extra: Record<string
     handle: { title: snap.handle.title, color: snap.handle.color, coverKey: snap.handle.coverKey, modelId: t.handle_model_id },
     base: snap.base ? { name: snap.base.name, text: sealText(snap.base.design), style: snap.base.design.style, shape: snap.base.design.shape, engraving: snap.base.design.engraving, color: snap.base.color } : null,
     quantity: t.quantity, pointsTotal: t.points_total, captured: !!t.captured, progress: t.progress, remainingMin: t.remaining_min,
+    fulfillmentType: snap.fulfillmentType ?? 'PRINT',
     proofKey: t.proof_key, startedAt: t.started_at, finishedAt: t.finished_at, pickedUpAt: t.picked_up_at,
     cancelRequested: !!t.cancel_requested_at, createdAt: t.created_at, createdByRole: t.created_by_role, reviewRequired: !!t.review_required,
     failureCode: t.failure_code, resolution: t.resolution, statusChangedAt: t.status_changed_at,

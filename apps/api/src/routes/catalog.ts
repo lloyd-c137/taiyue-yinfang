@@ -47,6 +47,24 @@ catalog.get('/models', async (c) => {
   return c.json({ items: rows.map((m) => ({ ...m, price: handlePointsFor(rule, m.estGrams ?? 10, 'PLA', m.points), customPrice: m.points != null })) });
 });
 
+catalog.get('/favorites', requireRole('STUDENT'), async (c) => {
+  const rows = await all<{ model_id: string }>(c.env.DB, 'SELECT model_id FROM student_favorites WHERE user_id=? ORDER BY created_at DESC', c.get('actor').id);
+  return c.json({ ids: rows.map((r) => r.model_id) });
+});
+
+catalog.post('/favorites/:id', requireRole('STUDENT'), async (c) => {
+  const model = await one(c.env.DB, "SELECT id FROM models WHERE id=? AND kind='HANDLE' AND status='LISTED'", c.req.param('id'));
+  if (!model) throw notFound('这个印章暂时不能收藏');
+  await c.env.DB.prepare('INSERT INTO student_favorites (user_id, model_id, created_at) VALUES (?,?,?) ON CONFLICT(user_id, model_id) DO NOTHING')
+    .bind(c.get('actor').id, c.req.param('id'), now()).run();
+  return c.json({ ok: true });
+});
+
+catalog.delete('/favorites/:id', requireRole('STUDENT'), async (c) => {
+  await c.env.DB.prepare('DELETE FROM student_favorites WHERE user_id=? AND model_id=?').bind(c.get('actor').id, c.req.param('id')).run();
+  return c.json({ ok: true });
+});
+
 catalog.post('/admin/models', requireRole('ADMIN'), async (c) => {
   const a = c.get('actor');
   const form = await c.req.formData();
@@ -215,6 +233,7 @@ async function checkDesign(db: D1Database, d: SealDesign) {
 
 catalog.post('/designs', async (c) => {
   const a = c.get('actor');
+  if ((a.role as string) === 'STUDENT') throw forbidden('学生端暂不支持制作印章');
   const b = DesignSaveReq.parse(await c.req.json());
   const sid = a.role === 'STUDENT' ? a.id : b.studentId;
   if (!sid) throw bad('请指定学生');
@@ -227,6 +246,7 @@ catalog.post('/designs', async (c) => {
 
 catalog.delete('/designs/:id', async (c) => {
   const a = c.get('actor');
+  if ((a.role as string) === 'STUDENT') throw forbidden('学生端暂不支持管理印章设计');
   const d = await one<any>(c.env.DB, 'SELECT owner_id FROM seal_designs WHERE id=?', c.req.param('id'));
   if (!d) throw notFound();
   await assertCanActOnStudent(c.env.DB, a, d.owner_id);
@@ -237,15 +257,18 @@ catalog.delete('/designs/:id', async (c) => {
 // ---------- 报价 ----------
 catalog.post('/quotes', async (c) => {
   const a = c.get('actor');
-  const b = await c.req.json<{ studentId?: string; handleModelId: string; baseDesignId?: string | null; quantity: number }>();
+  if ((a.role as string) === 'STUDENT') throw forbidden('学生端暂不支持制作印章');
+  const b = await c.req.json<{ studentId?: string; handleModelId: string; baseDesignId?: string | null; quantity: number; fulfillmentType?: 'PRINT' | 'STOCK' }>();
+  if (b.fulfillmentType !== undefined && !['PRINT', 'STOCK'].includes(b.fulfillmentType)) throw bad('领取方式不正确');
   const sid = a.role === 'STUDENT' ? a.id : b.studentId;
   if (!sid) throw bad('请指定学生');
+  if (b.fulfillmentType === 'STOCK' && a.role !== 'STUDENT') throw forbidden();
   await assertCanActOnStudent(c.env.DB, a, sid);
   const q = Math.max(1, Math.min(8, Math.round(b.quantity || 1)));
-  const p = await price(c.env.DB, { studentId: sid, handleModelId: b.handleModelId, baseDesignId: b.baseDesignId ?? null, quantity: q });
+  const p = await price(c.env.DB, { studentId: sid, handleModelId: b.handleModelId, baseDesignId: b.baseDesignId ?? null, quantity: q, fulfillmentType: b.fulfillmentType ?? 'PRINT' });
   const w = await one<{ balance: number; held: number }>(c.env.DB, 'SELECT balance, held FROM wallets WHERE user_id=?', sid);
   const available = (w?.balance ?? 0) - (w?.held ?? 0);
-  return c.json({ ...p.q, available, after: available - p.q.total, enough: available >= p.q.total });
+  return c.json({ ...p.q, fulfillmentType: b.fulfillmentType ?? 'PRINT', readyStampRedeemEnabled: p.readyStampRedeemEnabled, readyStampExtraPoints: p.readyStampExtraPoints, available, after: available - p.q.total, enough: available >= p.q.total });
 });
 
 export { quote };

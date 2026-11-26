@@ -125,6 +125,8 @@ export const DEFAULT_SETTINGS = {
   telemetryFreshSeconds: 15,
   qd18Clearance: 0.3,
   allowBaseOnlyTasks: false,
+  readyStampRedeemEnabled: false,
+  readyStampExtraPoints: 0,
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 export async function getSettings(db: D1Database): Promise<Settings> {

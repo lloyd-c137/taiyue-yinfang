@@ -71,13 +71,7 @@ adm = U('admin')
 r = adm.r('POST', '/auth/setup', {'token': args.setup_token, 'login': 'admin', 'displayName': '张敏', 'password': 'admin-pass-123'})
 check(r.status_code in (200, 409), '首个管理员创建（或已存在）')
 r = login(adm, 'admin', 'admin-pass-123')
-check(r['mfa'] in ('setup', 'verify'), '管理员必须二次验证')
-check(adm.r('GET', '/admin/today').json()['code'] == 'MFA_REQUIRED', '未完成二次验证不能进后台')
-secret_file = ROOT / '.e2e-admin-totp'
-if r['mfa'] == 'setup':
-    s = adm.ok('GET', '/auth/mfa/setup')['secret']; secret_file.write_text(s)
-secret = secret_file.read_text().strip()
-adm.ok('POST', '/auth/mfa', {'code': totp(secret)})
+check(r['mfa'] is None, '管理员账号密码登录，无需验证器')
 check('todo' in adm.ok('GET', '/admin/today'), '管理员进入「今天」')
 
 print('N 账号与班级')

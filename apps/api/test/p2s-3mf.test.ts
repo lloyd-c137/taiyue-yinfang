@@ -32,4 +32,16 @@ describe('P2S sliced 3MF inspection', () => {
     const archive = zipSync({ 'Metadata/slice_info.config': text('<config/>') });
     expect(await inspectSliced3MF('source.gcode.3mf', archive)).toMatchObject({ kind: 'UNSLICED', printable: false });
   });
+
+  it('reads the printer model from Bambu Studio project settings when slice_info omits it', async () => {
+    const config = `<config><metadata key="nozzle_diameters" value="0.4"/><plate><metadata key="index" value="1"/><metadata key="gcode_file" value="Metadata/plate_1.gcode"/><metadata key="filament_maps" value="1"/><filament id="1" type="PLA" color="#FFFFFF" used_g="1"/></plate></config>`;
+    const archive = zipSync({
+      'Metadata/slice_info.config': text(config),
+      'Metadata/project_settings.config': text(JSON.stringify({ printer_model: 'Bambu Lab P2S' })),
+      'Metadata/plate_1.gcode': text('G28\n'),
+    });
+    const parsed = await inspectSliced3MF('p2s.gcode.3mf', archive);
+    expect(parsed.kind).toBe('SLICED');
+    if (parsed.kind === 'SLICED') expect(parsed.printerModelId).toBe('Bambu Lab P2S');
+  });
 });

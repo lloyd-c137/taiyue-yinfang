@@ -1,7 +1,6 @@
 import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
-import { LanguageSwitcher } from './LanguageSwitcher';
 import { COLORS, FRIENDLY_LABEL, FriendlyStatus, SealDesign, ADMIN_STATUS_LABEL, TaskStatus } from '@taiyue/shared';
 import { Icon } from './icons';
 import { fileUrl } from '../lib/api';
@@ -101,7 +100,7 @@ export function Topbar({ title, back = true, right, onBack }: { title: ReactNode
     <header className="topbar">
       {back ? <button className="iconbtn" aria-label={back === 'close' ? '关闭' : '返回'} onClick={() => (onBack ? onBack() : nav(-1))}><Icon n={back === 'close' ? 'x' : 'back'} s={26} /></button> : <span style={{ width: 44 }} />}
       <h1 style={{ fontSize: 19, fontWeight: 900 }}>{title}</h1>
-      <div style={{ minWidth: 44, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8 }}><LanguageSwitcher account={me ? 'user' : undefined} />{right}</div>
+      <div style={{ minWidth: 44, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8 }}>{right}</div>
     </header>
   );
 }
@@ -111,7 +110,7 @@ export function BrandBar({ right }: { right?: ReactNode }) {
   return (
     <header className="topbar">
       <Link to="/" className="row" style={{ textDecoration: 'none', gap: 10 }}><Mascot s={34} /><span style={{ fontSize: 18, fontWeight: 900, color: '#D23B32' }}>太悦印坊</span></Link>
-      <div className="brandbar-actions"><LanguageSwitcher account={me ? 'user' : undefined} />{right}</div>
+      <div className="brandbar-actions">{right}</div>
     </header>
   );
 }

@@ -1,8 +1,11 @@
 import { createHmac, createHash, randomUUID, randomBytes, generateKeyPairSync, privateDecrypt, constants, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
-import { mkdir, readFile, writeFile, chmod, rename } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { createWriteStream } from 'node:fs';
+import { finished } from 'node:stream/promises';
+import { spawn } from 'node:child_process';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile, chmod, rename } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { stdout } from 'node:process';
 import WebSocket from 'ws';
@@ -19,6 +22,7 @@ const gatewayCredentialFile = path.join(connectorDirectory, 'gateway-credential.
 const connectorPort = Number(process.env.TAIYUE_LOCAL_CONNECTOR_PORT || 8788);
 const consoleOrigin = process.env.TAIYUE_CONSOLE_ORIGIN || 'http://localhost:5174';
 const allowed = new Set((process.env.TAIYUE_P2S_ALLOWED_IPS || '').split(',').map((x) => x.trim()).filter(Boolean));
+const bambuStudioCandidates = [process.env.BAMBU_STUDIO_CLI, '/Applications/BambuStudio.app/Contents/MacOS/BambuStudio', path.join(homedir(), 'Applications/BambuStudio.app/Contents/MacOS/BambuStudio')].filter(Boolean);
 const devices = new Map();
 let token;
 let connectorId;
@@ -73,10 +77,17 @@ async function startLocalBootstrap() {
   localServer = createServer(async (req, res) => {
     const origin = req.headers.origin;
     if (origin !== consoleOrigin || req.headers.host !== `localhost:${connectorPort}`) return localResponse(req, res, 403, { code: 'LOCAL_ORIGIN_REJECTED' });
-    const cors = { 'access-control-allow-origin': consoleOrigin, 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': 'content-type,x-taiyue-bootstrap', 'access-control-max-age': '60', 'access-control-allow-private-network': 'true', vary: 'Origin' };
+    const cors = { 'access-control-allow-origin': consoleOrigin, 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': 'content-type,x-taiyue-bootstrap,x-source-name,x-nozzle,x-filament', 'access-control-expose-headers': 'x-sliced-file-name', 'access-control-max-age': '60', 'access-control-allow-private-network': 'true', vary: 'Origin' };
     if (req.method === 'OPTIONS') { res.writeHead(204, cors); res.end(); return; }
     if (req.headers['x-taiyue-bootstrap'] !== '1') return localResponse(req, res, 403, { code: 'LOCAL_REQUEST_REJECTED' });
     if (req.method === 'GET' && req.url === '/health') return localResponse(req, res, 200, { ok: true, registered: Boolean(token), gatewayOnline: socket?.readyState === WebSocket.OPEN });
+    if (req.method === 'GET' && req.url === '/slicer/profiles') {
+      const root = await locateBambuStudio();
+      if (!root) return localResponse(req, res, 503, { code: 'BAMBU_STUDIO_NOT_INSTALLED' });
+      const profiles = await readSlicerProfiles(root);
+      return localResponse(req, res, 200, { available: true, profiles: profiles.map(({ id, label, filaments }) => ({ id, label, filaments: filaments.map(({ id: filamentId, label: filamentLabel }) => ({ id: filamentId, label: filamentLabel })) })) });
+    }
+    if (req.method === 'POST' && req.url === '/slice') return handleLocalSlice(req, res, cors);
     if (req.method === 'GET' && req.url === '/bootstrap') {
       for (const [id, pending] of pendingBootstraps) if (pending.expiresAt <= Date.now()) pendingBootstraps.delete(id);
       if (pendingBootstraps.size >= 8) return localResponse(req, res, 429, { code: 'BOOTSTRAP_RATE_LIMITED' });
@@ -108,6 +119,93 @@ async function startLocalBootstrap() {
     return localResponse(req, res, 404, { code: 'NOT_FOUND' });
   });
   await new Promise((resolve, reject) => { localServer.once('error', reject); localServer.listen(connectorPort, '127.0.0.1', resolve); });
+}
+
+async function locateBambuStudio() {
+  for (const candidate of bambuStudioCandidates) {
+    try { await access(candidate); return candidate; } catch {}
+  }
+  return null;
+}
+
+async function readSlicerProfiles(cli) {
+  const root = path.resolve(path.dirname(cli), '../Resources/profiles/BBL');
+  const machine = path.join(root, 'machine');
+  const processDir = path.join(root, 'process');
+  const filamentDir = path.join(root, 'filament');
+  const nozzles = [];
+  for (const nozzle of ['0.2', '0.4', '0.6', '0.8']) {
+    const machineFile = path.join(machine, `Bambu Lab P2S ${nozzle} nozzle.json`);
+    const processName = nozzle === '0.2' ? `0.10mm Standard @BBL P2S 0.2 nozzle.json`
+      : nozzle === '0.4' ? '0.20mm Standard @BBL P2S.json'
+      : nozzle === '0.6' ? '0.30mm Standard @BBL P2S 0.6 nozzle.json'
+      : '0.40mm Standard @BBL P2S 0.8 nozzle.json';
+    const processFile = path.join(processDir, processName);
+    try { await access(machineFile); await access(processFile); } catch { continue; }
+    const filaments = [];
+    for (const base of ['Generic PLA', 'Bambu PLA Basic']) {
+      const name = `${base} @BBL P2S${nozzle === '0.4' ? '' : ` ${nozzle} nozzle`}.json`;
+      const file = path.join(filamentDir, name);
+      try { await access(file); filaments.push({ id: name, label: name.replace('.json', ''), path: file }); } catch {}
+    }
+    if (filaments.length) nozzles.push({ id: nozzle, label: `${nozzle} mm`, machine: machineFile, process: processFile, filaments });
+  }
+  return nozzles;
+}
+
+async function handleLocalSlice(req, res, cors) {
+  const cli = await locateBambuStudio();
+  if (!cli) return localResponse(req, res, 503, { code: 'BAMBU_STUDIO_NOT_INSTALLED' });
+  let name = '';
+  try { name = decodeURIComponent(String(req.headers['x-source-name'] || '')); } catch { return localResponse(req, res, 400, { code: 'UNSUPPORTED_SOURCE_MODEL' }); }
+  const nozzleId = String(req.headers['x-nozzle'] || '');
+  const filamentId = String(req.headers['x-filament'] || '');
+  if (!/^[^/\\\\]{1,160}\.(?:stl|3mf)$/i.test(name) || name.toLowerCase().endsWith('.gcode.3mf')) return localResponse(req, res, 400, { code: 'UNSUPPORTED_SOURCE_MODEL' });
+  const profile = (await readSlicerProfiles(cli)).find((item) => item.id === nozzleId);
+  const filament = profile?.filaments.find((item) => item.id === filamentId);
+  if (!profile || !filament) return localResponse(req, res, 400, { code: 'SLICER_PROFILE_INVALID' });
+  const declaredSize = Number(req.headers['content-length'] || 0);
+  if (!Number.isSafeInteger(declaredSize) || declaredSize < 1 || declaredSize > 90 * 1024 * 1024) return localResponse(req, res, 413, { code: 'SOURCE_SIZE_INVALID' });
+  const work = await mkdtemp(path.join(tmpdir(), 'taiyue-p2s-slice-'));
+  const input = path.join(work, `source.${name.toLowerCase().endsWith('.stl') ? 'stl' : '3mf'}`);
+  const outputDir = path.join(work, 'out');
+  await mkdir(outputDir, { mode: 0o700 });
+  const profileDir = path.join(work, 'profile');
+  await mkdir(profileDir, { mode: 0o700 });
+  try {
+    let received = 0;
+    const file = createWriteStream(input, { mode: 0o600 });
+    for await (const chunk of req) {
+      received += chunk.length;
+      if (received > declaredSize || received > 90 * 1024 * 1024) { file.destroy(); return localResponse(req, res, 413, { code: 'SOURCE_SIZE_INVALID' }); }
+      if (!file.write(chunk)) await new Promise((resolve) => file.once('drain', resolve));
+    }
+    file.end();
+    await finished(file);
+    if (received !== declaredSize) return localResponse(req, res, 400, { code: 'SOURCE_SIZE_MISMATCH' });
+    const selectedFilament = profile.filaments.find((item) => item.id === filamentId);
+    const outputName = `${path.basename(name).replace(/\.(?:stl|3mf)$/i, '').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 72) || 'model'}.gcode.3mf`;
+    const args = ['--datadir', profileDir, '--load-settings', `${profile.machine};${profile.process}`, '--load-filaments', selectedFilament.path,
+      '--outputdir', outputDir, '--export-3mf', outputName, input];
+    const result = await new Promise((resolve) => {
+      const child = spawn(cli, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+      let stderr = ''; const timeout = setTimeout(() => child.kill('SIGKILL'), 10 * 60_000);
+      child.stderr.on('data', (chunk) => { stderr = (stderr + chunk.toString()).slice(-4000); });
+      child.once('error', (error) => { clearTimeout(timeout); resolve({ code: -1, stderr: error.code || 'SLICER_START_FAILED' }); });
+      child.once('close', (code) => { clearTimeout(timeout); resolve({ code, stderr }); });
+    });
+    if (result.code !== 0) return localResponse(req, res, 422, { code: 'SLICING_FAILED', detail: String(result.stderr).slice(-1200) });
+    const output = path.join(outputDir, outputName);
+    let data;
+    try { data = await readFile(output); } catch { return localResponse(req, res, 422, { code: 'SLICED_OUTPUT_MISSING' }); }
+    if (!data.length || data.length > 90 * 1024 * 1024) return localResponse(req, res, 413, { code: 'SLICED_OUTPUT_SIZE_INVALID' });
+    res.writeHead(200, { ...cors, 'content-type': 'application/vnd.ms-package.3dmanufacturing-3dmodel+zip', 'content-length': data.length, 'content-disposition': `attachment; filename="${outputName}"`, 'x-sliced-file-name': encodeURIComponent(outputName), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    res.end(data);
+  } catch (error) {
+    if (!res.headersSent) localResponse(req, res, 500, { code: 'LOCAL_SLICER_ERROR', detail: String(error?.code || error?.message || 'SLICER_ERROR').slice(0, 160) });
+  } finally {
+    await rm(work, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 

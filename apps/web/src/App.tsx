@@ -3,9 +3,8 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './lib/auth';
 import { connectRealtime } from './lib/api';
 import { Loading } from './components/ui';
-import { Login, Mfa, ChangePassword } from './pages/Auth';
-import { StudentHome, MyTasks, MyPoints, Account } from './pages/student';
-import { MakeRoot, PickHandle, WantBase, WriteText, PickStyle, ConfirmMake } from './pages/student/make';
+import { Login, ChangePassword } from './pages/Auth';
+import { Mall, MyTasks, MyPoints, Account } from './pages/student';
 import { TaskDetail } from './pages/shared/TaskDetail';
 import { TeacherHome, TeacherPoints, TeacherPrint, Handout, Reviews, TeacherTasks } from './pages/teacher';
 import { AdminShell, Today, Data, Print, Pickup, Points, Catalog, Printers, Accounts } from './pages/admin';
@@ -14,22 +13,18 @@ import { TechApp } from './pages/tech/TechApp';
 export function App() {
   const { me, loading } = useAuth();
   const loc = useLocation();
-  useEffect(() => { if (!loc.pathname.startsWith('/tech') && me && !me.mfa && !me.mustChangePassword) return connectRealtime(); }, [me?.id, me?.mfa, me?.mustChangePassword, loc.pathname]);
+  useEffect(() => { if (!loc.pathname.startsWith('/tech') && me && !me.mustChangePassword) return connectRealtime(); }, [me?.id, me?.mustChangePassword, loc.pathname]);
   useEffect(() => { window.scrollTo(0, 0); }, [loc.pathname]);
   if (loc.pathname.startsWith('/tech')) return <TechApp />;
   if (loading) return <div className="ty phone"><Loading /></div>;
   if (!me) return <Login />;
-  if (me.mfa) return <Mfa mode={me.mfa} />;
   if (me.mustChangePassword) return <ChangePassword />;
   const home = me.role === 'STUDENT' ? '/s' : me.role === 'TEACHER' ? '/t' : '/a';
   return (
     <Routes>
       {me.role === 'STUDENT' && <>
-        <Route path="/s" element={<StudentHome />} />
-        <Route path="/s/make/*" element={<MakeRoot><Routes>
-          <Route index element={<PickHandle />} /><Route path="base" element={<WantBase />} /><Route path="write" element={<WriteText />} />
-          <Route path="style" element={<PickStyle />} /><Route path="confirm" element={<ConfirmMake />} />
-        </Routes></MakeRoot>} />
+        <Route path="/s" element={<Navigate to="/s/mall" replace />} />
+        <Route path="/s/mall" element={<Mall />} />
         <Route path="/s/tasks" element={<MyTasks />} />
         <Route path="/s/tasks/:id" element={<TaskDetail />} />
         <Route path="/s/points" element={<MyPoints />} />

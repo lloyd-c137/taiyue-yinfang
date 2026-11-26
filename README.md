@@ -106,7 +106,7 @@ python3 scripts/ui_smoke.py      # 用 Chrome 走三端主流程，截图在 tes
 3. `pnpm --filter @taiyue/api exec wrangler d1 migrations apply DB --env production --remote`
 4. `pnpm deploy:production`
 5. 打开网站前先建第一个管理员：`curl -X POST https://<域名>/api/v1/auth/setup -H 'content-type: application/json' -d '{"token":"<SETUP_TOKEN>","login":"admin","displayName":"管理员","password":"<至少10位>"}'`，然后删除 SETUP_TOKEN secret。
-6. 管理员登录 → 绑定手机验证器 →「打印机」生成网关令牌 → 在门店电脑运行 `sudo gateway/deploy/install.sh <令牌> https://<域名>` → 加打印机、上传字体和把手。
+6. 管理员账号密码登录 →「打印机」生成网关令牌 → 在门店电脑运行 `sudo gateway/deploy/install.sh <令牌> https://<域名>` → 加打印机、上传字体和把手。
 
 ## 上线前还要做的（本地无法验证）
 

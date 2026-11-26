@@ -1,13 +1,14 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { Env, ApiError, all, auditStmt, id, now, one, stmt, sameOriginRequest, writeDiagnosticLog } from '../lib/core';
+import { Env, ApiError, all, auditStmt, getSettings, id, now, one, stmt, sameOriginRequest, writeDiagnosticLog } from '../lib/core';
 import { b64, randomToken, sha256Hex, verifyPassword, encrypt, hmacHex, unb64 } from '../lib/crypto';
 import { hubCall, kick } from '../lib/hub';
 import { inspectSliced3MF } from '../lib/p2s-3mf';
 import { resolveAmsMapping } from '../lib/p2s-3mf';
 
 type H = { Bindings: Env; Variables: { techOwner: { id: string; login: string; displayName: string; sessionId: string } } };
-type TechSessionRow = { id: string; tech_owner_id: string; login: string; display_name: string; preferred_locale: string; last_seen_at: string; expires_at: string; status: string };
+type TechSessionRow = { id: string; tech_owner_id: string; login: string; display_name: string; last_seen_at: string; expires_at: string; status: string };
 const COOKIE = '__Host-ty_tech_sid';
 const SESSION_MS = 12 * 60 * 60_000;
 const MAX_AGE_MS = 20_000;
@@ -31,7 +32,7 @@ async function currentSession(c: any): Promise<TechSessionRow | null> {
   const token = getCookie(c, COOKIE);
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   const session = await one<TechSessionRow>(c.env.DB, `SELECT s.id, s.tech_owner_id, s.last_seen_at, s.expires_at,
-    o.login, o.display_name, o.preferred_locale, o.status FROM tech_sessions s JOIN tech_owners o ON o.id=s.tech_owner_id
+    o.login, o.display_name, o.status FROM tech_sessions s JOIN tech_owners o ON o.id=s.tech_owner_id
     WHERE s.id=? AND s.revoked_at IS NULL`, await sha256Hex(token));
   if (!session || session.status !== 'ACTIVE' || Date.parse(session.expires_at) <= Date.now()) return null;
   if (Date.now() - Date.parse(session.last_seen_at) > 60_000) await c.env.DB.prepare('UPDATE tech_sessions SET last_seen_at=? WHERE id=?').bind(now(), session.id).run();
@@ -51,7 +52,7 @@ export const tech = new Hono<H>();
 tech.get('/auth/me', async (c) => {
   try {
     const session = await currentSession(c);
-    return c.json({ user: session ? { id: session.tech_owner_id, login: session.login, displayName: session.display_name, role: 'TECH_OWNER', preferredLocale: session.preferred_locale, expiresAt: session.expires_at } : null });
+    return c.json({ user: session ? { id: session.tech_owner_id, login: session.login, displayName: session.display_name, role: 'TECH_OWNER', preferredLocale: 'zh-CN', expiresAt: session.expires_at } : null });
   } catch { return jsonError(503, 'AUTH_STORE_UNAVAILABLE', '身份验证暂时不可用'); }
 });
 tech.post('/auth/login', async (c) => {
@@ -93,7 +94,7 @@ tech.post('/auth/login', async (c) => {
     ]);
   } catch { return jsonError(503, 'AUTH_STORE_UNAVAILABLE', '身份验证暂时不可用'); }
   setCookie(c, COOKIE, token, { httpOnly: true, secure: true, sameSite: 'Strict', path: '/', maxAge: SESSION_MS / 1000 });
-  return c.json({ user: { id: owner.id, login: owner.login, displayName: owner.display_name, role: 'TECH_OWNER', preferredLocale: owner.preferred_locale ?? 'zh-CN', expiresAt } });
+  return c.json({ user: { id: owner.id, login: owner.login, displayName: owner.display_name, role: 'TECH_OWNER', preferredLocale: 'zh-CN', expiresAt } });
 });
 tech.post('/auth/logout', async (c) => {
   if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
@@ -104,6 +105,28 @@ tech.post('/auth/logout', async (c) => {
   return c.json({ ok: true });
 });
 tech.use('*', requireTech);
+
+const ReadyStampSettingsReq = z.object({
+  enabled: z.boolean(),
+  extraPoints: z.number().int().min(0).max(100_000),
+}).refine((settings) => !settings.enabled || settings.extraPoints > 0);
+
+tech.get('/settings/redemption', async (c) => {
+  const settings = await getSettings(c.env.DB);
+  return c.json({ enabled: settings.readyStampRedeemEnabled, extraPoints: settings.readyStampExtraPoints });
+});
+
+tech.put('/settings/redemption', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const body = ReadyStampSettingsReq.parse(await c.req.json());
+  const owner = c.get('techOwner');
+  await c.env.DB.batch([
+    stmt(c.env.DB, 'INSERT INTO settings (key,value_json,updated_by,updated_at) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_by=excluded.updated_by,updated_at=excluded.updated_at', 'readyStampRedeemEnabled', JSON.stringify(body.enabled), `tech:${owner.id}`, now()),
+    stmt(c.env.DB, 'INSERT INTO settings (key,value_json,updated_by,updated_at) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_by=excluded.updated_by,updated_at=excluded.updated_at', 'readyStampExtraPoints', JSON.stringify(body.extraPoints), `tech:${owner.id}`, now()),
+    auditStmt(c.env.DB, `tech:${owner.id}`, 'settings.ready_stamp_redemption', 'settings', null, body),
+  ]);
+  return c.json(body);
+});
 
 tech.get('/logs', async (c) => {
   const level = c.req.query('level') ?? 'WARN';
@@ -149,14 +172,6 @@ async function sealGatewayCredential(publicKeyB64Url: string, bundle: unknown) {
   const sealed = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, key, new TextEncoder().encode(JSON.stringify(bundle)));
   return b64(sealed);
 }
-
-tech.put('/auth/locale', async (c) => {
-  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
-  const body = await c.req.json<any>().catch(() => null);
-  if (!body || Object.keys(body).length !== 1 || !['zh-CN', 'en-US'].includes(body.locale)) return jsonError(400, 'INVALID_LOCALE', '语言设置不正确');
-  await c.env.DB.prepare('UPDATE tech_owners SET preferred_locale=?, updated_at=? WHERE id=?').bind(body.locale, now(), c.get('techOwner').id).run();
-  return c.json({ locale: body.locale });
-});
 
 tech.get('/overview', async (c) => {
   const db = c.env.DB, started = performance.now(), timestamp = now();
@@ -601,6 +616,24 @@ tech.post('/devices/:id/files/list', async (c) => {
   return c.json({ id: queued.operationId, status: 'QUEUED' }, 202);
 });
 
+tech.post('/devices/:id/files/inspect', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  let fileName = '';
+  try { fileName = decodeURIComponent(c.req.header('x-file-name') ?? ''); } catch { return jsonError(400, 'INVALID_FILE_NAME', '文件名编码无效'); }
+  if (!/\.(?:gcode\.3mf|3mf|stl)$/i.test(fileName) || fileName.includes('/') || fileName.includes('\\')) return jsonError(400, 'INVALID_FILE_NAME', '文件名或格式无效');
+  const declaredLength = Number(c.req.header('content-length') ?? 0);
+  if (!Number.isSafeInteger(declaredLength) || declaredLength < 1 || declaredLength > 90 * 1024 * 1024) return jsonError(413, 'INVALID_FILE_SIZE', '文件大小无效，单文件上限 90 MiB');
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
+  if (bytes.byteLength !== declaredLength) return jsonError(400, 'FILE_SIZE_MISMATCH', '上传字节数与声明大小不一致');
+  try {
+    const metadata = await inspectSliced3MF(fileName, bytes);
+    const printerId = c.req.param('id');
+    const printer = await one<any>(c.env.DB, 'SELECT id FROM printers WHERE id=? AND store_id=?', printerId, c.env.STORE_ID);
+    if (!printer) return jsonError(404, 'NOT_FOUND', '找不到这台打印机');
+    return c.json({ fileName, size: bytes.byteLength, metadata });
+  } catch (error) { return jsonError(422, (error as any)?.code ?? '3MF_PARSE_FAILED', '模型文件检查失败'); }
+});
+
 tech.post('/devices/:id/files/upload', async (c) => {
   if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
   let fileName = '';
@@ -641,6 +674,7 @@ tech.post('/devices/:id/files/upload', async (c) => {
   let metadata: Awaited<ReturnType<typeof inspectSliced3MF>>;
   try { metadata = await inspectSliced3MF(fileName, bytes); }
   catch (error) { return jsonError(422, (error as any)?.code ?? '3MF_PARSE_FAILED', '切片文件结构校验失败'); }
+  if (metadata.kind !== 'SLICED' || metadata.printable !== true) return jsonError(422, 'SOURCE_MODEL_NOT_SLICED', '源模型不能直接发送到打印机；请先使用 P2S 切片配置生成并检查 .gcode.3mf 文件');
   const objectKey = `printer-uploads/${row.id}/${operationId}/payload`;
   const object = await c.env.FILES.put(objectKey, bytes, { httpMetadata: { contentType: 'application/octet-stream' }, customMetadata: { sha256, originalName: fileName } });
   if (object.size !== size) { await c.env.FILES.delete(objectKey); return jsonError(400, 'FILE_SIZE_MISMATCH', '上传字节数与声明大小不一致'); }
@@ -724,7 +758,7 @@ async function trialPreflight(c: any, printerId: string, fileName: string, plate
   const nozzleDiameter = Number(telemetry.nozzleDiameter ?? 0);
   const printerModelMatches = typeof metadata?.printerModelId === 'string' && /P2S/i.test(metadata.printerModelId);
   const nozzleMatches = nozzleDiameter > 0 && Array.isArray(metadata?.nozzleDiameters) && metadata.nozzleDiameters.length > 0 && metadata.nozzleDiameters.some((n: number) => Math.abs(n - nozzleDiameter) < 0.001);
-  const checks = [
+  const baseChecks = [
     { id: 'connected', ok: row.connection_status === 'CONNECTED' && gateway && telemetryFresh, code: 'P2S_NOT_CONNECTED' },
     { id: 'slicedFile', ok: metadata?.kind === 'SLICED' && metadata?.printable === true, code: 'FILE_NOT_SLICED' },
     { id: 'remoteFile', ok: remoteFilePresent, code: 'REMOTE_FILE_NOT_CONFIRMED' },
@@ -734,9 +768,11 @@ async function trialPreflight(c: any, printerId: string, fileName: string, plate
     { id: 'printerModel', ok: printerModelMatches, code: 'PRINTER_MODEL_NOT_CONFIRMED' },
     { id: 'amsMapping', ok: resolved.ok, code: resolved.issues[0] ?? 'AMS_MAPPING_INVALID', details: resolved.issues },
     { id: 'nozzle', ok: nozzleMatches, code: 'NOZZLE_MISMATCH' },
-    { id: 'safeTrialFile', ok: !!selectedPlate && selectedPlate.estimatedSeconds != null && selectedPlate.estimatedSeconds > 0 && selectedPlate.estimatedSeconds <= 600 && grams > 0 && grams <= 10 && selectedPlate.objects?.length === 1 && !(selectedPlate.warnings?.length), code: 'FILE_NOT_ELIGIBLE_FOR_SUPERVISED_TRIAL' },
   ];
-  return { row, telemetry, metadata, uploaded, selectedPlate, mapping: resolved.mapping, mappingIssues: resolved.issues, grams, checks, canStartTrial: checks.every((check) => check.ok), remoteFilePresent };
+  const trialChecks = [...baseChecks, { id: 'safeTrialFile', ok: !!selectedPlate && selectedPlate.estimatedSeconds != null && selectedPlate.estimatedSeconds > 0 && selectedPlate.estimatedSeconds <= 600 && grams > 0 && grams <= 10 && selectedPlate.objects?.length === 1 && !(selectedPlate.warnings?.length), code: 'FILE_NOT_ELIGIBLE_FOR_SUPERVISED_TRIAL' }];
+  const productionChecks = [...baseChecks, { id: 'printReady', ok: row.activation_level === 'PRINT_READY', code: 'PRINTER_NOT_PRINT_READY' }];
+  return { row, telemetry, metadata, uploaded, selectedPlate, mapping: resolved.mapping, mappingIssues: resolved.issues, grams, checks: trialChecks, trialChecks, productionChecks,
+    canStartTrial: trialChecks.every((check) => check.ok), canStartProduction: productionChecks.every((check) => check.ok), remoteFilePresent };
 }
 
 tech.post('/devices/:id/print-preflight', async (c) => {
@@ -746,7 +782,8 @@ tech.post('/devices/:id/print-preflight', async (c) => {
   const result = await trialPreflight(c, c.req.param('id'), body.fileName, body.plateId, body.amsMapping);
   return c.json({ printerId: result.row.id, fileName: body.fileName, plateId: body.plateId, metadata: result.metadata, telemetry: result.telemetry,
     mapping: result.mapping, mappingIssues: result.mappingIssues, estimatedSeconds: result.selectedPlate?.estimatedSeconds ?? null, estimatedGrams: result.grams,
-    checks: result.checks, canStartTrial: result.canStartTrial, productionPrintReady: result.row.activation_level === 'PRINT_READY' });
+    checks: result.row.activation_level === 'PRINT_READY' ? result.productionChecks : result.trialChecks,
+    canStartTrial: result.canStartTrial, canStartProduction: result.canStartProduction, productionPrintReady: result.row.activation_level === 'PRINT_READY' });
 });
 
 tech.post('/devices/:id/trial-start', async (c) => {
@@ -773,6 +810,50 @@ tech.post('/devices/:id/trial-start', async (c) => {
   return c.json({ id: operationId, status: 'QUEUED', checks: preflight.checks }, 202);
 });
 
+tech.post('/devices/:id/trial-acceptance', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const body = await c.req.json<any>().catch(() => null), idempotency = c.req.header('idempotency-key') ?? '';
+  if (!body || typeof body.operationId !== 'string' || body.observedOnsite !== true || typeof body.reason !== 'string' || body.reason.trim().length < 8 || body.reason.length > 300 || !/^[A-Za-z0-9_-]{12,100}$/.test(idempotency)) return jsonError(400, 'TRIAL_ACCEPTANCE_REQUIRED', '需要确认现场试印完成并填写验收说明');
+  const printerId = c.req.param('id'), actor = c.get('techOwner');
+  const operation = await one<any>(c.env.DB, `SELECT o.*,p.activation_level FROM printer_native_operations o JOIN printers p ON p.id=o.printer_id
+    WHERE o.id=? AND o.printer_id=? AND p.store_id=?`, body.operationId, printerId, c.env.STORE_ID);
+  if (!operation || operation.kind !== 'TRIAL_START') return jsonError(404, 'TRIAL_OPERATION_NOT_FOUND', '找不到此设备的监督试印记录');
+  if (operation.activation_level === 'PRINT_READY') return c.json({ activationLevel: 'PRINT_READY', alreadyAccepted: true });
+  if (operation.activation_level !== 'CONNECTED') return jsonError(409, 'TRIAL_ACCEPTANCE_CONFLICT', '设备必须保持 CONNECTED 才能升级验收状态');
+  if (operation.status !== 'COMPLETED' || !operation.telemetry_confirmed_at) return jsonError(409, 'TRIAL_NOT_COMPLETED', '需要设备遥测确认试印已完成后才能验收');
+  const dedupeKey = `p2s-trial-acceptance:${printerId}:${body.operationId}:${idempotency}`;
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE printers SET activation_level='PRINT_READY',updated_at=? WHERE id=? AND activation_level='CONNECTED'").bind(now(), printerId),
+    auditStmt(c.env.DB, `tech:${actor.id}`, 'printer.trial.accepted', 'printer', printerId, { operationId: operation.id, fileName: operation.file_name, plateId: operation.plate_id, observedOnsite: true, reason: body.reason.trim(), dedupeKey }),
+  ]);
+  const updated = await one<any>(c.env.DB, 'SELECT activation_level FROM printers WHERE id=? AND store_id=?', printerId, c.env.STORE_ID);
+  if (updated?.activation_level !== 'PRINT_READY') return jsonError(409, 'TRIAL_ACCEPTANCE_CONFLICT', '设备验收状态已变化，请刷新后重试');
+  return c.json({ activationLevel: 'PRINT_READY', operationId: operation.id });
+});
+
+tech.post('/devices/:id/print-start', async (c) => {
+  if (!sameOrigin(c)) return jsonError(403, 'CSRF', '请求来源不正确');
+  const body = await c.req.json<any>().catch(() => null), idempotency = c.req.header('idempotency-key') ?? '';
+  if (!body || typeof body.fileName !== 'string' || !Number.isInteger(body.plateId) || body.bedCleared !== true || typeof body.reason !== 'string' || body.reason.trim().length < 8 || body.reason.length > 300 || !/^[A-Za-z0-9_-]{12,100}$/.test(idempotency)) return jsonError(400, 'INVALID_PRINT_START', '需要确认打印平台已清空，并提供有效的文件、Plate 和操作原因');
+  const actor = c.get('techOwner'), dedupeKey = `p2s-print:${actor.id}:${idempotency}`;
+  const duplicate = await one<any>(c.env.DB, 'SELECT id,status FROM printer_native_operations WHERE dedupe_key=?', dedupeKey);
+  if (duplicate) return c.json({ id: duplicate.id, status: duplicate.status, duplicate: true }, 200);
+  const preflight = await trialPreflight(c, c.req.param('id'), body.fileName, body.plateId, body.amsMapping);
+  const failed = preflight.productionChecks.filter((check: any) => !check.ok);
+  if (failed.length) return c.json({ code: 'PRINT_PREFLIGHT_FAILED', checks: preflight.productionChecks }, 422);
+  const operationId = id(), timestamp = now(), payload = { operationId, printerId: preflight.row.id, fileName: body.fileName, plateId: body.plateId, gcodePath: preflight.selectedPlate.gcodePath,
+    amsMapping: preflight.mapping, useAms: preflight.mapping.some((slot: number) => slot >= 0 && slot !== 254), bedType: preflight.selectedPlate?.bedType ?? 'auto' };
+  await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT INTO printer_native_operations (id,printer_id,gateway_id,actor_id,dedupe_key,kind,status,file_name,plate_id,ams_mapping_json,payload_json,created_at,updated_at)
+      VALUES (?,?,?, ?,?,'PRINT_START','QUEUED',?,?,?,?,?,?)`).bind(operationId, preflight.row.id, preflight.row.gateway_id, actor.id, dedupeKey, body.fileName, body.plateId, JSON.stringify(preflight.mapping), JSON.stringify(payload), timestamp, timestamp),
+    c.env.DB.prepare(`INSERT INTO gateway_commands (id,type,payload_json,printer_id,dedupe_key,created_at) VALUES (?,?,?,?,?,?)`).bind(operationId, 'printer.native.start', JSON.stringify(payload), preflight.row.id, dedupeKey, timestamp),
+    auditStmt(c.env.DB, `tech:${actor.id}`, 'printer.print_start.requested', 'printer', preflight.row.id, { operationId, fileName: body.fileName, plateId: body.plateId, mapping: preflight.mapping, bedCleared: true, reason: body.reason.trim() }),
+  ]);
+  c.executionCtx.waitUntil(kick(c.env, preflight.row.store_id));
+  c.executionCtx.waitUntil(hubCall(c.env, preflight.row.store_id, '/notify', { roles: ['ADMIN'], keys: [`printer:${preflight.row.id}`] }).catch(() => undefined));
+  return c.json({ id: operationId, status: 'QUEUED', checks: preflight.productionChecks }, 202);
+});
+
 tech.get('/devices/:id/native-operations', async (c) => {
   const items = await all<any>(c.env.DB, `SELECT id,kind,status,file_name,plate_id,ams_mapping_json,error_code,created_at,acked_at,telemetry_confirmed_at,completed_at FROM printer_native_operations WHERE printer_id=? ORDER BY created_at DESC LIMIT 30`, c.req.param('id'));
   return c.json({ items: items.map((item) => ({ ...item, amsMapping: item.ams_mapping_json ? JSON.parse(item.ams_mapping_json) : null, ams_mapping_json: undefined })) });
@@ -787,7 +868,7 @@ tech.post('/devices/:id/native-control', async (c) => {
   const telemetry = printer.telemetry_json ? JSON.parse(printer.telemetry_json) : {};
   const online = printer.connection_status === 'CONNECTED' && await assignedGatewayOnline(c.env.DB, printer.gateway_id) && !!printer.last_telemetry_at && Date.now() - Date.parse(printer.last_telemetry_at) <= MAX_AGE_MS;
   if (!online) return jsonError(409, 'P2S_NOT_CONNECTED', '设备离线或遥测过期');
-  const activeTrial = await one<any>(c.env.DB, `SELECT id,status FROM printer_native_operations WHERE printer_id=? AND kind='TRIAL_START' AND status IN ('PRINTING','PAUSED') ORDER BY created_at DESC LIMIT 1`, printer.id);
+  const activeTrial = await one<any>(c.env.DB, `SELECT id,status FROM printer_native_operations WHERE printer_id=? AND kind IN ('TRIAL_START','PRINT_START') AND status IN ('PRINTING','PAUSED') ORDER BY created_at DESC LIMIT 1`, printer.id);
   if (!activeTrial) return jsonError(409, 'NO_MANAGED_PRINT_JOB', '仅可控制由 Tech Console 启动且已由遥测确认的任务');
   const state = String(telemetry.deviceState ?? '').toUpperCase();
   const valid = body.action === 'pause' ? state === 'RUNNING' : body.action === 'resume' ? state === 'PAUSE' : body.action === 'stop' ? ['RUNNING','PAUSE'].includes(state) : state === 'RUNNING';

@@ -8,7 +8,7 @@ import { useMe } from '../../lib/auth';
 import { Confetti, Feedback, FriendlyPill, HandleImg, Icon, Loading, Mascot, Modal, Steps, Topbar, timeAgo } from '../../components/ui';
 
 export interface TaskView {
-  id: string; taskNo: string; status: string; friendly: FriendlyStatus; friendlyLabel: string; studentName?: string; studentId: string;
+  id: string; taskNo: string; status: string; friendly: FriendlyStatus; friendlyLabel: string; fulfillmentType: 'PRINT' | 'STOCK'; studentName?: string; studentId: string;
   handle: { title: string; color: string; coverKey: string | null }; base: { name: string; text: string; style: string; shape: string; engraving: string; color: string } | null;
   quantity: number; pointsTotal: number; captured: boolean; progress: number; remainingMin: number | null; proofKey: string | null; cancelRequested: boolean;
   createdAt: string; queueAhead?: number | null; failureCode?: string | null; reviewRequired: boolean;
@@ -32,8 +32,10 @@ export function TaskDetail() {
   const [qr, setQr] = useState<string | null>(null);
   const code = q.data?.pickup?.code;
   useEffect(() => { if (code) QRCode.toDataURL(`TY:${code}`, { width: 240, margin: 1 }).then(setQr); }, [code]);
+  useEffect(() => { if (me.role === 'STUDENT' && q.data?.task.fulfillmentType !== 'STOCK') nav('/s/tasks', { replace: true }); }, [me.role, q.data?.task.fulfillmentType, nav]);
   if (q.isLoading || !q.data) return <div className="ty phone"><Topbar title="打印" /><Loading /></div>;
   const { task: t, pickup, events, issues } = q.data;
+  if (me.role === 'STUDENT' && t.fulfillmentType !== 'STOCK') return <div className="ty phone"><Loading /></div>;
   const tabsBack = me.role === 'STUDENT' ? '/s/tasks' : '/t';
   const canCancel = me.role !== 'ADMIN' && ['wait', 'queue'].includes(t.friendly);
   const canRequest = me.role === 'STUDENT' && t.friendly === 'print' && !t.cancelRequested;
@@ -62,7 +64,7 @@ export function TaskDetail() {
 
   return (
     <div className="ty phone">
-      <Topbar title={me.role === 'STUDENT' ? '我的打印' : `${t.studentName ?? ''}的打印`} onBack={() => nav(-1)} />
+      <Topbar title={me.role === 'STUDENT' ? '已兑换印章' : `${t.studentName ?? ''}的打印`} onBack={() => nav(-1)} />
       <main className="page" style={{ gap: 18 }}>
         {t.friendly !== 'cancelled' && t.friendly !== 'oops' && <Steps names={['已提交', '排队', '打印', '可以取']} cur={STEP_OF[t.friendly]} />}
         <StatusCard t={t} />

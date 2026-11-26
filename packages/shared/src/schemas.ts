@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
 export const LoginReq = z.object({ login: z.string().trim().min(1).max(64), password: z.string().min(1).max(200) });
-export const MfaReq = z.object({ code: z.string().regex(/^\d{6}$/) });
 export const ChangePasswordReq = z.object({ oldPassword: z.string().min(1), newPassword: z.string().min(8).max(200) });
 
 export const GrantReq = z.object({
@@ -34,6 +33,7 @@ export const TaskCreateReq = z.object({
   baseDesignId: z.string().nullable().optional(),
   baseColor: z.string().nullable().optional(),
   quantity: z.number().int().min(1).max(8),
+  fulfillmentType: z.enum(['PRINT', 'STOCK']).default('PRINT'),
   expectedTotal: z.number().int().min(0), // 前端报价，服务端不一致则 409，避免「看到的价」和「扣的分」不同
 });
 

@@ -164,7 +164,19 @@ export async function inspectSliced3MF(fileName: string, bytes: Uint8Array): Pro
   }
   if (!plates.length) return { kind: 'UNSLICED', printable: false, reason: 'NO_VALID_PLATE_GCODE' };
   const nozzleDiameters = [...new Set([...xml.matchAll(/<metadata\b[^>]*\/?\s*>/gi)].map((m) => attrs(m[0])).filter((a) => a.key === 'nozzle_diameters').flatMap((a) => (a.value ?? '').split(/[\s,]+/).map(Number)).filter((n) => Number.isFinite(n) && n > 0))];
-  const printerModelId = metadata(xml, 'printer_model_id');
+  let printerModelId = metadata(xml, 'printer_model_id');
+  if (!printerModelId) {
+    const projectSettings = byName.get('Metadata/project_settings.config');
+    if (projectSettings && projectSettings.size <= MAX_CONFIG_BYTES) {
+      try {
+        const settings = JSON.parse(utf8.decode(await inflateBounded(bytes, projectSettings, MAX_CONFIG_BYTES)));
+        const model = settings.printer_model ?? settings.printer_settings_id ?? settings.printer_model_id;
+        if (typeof model === 'string' && model.length <= 160) printerModelId = model;
+      } catch (error) {
+        if ((error as any)?.code) throw error;
+      }
+    }
+  }
   const projectFilamentCount = declared.length ? Math.max(...declared) : Math.max(...plates.flatMap((p) => p.filaments.map((f) => f.id + 1)));
   if (!Number.isSafeInteger(projectFilamentCount) || projectFilamentCount < 1 || projectFilamentCount > 32) return { kind: 'UNSUPPORTED', printable: false, reason: 'PROJECT_FILAMENT_COUNT_INVALID' };
   return { kind: 'SLICED', printable: true, fileName, printerModelId, projectFilamentCount, nozzleDiameters, plates };

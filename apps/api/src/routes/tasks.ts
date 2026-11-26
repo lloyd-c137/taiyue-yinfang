@@ -19,9 +19,11 @@ const wu = (c: any) => c.executionCtx.waitUntil.bind(c.executionCtx);
 
 tasks.post('/tasks', async (c) => {
   const a = c.get('actor');
+  if ((a.role as string) === 'STUDENT') throw forbidden('学生端暂不支持制作印章');
   const b = TaskCreateReq.parse(await c.req.json());
   const studentId = a.role === 'STUDENT' ? a.id : b.studentId;
   if (!studentId) throw bad('请选学生');
+  if (b.fulfillmentType === 'STOCK' && a.role !== 'STUDENT') throw forbidden();
   await assertCanActOnStudent(c.env.DB, a, studentId);
   const s = await getSettings(c.env.DB);
   if (!b.handleModelId && !s.allowBaseOnlyTasks) throw bad('请先挑一个把手');
@@ -30,7 +32,7 @@ tasks.post('/tasks', async (c) => {
     try { r = await createTask(c.env, a, { ...b, studentId }); break; }
     catch (e) { if (i < 2 && /task_no/.test(String((e as any)?.message))) continue; throw e; }
   }
-  invalidate(c.env, a.storeId, { users: [studentId], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'wallet'] }, wu(c));
+  invalidate(c.env, a.storeId, { users: [studentId], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'wallet', ...(r!.fulfillmentType === 'STOCK' ? ['pickup', 'today'] : [])] }, wu(c));
   if (r!.status === 'QUEUED') kick(c.env, a.storeId, wu(c));
   return c.json(r);
 });

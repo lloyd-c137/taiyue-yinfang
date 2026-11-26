@@ -82,19 +82,8 @@ with sync_playwright() as p:
     ac = b.new_context(viewport={'width': 1440, 'height': 960}, locale='zh-CN'); ap = ac.new_page()
     login(ap, 'admin', 'admin-pass-123')
     time.sleep(1.5); shot(ap, '29-admin-login'); print('   admin page:', ap.inner_text('body')[:120].replace('\n', ' '))
-    for attempt in range(3):
-        ap.get_by_label('验证码').fill(totp((ROOT / '.e2e-admin-totp').read_text().strip()))
-        ap.get_by_role('button', name='确认').click()
-        t0 = time.time()
-        while time.time() - t0 < 20 and ap.get_by_label('验证码').count() and not ap.get_by_role('button', name='再试一次').is_visible():
-            time.sleep(0.5)
-        if not ap.get_by_label('验证码').count():
-            break
-        shot(ap, f'29-admin-mfa-retry{attempt}')
-        if ap.get_by_role('button', name='再试一次').is_visible(): ap.get_by_role('button', name='再试一次').click()
-        time.sleep(31 - time.time() % 30)
     expect(ap.get_by_role('heading', name='今天', exact=True)).to_be_visible(timeout=20000); shot(ap, '30-admin-today')
-    check(True, '管理员二次验证后进入「今天」')
+    check(True, '管理员密码登录后进入「今天」')
     ap.goto(BASE + '/a/print')
     start = ap.get_by_role('button', name='开始打印').first
     for _ in range(60):

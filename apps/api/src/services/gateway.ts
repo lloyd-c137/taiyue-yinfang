@@ -118,7 +118,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
       // A fresh report can confirm the start before the connector's result event arrives.
       // Preserve that stronger telemetry state instead of regressing it to ACKED/UNKNOWN.
       const telemetryState = ['PRINTING','PAUSED','COMPLETED','FAILED'].includes(operation.status) ? operation.status : null;
-      const status = telemetryState ?? (unknown ? 'UNKNOWN' : !ok ? 'FAILED' : operation.kind === 'TRIAL_START' ? 'ACKED' : 'COMPLETED');
+      const status = telemetryState ?? (unknown ? 'UNKNOWN' : !ok ? 'FAILED' : ['TRIAL_START', 'PRINT_START'].includes(operation.kind) ? 'ACKED' : 'COMPLETED');
       const errorCode = ok ? null : typeof p.error === 'string' && /^[A-Z0-9_]{2,80}$/.test(p.error) ? p.error : unknown ? 'DEVICE_RESULT_UNKNOWN' : 'DEVICE_COMMAND_FAILED';
       const timestamp = now();
       await db.batch([
@@ -287,7 +287,7 @@ async function onTelemetry(env: Env, storeId: string, p: { printerId: string; re
   const reportAt = Number.isFinite(parsedReportAt) ? new Date(parsedReportAt).toISOString() : hasReportTimestamp || p.online === false ? null : now();
   await db.prepare('UPDATE printers SET status=?, telemetry_json=?, last_telemetry_at=COALESCE(?,last_telemetry_at), updated_at=? WHERE id=?')
     .bind(status, JSON.stringify(tel), reportAt, now(), pr.id).run();
-  const trial = await one<any>(db, `SELECT id,status,file_name,plate_id FROM printer_native_operations WHERE printer_id=? AND kind='TRIAL_START' AND status IN ('SENT','ACKED','PRINTING','PAUSED','UNKNOWN') ORDER BY created_at DESC LIMIT 1`, pr.id);
+  const trial = await one<any>(db, `SELECT id,status,file_name,plate_id FROM printer_native_operations WHERE printer_id=? AND kind IN ('TRIAL_START','PRINT_START') AND status IN ('SENT','ACKED','PRINTING','PAUSED','UNKNOWN') ORDER BY created_at DESC LIMIT 1`, pr.id);
   if (trial) {
     const state = String(p.gcodeState ?? '').toUpperCase();
     const expectedPlatePath = `Metadata/plate_${trial.plate_id}.gcode`;

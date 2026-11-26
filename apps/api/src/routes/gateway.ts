@@ -62,7 +62,7 @@ export const realtime = new Hono<H>();
 realtime.get('/', async (c) => {
   if (c.req.header('upgrade') !== 'websocket') throw new ApiError(426, 'UPGRADE', 'websocket required');
   const s = await loadSession(c.env, getCookie(c, COOKIE));
-  if (!s || s.mfa_pending) throw new ApiError(401, 'UNAUTHENTICATED', '请先登录');
+  if (!s) throw new ApiError(401, 'UNAUTHENTICATED', '请先登录');
   const req = new Request('https://hub/ws/browser', { headers: { upgrade: 'websocket', 'x-user-id': s.user_id, 'x-user-role': s.role, 'x-store-id': s.store_id } });
   return hubStub(c.env, s.store_id).fetch(req);
 });

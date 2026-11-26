@@ -190,24 +190,25 @@ export function ConfirmMake() {
   const me = useMe();
   const nav = useNavigate();
   const qc = useQueryClient();
+  const [fulfillmentType, setFulfillmentType] = useState<'PRINT' | 'STOCK'>('PRINT');
   const models = useModels();
   const m = models.data?.items.find((x) => x.id === d.handleId);
   const designs = useQuery({ queryKey: ['designs', me.id], queryFn: () => api<{ items: { id: string; name: string; design: SealDesign }[] }>('/designs'), enabled: !!d.designId });
   const design = designs.data?.items.find((x) => x.id === d.designId)?.design;
   const style = SEAL_STYLES.find((s) => s.id === design?.style);
   const quote = useQuery({
-    queryKey: ['quote', d.handleId, d.designId ?? null, d.qty],
-    queryFn: () => api<{ total: number; handlePoints: number; basePoints: number; available: number; after: number; enough: boolean }>('/quotes', { body: { handleModelId: d.handleId, baseDesignId: d.designId ?? null, quantity: d.qty }, idem: false }),
+    queryKey: ['quote', d.handleId, d.designId ?? null, d.qty, fulfillmentType],
+    queryFn: () => api<{ total: number; standardTotal: number; extraPoints: number; handlePoints: number; basePoints: number; available: number; after: number; enough: boolean; readyStampRedeemEnabled: boolean; readyStampExtraPoints: number }>('/quotes', { body: { handleModelId: d.handleId, baseDesignId: d.designId ?? null, quantity: d.qty, fulfillmentType }, idem: false }),
     enabled: !!d.handleId && (d.wantBase === false || !!d.designId),
   });
-  const [err, setErr] = useState<string | null>(null), [done, setDone] = useState<{ id: string; status: string; before: number; total: number } | null>(null), [why, setWhy] = useState(false);
+  const [err, setErr] = useState<string | null>(null), [done, setDone] = useState<{ id: string; status: string; before: number; total: number; fulfillmentType: 'PRINT' | 'STOCK' } | null>(null), [why, setWhy] = useState(false);
   useEffect(() => { if (done) return; if (!d.handleId) nav('/s/make', { replace: true }); else if (d.wantBase && !d.designId) nav('/s/make/style', { replace: true }); }, [d, nav, done]);
   const submit = useMutation({
-    mutationFn: () => api<{ id: string; status: string; total: number }>('/tasks', { body: { handleModelId: d.handleId, handleColor: d.handleColor, baseDesignId: d.designId ?? null, baseColor: d.designId ? d.baseColor : null, quantity: d.qty, expectedTotal: quote.data!.total } }),
+    mutationFn: () => api<{ id: string; status: string; total: number; fulfillmentType: 'PRINT' | 'STOCK' }>('/tasks', { body: { handleModelId: d.handleId, handleColor: d.handleColor, baseDesignId: d.designId ?? null, baseColor: d.designId ? d.baseColor : null, quantity: d.qty, fulfillmentType, expectedTotal: quote.data!.total } }),
     onSuccess: (r) => { setDone({ ...r, before: quote.data!.available, total: r.total }); qc.invalidateQueries({ queryKey: ['me'] }); qc.invalidateQueries({ queryKey: ['tasks'] }); },
     onError: (e: any) => { setErr(e.message); quote.refetch(); },
   });
-  if (done) return <Celebrate id={done.id} wait={done.status === 'PENDING_REVIEW'} before={done.before} total={done.total} onGo={() => { nav(`/s/tasks/${done.id}`); setTimeout(reset, 0); }} />;
+  if (done) return <Celebrate id={done.id} wait={done.status === 'PENDING_REVIEW'} direct={done.fulfillmentType === 'STOCK'} before={done.before} total={done.total} onGo={() => { nav(`/s/tasks/${done.id}`); setTimeout(reset, 0); }} />;
   const q = quote.data;
   return (
     <div className="ty phone">
@@ -222,7 +223,14 @@ export function ConfirmMake() {
         <Swatches label="把手颜色" value={d.handleColor} onChange={(v) => set({ handleColor: v })} ids={['orange', 'white', 'green', 'blue', 'red', 'black']} />
         {design && <Swatches label="底座颜色" value={d.baseColor} onChange={(v) => set({ baseColor: v })} ids={['red', 'black', 'white', 'green']} />}
         <Stepper label="要几套" value={d.qty} onChange={(v) => set({ qty: v })} max={4} />
-        <div className="row big"><Icon n="gift" c="#6E6E6E" />做好后到<b>前台取件柜</b>拿</div>
+        {design && q?.readyStampRedeemEnabled && <div className="col" style={{ gap: 8 }}>
+          <span className="lbl">领取方式</span>
+          <div className="grid2">
+            <button type="button" className={`choice${fulfillmentType === 'PRINT' ? ' on' : ''}`} aria-pressed={fulfillmentType === 'PRINT'} onClick={() => setFulfillmentType('PRINT')}>排队制作</button>
+            <button type="button" className={`choice${fulfillmentType === 'STOCK' ? ' on' : ''}`} aria-pressed={fulfillmentType === 'STOCK'} onClick={() => setFulfillmentType('STOCK')}>直接兑换印章（每件 +{q.readyStampExtraPoints} 分）</button>
+          </div>
+        </div>}
+        <div className="row big"><Icon n="gift" c="#6E6E6E" />{fulfillmentType === 'STOCK' ? <>可以到<b>前台取件柜</b>领取</> : <>做好后到<b>前台取件柜</b>拿</>}</div>
       </main>
       <div className="foot">
         {q && (
@@ -232,14 +240,15 @@ export function ConfirmMake() {
           </div>
         )}
         <button className="btn btn-g" style={{ width: '100%' }} disabled={!q || !q.enough || submit.isPending} onClick={() => submit.mutate()}>
-          {!q ? '正在算分…' : !q.enough ? `还差 ${q.total - q.available} 分` : submit.isPending ? '正在提交…' : `用 ${q.total} 分打印`}
+          {!q ? '正在算分…' : !q.enough ? `还差 ${q.total - q.available} 分` : submit.isPending ? '正在提交…' : fulfillmentType === 'STOCK' ? `用 ${q.total} 分直接兑换` : `用 ${q.total} 分打印`}
         </button>
-        <p className="note" style={{ textAlign: 'center', marginTop: 8, fontSize: 14 }}>开始打印时才扣分，之前随时可以取消</p>
+        <p className="note" style={{ textAlign: 'center', marginTop: 8, fontSize: 14 }}>{fulfillmentType === 'STOCK' ? '提交后立即扣分并生成取件码' : '开始打印时才扣分，之前随时可以取消'}</p>
       </div>
       {why && q && <Feedback ok title="积分怎么算" button="知道了" onClose={() => setWhy(false)}>
         <div className="col" style={{ gap: 6, fontWeight: 800 }}>
           <div className="spread"><span>{m?.title}把手</span><span>{q.handlePoints} 分</span></div>
           {q.basePoints > 0 && <div className="spread"><span>印章底座</span><span>{q.basePoints} 分</span></div>}
+          {q.extraPoints > 0 && <div className="spread"><span>直接兑换附加积分</span><span>{q.extraPoints} 分</span></div>}
           <div className="spread"><span>× {d.qty} 套</span><span>共 {q.total} 分</span></div>
         </div></Feedback>}
       {err && <Feedback ok={false} title="没提交成功" sub={err} button="知道了" onClose={() => setErr(null)} />}
@@ -247,7 +256,7 @@ export function ConfirmMake() {
   );
 }
 
-function Celebrate({ id, wait, before, total, onGo }: { id: string; wait: boolean; before: number; total: number; onGo: () => void }) {
+function Celebrate({ id, wait, direct, before, total, onGo }: { id: string; wait: boolean; direct: boolean; before: number; total: number; onGo: () => void }) {
   const [after, setAfter] = useState(before);
   useEffect(() => { const t = setTimeout(() => setAfter(before - total), 700); return () => clearTimeout(t); }, [before, total]);
   const v = useCountUp(after);
@@ -261,13 +270,13 @@ function Celebrate({ id, wait, before, total, onGo }: { id: string; wait: boolea
         <h1 className="a-fade" style={{ fontSize: 30, fontWeight: 900, color: '#2B6E1C' }}>提交成功！</h1>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0,1fr))', gap: 10, width: '100%' }}>
           <div className="card a-fade col" style={{ padding: 14, alignItems: 'center', gap: 4, animationDelay: '.15s', borderColor: '#B5DDF6' }}>
-            <span className="lbl" style={{ color: '#0B66A0' }}>{wait ? '接下来' : '排队'}</span><b style={{ fontSize: 22, fontWeight: 900 }}>{wait ? '等老师同意' : ahead ? `前面 ${ahead} 个` : '马上轮到你'}</b></div>
+            <span className="lbl" style={{ color: '#0B66A0' }}>{wait ? '接下来' : direct ? '领取' : '排队'}</span><b style={{ fontSize: 22, fontWeight: 900 }}>{wait ? '等老师同意' : direct ? '可以领取' : ahead ? `前面 ${ahead} 个` : '马上轮到你'}</b></div>
           <div className="card a-fade col" style={{ padding: 14, alignItems: 'center', gap: 4, animationDelay: '.3s', borderColor: '#F3D98C' }}>
             <span className="lbl" style={{ color: '#8A5D00' }}>还能用</span><b style={{ fontSize: 22, fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>{v} 分</b></div>
         </div>
-        <p className="note a-fade" style={{ animationDelay: '.45s', textAlign: 'center' }}>{total} 分先预留着，开始打印时才扣</p>
+        <p className="note a-fade" style={{ animationDelay: '.45s', textAlign: 'center' }}>{direct ? `${total} 分已扣，取件码已生成` : `${total} 分先预留着，开始打印时才扣`}</p>
       </main>
-      <div className="foot"><button className="btn btn-b a-fade" style={{ width: '100%', animationDelay: '.6s' }} onClick={onGo}>看进度</button></div>
+      <div className="foot"><button className="btn btn-b a-fade" style={{ width: '100%', animationDelay: '.6s' }} onClick={onGo}>{direct ? '查看取件码' : '看进度'}</button></div>
     </div>
   );
 }

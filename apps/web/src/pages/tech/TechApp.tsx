@@ -3,8 +3,6 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { sha256 } from '@noble/hashes/sha2.js';
 import type { TFunction } from 'i18next';
-import { LanguageSwitcher } from '../../components/LanguageSwitcher';
-import { syncLocaleForAccount } from '../../i18n';
 import i18n from '../../i18n';
 
 const apiRoot = '/api/v1/tech';
@@ -99,7 +97,7 @@ export function TechApp() {
   const navigate = useNavigate();
 
   const refreshSession = useCallback(async () => {
-    try { const res = await request<{ user: any }>('/auth/me'); setUser(res.user); if (res.user) await syncLocaleForAccount(res.user.preferredLocale, 'tech'); }
+    try { const res = await request<{ user: any }>('/auth/me'); setUser(res.user); }
     catch { setUser(null); }
     finally { setAuthLoading(false); }
   }, []);
@@ -135,7 +133,7 @@ export function TechApp() {
 
   async function submitLogin(e: FormEvent) {
     e.preventDefault(); setLoginBusy(true); setAuthError('');
-    try { const result = await request<{ user: any }>('/auth/login', { method: 'POST', body: JSON.stringify({ login, password }) }); setUser(result.user); await syncLocaleForAccount(result.user.preferredLocale, 'tech'); setPassword(''); }
+    try { const result = await request<{ user: any }>('/auth/login', { method: 'POST', body: JSON.stringify({ login, password }) }); setUser(result.user); setPassword(''); }
     catch (error) { setAuthError(error instanceof Error ? error.message : t('signIn')); }
     finally { setLoginBusy(false); }
   }
@@ -145,7 +143,6 @@ export function TechApp() {
   if (authLoading) return <div className="tech-root tc-auth-wait">{t('technicalConsole')}…</div>;
   if (!user) return <div className="tech-root tc-login-wrap"><form className="tc-login" onSubmit={submitLogin}>
     <div className="tc-brand-mark"><TechLogo /><b>TAIYUE CONSOLE</b></div>
-    <div style={{ display: 'flex', justifyContent: 'flex-end' }}><LanguageSwitcher /></div>
     <div className="tc-login-copy"><h1>{t('signIn')}</h1><p>{t('technicalConsole')}</p></div>
     <label>{t('username')}<input autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} required autoFocus /></label>
     <label>{t('password')}<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
@@ -179,11 +176,11 @@ export function TechApp() {
         ]} />
         </>}
       </nav>
-      <div className="tc-sidebar-bottom"><div className="tc-env-row"><span className="tc-green-dot" />{runtimeEnv}</div><div className="tc-privacy"><Icon name="lock" size={14} /> {t('readOnly')}</div><button className="tc-sidebar-toggle" type="button" aria-label={sidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')} aria-pressed={!sidebarCollapsed} title={sidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')} onClick={() => setSidebarCollapsed((value) => !value)}><Icon name="chevron" size={18} /></button></div>
+      <div className="tc-sidebar-bottom"><div className="tc-env-row"><span className="tc-green-dot" />{runtimeEnv}</div><div className="tc-privacy"><Icon name="lock" size={14} /> {location.pathname === '/tech/settings' ? t('auditedSettings') : t('readOnly')}</div><button className="tc-sidebar-toggle" type="button" aria-label={sidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')} aria-pressed={!sidebarCollapsed} title={sidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')} onClick={() => setSidebarCollapsed((value) => !value)}><Icon name="chevron" size={18} /></button></div>
     </aside>
-    <div className="tc-main"><header className="tc-topbar"><button className="tc-mobile-menu" aria-label={t('openNavigation')} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><Icon name="menu" /></button><div className="tc-console-heading"><b>Taiyue Console</b><span>{t('consoleSubtitle')}</span></div><div className="tc-topbar-right"><LanguageSwitcher account="tech" /><button className="tc-notifications" type="button" disabled aria-label={t('notificationsUnavailable')} title={t('notificationsUnavailable')}><Icon name="bell" size={20} /></button><div className="tc-user-wrap"><button className="tc-user-button" onClick={() => setMenuOpen(!menuOpen)} aria-expanded={menuOpen}><span className="tc-avatar">T</span><b>TECH_OWNER</b><Icon name="chevron" size={14} /></button>{menuOpen && <div className="tc-user-menu"><div className="tc-menu-user">{user.displayName || user.login}<small>{t('owner')}</small></div><button onClick={() => void logout()}>{t('signOut')}</button></div>}</div></div></header>
+    <div className="tc-main"><header className="tc-topbar"><button className="tc-mobile-menu" aria-label={t('openNavigation')} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><Icon name="menu" /></button><div className="tc-console-heading"><b>Taiyue Console</b><span>{t('consoleSubtitle')}</span></div><div className="tc-topbar-right"><button className="tc-notifications" type="button" disabled aria-label={t('notificationsUnavailable')} title={t('notificationsUnavailable')}><Icon name="bell" size={20} /></button><div className="tc-user-wrap"><button className="tc-user-button" onClick={() => setMenuOpen(!menuOpen)} aria-expanded={menuOpen}><span className="tc-avatar">T</span><b>TECH_OWNER</b><Icon name="chevron" size={14} /></button>{menuOpen && <div className="tc-user-menu"><div className="tc-menu-user">{user.displayName || user.login}<small>{t('owner')}</small></div><button onClick={() => void logout()}>{t('signOut')}</button></div>}</div></div></header>
       {navOpen && <button className="tc-mobile-scrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
-      <main className="tc-content">{location.pathname.startsWith('/tech/data') ? <DataExplorer /> : location.pathname === '/tech/observability' ? <Observability /> : location.pathname === '/tech/devices/new' ? <AddPrinter /> : location.pathname.startsWith('/tech/devices/') ? <DeviceDetail /> : location.pathname === '/tech/devices' ? <DevicesPage /> : location.pathname === '/tech' || location.pathname === '/tech/' ? <Overview /> : <NotConfigured title={location.pathname.split('/').pop()?.replace(/^[a-z]/, (x) => x.toUpperCase()) || 'Page'} />}</main>
+      <main className="tc-content">{location.pathname.startsWith('/tech/data') ? <DataExplorer /> : location.pathname === '/tech/observability' ? <Observability /> : location.pathname === '/tech/devices/new' ? <AddPrinter /> : location.pathname.startsWith('/tech/devices/') ? <DeviceDetail /> : location.pathname === '/tech/devices' ? <DevicesPage /> : location.pathname === '/tech/settings' ? <RedemptionSettings /> : location.pathname === '/tech' || location.pathname === '/tech/' ? <Overview /> : <NotConfigured title={location.pathname.split('/').pop()?.replace(/^[a-z]/, (x) => x.toUpperCase()) || 'Page'} />}</main>
     </div>
   </div>
   {searchOpen && <div className="tc-search-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setSearchOpen(false); }}><div className="tc-command-menu"><div className="tc-command-input"><Icon name="search" /><input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search devices, data, jobs…" onKeyDown={(e) => { if (e.key === 'Enter' && search.trim()) { setSearchOpen(false); navigate(`/tech/data?q=${encodeURIComponent(search.trim())}`); } }} /><kbd>ESC</kbd></div><div className="tc-command-label">QUICK NAVIGATION</div><button onClick={() => { navigate('/tech'); setSearchOpen(false); }}><Icon name="grid" />Overview<span>↵</span></button><button onClick={() => { navigate('/tech/devices'); setSearchOpen(false); }}><Icon name="layers" />Devices<span>↵</span></button><button onClick={() => { navigate('/tech/data'); setSearchOpen(false); }}><Icon name="db" />Data Explorer<span>↵</span></button></div></div>}</div>;
@@ -503,10 +500,48 @@ function PrinterFiles({ deviceId, live, telemetry, tx }: { deviceId: string; liv
   const [files, setFiles] = useState<any[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [uploadSuccess, setUploadSuccess] = useState(false);
   const [uploadPercent, setUploadPercent] = useState<number | null>(null), [operation, setOperation] = useState<any>(null);
   const [selected, setSelected] = useState<any>(null), [plateId, setPlateId] = useState<number | null>(null), [preflight, setPreflight] = useState<any>(null);
+  const [sliceProfiles, setSliceProfiles] = useState<any[]>([]), [nozzleId, setNozzleId] = useState(''), [filamentId, setFilamentId] = useState('');
+  const [sourceFile, setSourceFile] = useState<File | null>(null), [slicedFile, setSlicedFile] = useState<File | null>(null), [sliceMetadata, setSliceMetadata] = useState<any>(null), [sliceBusy, setSliceBusy] = useState(false), [sliceError, setSliceError] = useState('');
   const [mapping, setMapping] = useState<number[]>([]), [bedCleared, setBedCleared] = useState(false), [onsiteSupervised, setOnsiteSupervised] = useState(false), [testFileConfirmed, setTestFileConfirmed] = useState(false), [reason, setReason] = useState('');
+  const [trialCompletionObserved, setTrialCompletionObserved] = useState(false), [acceptanceBusy, setAcceptanceBusy] = useState(false);
   const [nativeOperation, setNativeOperation] = useState<any>(null);
   const operationLock = useRef(false);
   const maxUpload = 90 * 1024 * 1024;
+
+  useEffect(() => {
+    let active = true;
+    void fetch('http://localhost:8788/slicer/profiles', { headers: { 'x-taiyue-bootstrap': '1' }, cache: 'no-store', signal: AbortSignal.timeout(2500) })
+      .then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error(result.code ?? 'LOCAL_SLICER_UNAVAILABLE'); if (active) setSliceProfiles(result.profiles ?? []); })
+      .catch(() => { if (active) setSliceProfiles([]); });
+    return () => { active = false; };
+  }, []);
+
+  async function inspectLocalFile(file: File) {
+    const response = await fetch(`${apiRoot}/devices/${encodeURIComponent(deviceId)}/files/inspect`, { method: 'POST', credentials: 'same-origin', headers: { 'x-requested-with': 'taiyue', 'x-file-name': encodeURIComponent(file.name), 'content-type': 'application/octet-stream' }, body: file });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.code ?? '3MF_PARSE_FAILED');
+    setSliceMetadata(result.metadata);
+    setPlateId(result.metadata?.plates?.[0]?.id ?? null);
+    setSelected({ name: file.name, size: file.size, type: 'local', printMetadata: result.metadata });
+  }
+
+  async function sliceSourceModel() {
+    if (!sourceFile || !nozzleId || !filamentId || sliceBusy) return;
+    setSliceBusy(true); setSliceError(''); setSlicedFile(null); setSliceMetadata(null);
+    try {
+      const response = await fetch('http://localhost:8788/slice', { method: 'POST', headers: { 'x-taiyue-bootstrap': '1', 'x-source-name': encodeURIComponent(sourceFile.name), 'x-nozzle': nozzleId, 'x-filament': filamentId }, body: sourceFile, cache: 'no-store', signal: AbortSignal.timeout(10 * 60_000) });
+      if (!response.ok) { const result = await response.json().catch(() => ({})); throw new Error(result.code ?? 'SLICING_FAILED'); }
+      const filename = decodeURIComponent(response.headers.get('x-sliced-file-name') ?? `${sourceFile.name.replace(/\.(?:stl|3mf)$/i, '')}.gcode.3mf`);
+      const output = new File([await response.blob()], filename, { type: 'application/vnd.ms-package.3dmanufacturing-3dmodel+zip' });
+      const inspected = await fetch(`${apiRoot}/devices/${encodeURIComponent(deviceId)}/files/inspect`, { method: 'POST', credentials: 'same-origin', headers: { 'x-requested-with': 'taiyue', 'x-file-name': encodeURIComponent(output.name), 'content-type': 'application/octet-stream' }, body: output });
+      const result = await inspected.json();
+      if (!inspected.ok) throw new Error(result.code ?? '3MF_PARSE_FAILED');
+      if (result.metadata?.kind !== 'SLICED' || result.metadata?.printable !== true) throw new Error('SLICED_OUTPUT_INVALID');
+      setSlicedFile(output); setSliceMetadata(result.metadata); setPlateId(result.metadata.plates?.[0]?.id ?? null);
+      setSelected({ name: output.name, size: output.size, type: 'local', printMetadata: result.metadata });
+    } catch (error) { setSliceError(error instanceof Error ? error.message : 'SLICING_FAILED'); }
+    finally { setSliceBusy(false); }
+  }
 
   async function watchOperation(id: string) {
     setOperation({ id, status: 'QUEUED', progress_bytes: 0, progress_total: 0 });
@@ -552,8 +587,6 @@ function PrinterFiles({ deviceId, live, telemetry, tx }: { deviceId: string; liv
       if (result.status === 'UNKNOWN') throw new Error('P2S_FILE_RESULT_UNKNOWN');
       if (result.status !== 'DONE') throw new Error(result.error_code || 'P2S_FTPS_ERROR');
       setError(''); setUploadSuccess(true);
-      const listing = await request<any>(`/devices/${encodeURIComponent(deviceId)}/files/list`, { method: 'POST', body: '{}' });
-      const listed = await watchOperation(listing.id); if (listed.status === 'DONE') setFiles(listed.result?.files ?? []);
     } catch (e) { setError(e instanceof Error ? e.message === 'P2S_FILE_RESULT_UNKNOWN' ? tx('fileResultUnknown') : tx('fileOperationFailed', { code: e.message }) : tx('fileOperationFailed', { code: 'P2S_FTPS_ERROR' })); }
     finally { operationLock.current = false; setBusy(false); setUploadPercent(null); }
   }
@@ -586,15 +619,61 @@ function PrinterFiles({ deviceId, live, telemetry, tx }: { deviceId: string; liv
     finally { setBusy(false); }
   }
 
-  useEffect(() => { void refreshFiles(); }, [deviceId, live]);
+  async function startProductionPrint() {
+    if (!selected || !preflight?.canStartProduction || !bedCleared || !testFileConfirmed || reason.trim().length < 8) return;
+    setBusy(true); setError('');
+    try {
+      const started = await request<any>(`/devices/${encodeURIComponent(deviceId)}/print-start`, { method: 'POST', body: JSON.stringify({ fileName: selected.name, plateId, amsMapping: mapping, bedCleared, reason }), headers: { 'idempotency-key': crypto.randomUUID() } });
+      const deadline = Date.now() + 90_000;
+      while (Date.now() < deadline) {
+        const current = await request<any>(`/devices/${encodeURIComponent(deviceId)}/native-operations`);
+        const found = current.items?.find((item: any) => item.id === started.id); setNativeOperation(found ?? { id: started.id, status: 'QUEUED' });
+        if (['PRINTING','PAUSED','COMPLETED','FAILED','UNKNOWN'].includes(found?.status)) break;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    } catch (e) { setError(tx('fileOperationFailed', { code: e instanceof Error ? e.message : 'PRINT_START_FAILED' })); }
+    finally { setBusy(false); }
+  }
+
+  async function acceptSupervisedTrial() {
+    if (!nativeOperation?.id || nativeOperation.status !== 'COMPLETED' || !trialCompletionObserved || reason.trim().length < 8 || acceptanceBusy) return;
+    setAcceptanceBusy(true); setError('');
+    try {
+      await request<any>(`/devices/${encodeURIComponent(deviceId)}/trial-acceptance`, { method: 'POST', body: JSON.stringify({ operationId: nativeOperation.id, observedOnsite: true, reason }), headers: { 'idempotency-key': crypto.randomUUID() } });
+      setTrialCompletionObserved(false);
+      if (selected) await inspectForPrint(selected, plateId ?? undefined, mapping);
+    } catch (e) { setError(tx('fileOperationFailed', { code: e instanceof Error ? e.message : 'TRIAL_ACCEPTANCE_FAILED' })); }
+    finally { setAcceptanceBusy(false); }
+  }
+
   const printerPercent = operation?.progress_total > 0 ? Math.min(100, Math.floor(operation.progress_bytes / operation.progress_total * 100)) : null;
   const sizeLabel = (size: number | null) => size == null ? '—' : `${new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }).format(size / 1024 / 1024)} MiB`;
   const selectedPlate = preflight?.metadata?.plates?.find((plate: any) => plate.id === plateId);
+  const localPlate = sliceMetadata?.plates?.find((plate: any) => plate.id === plateId);
+  const activeSliceProfile = sliceProfiles.find((profile) => profile.id === nozzleId);
   const availableSlots = [...(telemetry?.ams?.trays ?? []).filter((tray: any) => tray.loaded), ...(telemetry?.externalSpool?.loaded ? [{ ...telemetry.externalSpool, globalSlot: 254, material: telemetry.externalSpool.material ?? telemetry.externalSpool.tray_type }] : [])];
 
-  return <Panel title={tx('printerFiles')} subtitle={tx('printerFilesHelp')} className="tc-console-panel tc-printer-files" right={<div className="tc-title-actions"><button className="tc-button" onClick={() => void refreshFiles()} disabled={!live || busy}>{tx('refreshFiles')}</button><label className={cls('tc-button primary', (!live || busy) && 'is-disabled')}>{busy ? tx('uploadingToPrinter') : tx('uploadFile')}<input type="file" accept=".gcode.3mf,.3mf,.stl" disabled={!live || busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void uploadFile(file); }} /></label></div>}>
+  return <Panel title={tx('printerFiles')} subtitle={tx('printerFilesHelp')} className="tc-console-panel tc-printer-files" right={<div className="tc-title-actions"><button className="tc-button" onClick={() => void refreshFiles()} disabled={!live || busy}>{tx('refreshFiles')}</button><label className="tc-button primary">{tx('selectModel')}<input type="file" accept=".gcode.3mf,.3mf,.stl" disabled={sliceBusy || busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; setSourceFile(file ?? null); setSlicedFile(null); setSliceMetadata(null); setSelected(null); setSliceError(''); if (file?.name.toLowerCase().endsWith('.gcode.3mf')) { setSlicedFile(file); void inspectLocalFile(file).catch((error) => setSliceError(error instanceof Error ? error.message : '3MF_PARSE_FAILED')); } }} /></label></div>}>
     <p className="tc-control-hint">{tx('uploadSlicedOnly')}</p>
     {!live && <p className="tc-control-hint">{tx('deviceOffline')}</p>}
+    {sourceFile && !sourceFile.name.toLowerCase().endsWith('.gcode.3mf') && <section className="tc-model-slicer">
+      <h3>{tx('sliceModel')}: {sourceFile.name} <small>{sizeLabel(sourceFile.size)}</small></h3>
+      {sliceProfiles.length > 0 ? <div className="tc-model-slicer-options">
+        <label>{tx('nozzleSize')}<select value={nozzleId} onChange={(event) => { setNozzleId(event.target.value); setFilamentId(''); }}><option value="">{tx('selectNozzle')}</option>{sliceProfiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.label}</option>)}</select></label>
+        <label>{tx('filament')}<select value={filamentId} onChange={(event) => setFilamentId(event.target.value)} disabled={!activeSliceProfile}><option value="">{tx('selectFilament')}</option>{activeSliceProfile?.filaments.map((filament: any) => <option key={filament.id} value={filament.id}>{filament.label}</option>)}</select></label>
+        <button className="tc-button primary" disabled={sliceBusy || !nozzleId || !filamentId || sourceFile.size > maxUpload} onClick={() => void sliceSourceModel()}>{sliceBusy ? tx('slicingModel') : tx('sliceModel')}</button>
+      </div> : <p className="tc-control-hint">{tx('localSlicerUnavailable')}</p>}
+      {sliceError && <div className="tc-error-line" role="alert">{sliceError}</div>}
+    </section>}
+    {slicedFile && sliceMetadata?.kind === 'SLICED' && <section className="tc-model-slicer tc-model-slice-result">
+      <h3>{tx('sliceReady')}: {slicedFile.name}</h3>
+      {localPlate?.previewDataUrl && <img className="tc-trial-preview" src={localPlate.previewDataUrl} alt={localPlate.name} />}
+      <label>{tx('plate')} <select value={plateId ?? ''} onChange={(event) => setPlateId(Number(event.target.value))}>{sliceMetadata.plates.map((plate: any) => <option key={plate.id} value={plate.id}>{plate.name}</option>)}</select></label>
+      <p>{tx('estimatedTime')}: {localPlate?.estimatedSeconds ?? '—'} s · {tx('estimatedMaterial')}: {localPlate?.filaments?.reduce((sum: number, item: any) => sum + (item.usedGrams ?? 0), 0) || '—'} g · {tx('projectMaterials')}: {sliceMetadata.projectFilamentCount}</p>
+      {!!localPlate?.warnings?.length && <div className="tc-error-line">{localPlate.warnings.join(' · ')}</div>}
+      <p className="tc-control-hint">{tx('sliceDoesNotSendToPrinter')}</p>
+      <button className="tc-button primary" disabled={!live || busy || uploadSuccess} onClick={() => void uploadFile(slicedFile)}>{tx('sendSlicedToPrinter')}</button>
+    </section>}
     {uploadPercent != null && <div className="tc-file-transfer-status"><span>{tx('uploadPercent', { percent: uploadPercent, printerPercent: printerPercent ?? 0 })}</span><div className="tc-progress-track"><i style={{ width: `${uploadPercent}%` }} /></div></div>}
     {busy && operation?.kind === 'UPLOAD' && operation.progress_total > 0 && <div className="tc-file-transfer-status"><span>{tx('uploadingToPrinter')}</span><div className="tc-progress-track"><i style={{ width: `${printerPercent ?? 0}%` }} /></div></div>}
     {uploadSuccess && <div className="tc-success-line">{tx('fileUploadComplete')}</div>}
@@ -607,12 +686,16 @@ function PrinterFiles({ deviceId, live, telemetry, tx }: { deviceId: string; liv
       <p>{tx('estimatedTime')}: {preflight.estimatedSeconds ?? '—'} s · {tx('estimatedMaterial')}: {preflight.estimatedGrams || '—'} g · {tx('printerState')}: {telemetry?.deviceState ?? tx('unknown')} · {tx('nozzleSize')}: {telemetry?.nozzleDiameter ?? '—'} mm</p>
       <div className="tc-trial-mapping">{selectedPlate?.filaments?.filter((f: any) => f.used).map((filament: any) => <label key={filament.id}>{tx('filamentMapping', { id: filament.id + 1, type: filament.type ?? tx('unknown') })}<select value={mapping[filament.id] ?? -1} onChange={(event) => { const next = [...mapping]; next[filament.id] = Number(event.target.value); setMapping(next); void inspectForPrint(selected, plateId ?? undefined, next); }}><option value={-1}>{tx('unmapped')}</option>{availableSlots.map((slot: any) => <option key={slot.globalSlot ?? slot.slot} value={slot.globalSlot ?? slot.slot}>{slot.globalSlot === 254 ? tx('externalSpool') : `${tx('amsUnit', { id: slot.amsId ?? 0 })} · ${Number(slot.globalSlot ?? slot.slot) % 4 + 1}`} · {slot.material ?? tx('unknown')} · {slot.color ?? '—'}</option>)}</select></label>)}</div>
       {preflight.checks.map((check: any) => <div className="tc-diagnostic-row" key={check.id}><span>{tx(`printCheck_${check.id}` as any)}</span><Badge tone={check.ok ? 'green' : 'red'}>{check.ok ? tx('checkPass') : check.code}</Badge></div>)}
-      <label className="tc-trial-confirm"><input type="checkbox" checked={testFileConfirmed} onChange={(event) => setTestFileConfirmed(event.target.checked)} />{tx('confirmSafeTestFile')}</label>
+      <label className="tc-trial-confirm"><input type="checkbox" checked={testFileConfirmed} onChange={(event) => setTestFileConfirmed(event.target.checked)} />{tx(preflight.productionPrintReady ? 'confirmProductionFile' : 'confirmSafeTestFile')}</label>
       <label className="tc-trial-confirm"><input type="checkbox" checked={bedCleared} onChange={(event) => setBedCleared(event.target.checked)} />{tx('confirmBedCleared')}</label>
-      <label className="tc-trial-confirm"><input type="checkbox" checked={onsiteSupervised} onChange={(event) => setOnsiteSupervised(event.target.checked)} />{tx('confirmOnsiteSupervision')}</label>
+      {!preflight.productionPrintReady && <label className="tc-trial-confirm"><input type="checkbox" checked={onsiteSupervised} onChange={(event) => setOnsiteSupervised(event.target.checked)} />{tx('confirmOnsiteSupervision')}</label>}
       <label>{tx('operationReason')}<textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={300} /></label>
-      <button className="tc-button primary" disabled={busy || !preflight.canStartTrial || !bedCleared || !onsiteSupervised || !testFileConfirmed || reason.trim().length < 8} onClick={() => void startSupervisedTrial()}>{tx('startSupervisedTrial')}</button>
+      {!(nativeOperation?.kind === 'TRIAL_START' && nativeOperation.status === 'COMPLETED' && !preflight.productionPrintReady) && <button className="tc-button primary" disabled={busy || (preflight.productionPrintReady ? !preflight.canStartProduction : !preflight.canStartTrial) || !bedCleared || !testFileConfirmed || (!preflight.productionPrintReady && !onsiteSupervised) || reason.trim().length < 8} onClick={() => void (preflight.productionPrintReady ? startProductionPrint() : startSupervisedTrial())}>{tx(preflight.productionPrintReady ? 'startPrint' : 'startSupervisedTrial')}</button>}
       {nativeOperation && <div className="tc-command-feedback"><b>{tx('nativeOperationStatus', { status: nativeOperation.status })}</b>{nativeOperation.error_code && <small>{nativeOperation.error_code}</small>}</div>}
+      {nativeOperation?.kind === 'TRIAL_START' && nativeOperation.status === 'COMPLETED' && !preflight.productionPrintReady && <div className="tc-trial-acceptance">
+        <label className="tc-trial-confirm"><input type="checkbox" checked={trialCompletionObserved} onChange={(event) => setTrialCompletionObserved(event.target.checked)} />{tx('confirmTrialCompletionObserved')}</label>
+        <button className="tc-button" disabled={acceptanceBusy || !trialCompletionObserved || reason.trim().length < 8} onClick={() => void acceptSupervisedTrial()}>{acceptanceBusy ? tx('savingTrialAcceptance') : tx('acceptTrialForProduction')}</button>
+      </div>}
     </section>}
     <small className="tc-control-hint">{tx('fileFeatureUnavailable')}</small>
   </Panel>;
@@ -741,5 +824,38 @@ function AuditTrail() {
   const [items, setItems] = useState<any[]>([]), [error, setError] = useState('');
   useEffect(() => { request<any>('/data/audit_logs?perPage=5').then((x) => setItems(x.rows ?? [])).catch((e) => setError(e.message)); }, []);
   return <div className="tc-audit-list">{items.length ? items.map((x) => <div key={x.id}><span className="tc-audit-dot" /><div><b>{x.action}</b><small>{x.entity_type}{x.entity_id ? ` · ${x.entity_id}` : ''}</small></div><span>{compactDate(x.created_at)}</span></div>) : <div className="tc-empty-small">{error || 'No audit records available.'}</div>}</div>;
+}
+function RedemptionSettings() {
+  const { t } = useTranslation('tech');
+  const [settings, setSettings] = useState<{ enabled: boolean; extraPoints: number } | null>(null);
+  const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false), [error, setError] = useState(''), [saved, setSaved] = useState(false);
+  useEffect(() => { let active = true; request<{ enabled: boolean; extraPoints: number }>('/settings/redemption').then((value) => { if (active) setSettings(value); }).catch((e) => { if (active) setError(e.message); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, []);
+  async function save() {
+    if (!settings || (settings.enabled && settings.extraPoints < 1)) return;
+    setSaving(true); setError(''); setSaved(false);
+    try { setSettings(await request('/settings/redemption', { method: 'PUT', body: JSON.stringify(settings) })); setSaved(true); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setSaving(false); }
+  }
+  return <>
+    <PageTitle title={t('redemptionSettingsTitle')} subtitle={t('redemptionSettingsSubtitle')} />
+    {error && <div className="tc-inline-alert" role="alert">{error}</div>}
+    <Panel title={t('readyStampTitle')} subtitle={t('readyStampSubtitle')}>
+      <div style={{ padding: 16, display: 'grid', gap: 18, maxWidth: 680 }}>
+        {loading || !settings ? <div className="tc-loading">{t('loading')}</div> : <>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}>
+            <input type="checkbox" checked={settings.enabled} onChange={(e) => setSettings({ ...settings, enabled: e.target.checked })} />
+            <span><b>{t('readyStampEnabled')}</b><small style={{ display: 'block', color: 'var(--tc-muted)', marginTop: 4 }}>{t('readyStampToggleHelp')}</small></span>
+          </label>
+          <label style={{ display: 'grid', gap: 6, maxWidth: 320 }}>
+            <span>{t('readyStampExtraPoints')}</span>
+            <span className="row" style={{ gap: 8 }}><input type="number" min={1} max={100000} step={1} value={settings.extraPoints} disabled={!settings.enabled} onChange={(e) => setSettings({ ...settings, extraPoints: Number(e.target.value) })} aria-label={t('readyStampExtraPoints')} style={{ height: 35, width: 150, border: '1px solid var(--tc-line)', borderRadius: 6, padding: '0 9px' }} />{t('pointsPerItem')}</span>
+            <small style={{ color: 'var(--tc-muted)' }}>{t('readyStampExtraHelp')}</small>
+          </label>
+          <div className="row" style={{ gap: 12 }}><button className="tc-button primary" disabled={loading || saving || !settings || (settings.enabled && settings.extraPoints < 1)} onClick={() => void save()}>{saving ? t('saving') : t('saveSettings')}</button>{saved && <Badge tone="green">{t('settingsSaved')}</Badge>}</div>
+        </>}
+      </div>
+    </Panel>
+  </>;
 }
 function NotConfigured({ title }: { title: string }) { return <><PageTitle title={title} subtitle="Technical operations" /><Panel title={`${title} is not configured`} subtitle="This route is reserved in the console navigation."><div className="tc-empty-small">No real data source or management action is currently connected to this page.</div></Panel></>; }
