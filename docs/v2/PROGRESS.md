@@ -6,10 +6,10 @@ Updated: 2026-11-26 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Latest implementation commit: `ae2295c` (classroom roster experiment and picker spacing), on `feat/taiyue-v2-platform`; the integration evidence update is in progress. PR #11 remains open and draft.
+- Latest implementation commit: `bf57811` (populated experiment attendance and credit verification), on `feat/taiyue-v2-platform`. PR #11 remains open and draft.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: the first classroom roster experiment is implemented through migration `0041`, with stable class assignment, idempotent teacher exposure, descriptive admin results, and an explicit insufficient-sample state. Its real-Worker isolated-D1 flow now creates completed lessons and actual attendance/credit outcomes for both arms; authenticated admin browser shows 1/1 completed, 100% attendance and credit coverage in each arm, and 42s/30s observed median time. These one-exposure samples remain insufficient for a causal or user-impact conclusion. Typecheck, all 71 API + 9 shared tests, build, i18n, V1.2 migration rehearsal and course-flow integration pass. Existing CSV export isolation, role-aware learning center, teacher handoff, and class-membership protections remain validated milestones.
-- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), OPEN/DRAFT; classroom roster experiment and picker inset follow-up are pushed with the earlier teacher-handoff, learning-center, export-isolation, and V1.2 migration milestones. `gh pr checks 11` reports no checks on this branch. Production remains undeployed.
+- Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), OPEN/DRAFT; classroom roster experiment, populated attendance/credit result evidence, and picker inset follow-up are pushed with the earlier teacher-handoff, learning-center, export-isolation, and V1.2 migration milestones. `gh pr checks 11` reports no checks on this branch. Production remains undeployed.
 - Original worktree `/Users/mac/Developing/taiyue-yinfang` was not modified; its pre-existing changes remain untouched.
 
 ## Completed
