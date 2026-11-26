@@ -751,6 +751,25 @@ insufficient_refund_status, insufficient_refund, _, _ = call('POST', f"/admin/co
 check(insufficient_refund_status == 422 and insufficient_refund['code'] == 'INSUFFICIENT_COURSE_CREDITS',
       'refund cannot remove more course credits than the authoritative package balance')
 refund_body = {'kind': 'REFUND', 'creditsDelta': -1, 'amountCents': 6000, 'reason': '剩余课时退款测试'}
+refund_rollback_sql = (
+    f"SELECT (SELECT status FROM course_packages WHERE id='{package['id']}' AND store_id='main') AS status, "
+    f"(SELECT version FROM course_packages WHERE id='{package['id']}' AND store_id='main') AS version, "
+    f"(SELECT COALESCE(SUM(credits_delta),0) FROM course_credit_ledger WHERE package_id='{package['id']}') AS balance, "
+    f"(SELECT COUNT(*) FROM course_credit_ledger WHERE package_id='{package['id']}' AND kind='REFUND') AS refunds, "
+    f"(SELECT COUNT(*) FROM audit_logs WHERE actor_id='{setup['id']}' AND entity_id='{package['id']}' AND action='course_credit.refund') AS audits, "
+    f"(SELECT COUNT(*) FROM domain_events WHERE store_id='main' AND entity_id='{package['id']}' AND type='course.credit.refund') AS events;"
+)
+refund_rollback_baseline = d1_rows(refund_rollback_sql)
+d1("CREATE TRIGGER fail_refund_event_for_test BEFORE INSERT ON domain_events "
+   "WHEN NEW.type='course.credit.refund' "
+   "BEGIN SELECT RAISE(ABORT,'injected course refund event failure'); END;")
+refund_failure_status, _, _, _ = call('POST', f"/admin/courses/packages/{package['id']}/entries", refund_body, admin,
+                                      {'idempotency-key': f'course-refund-{suffix}-rollback'})
+d1('DROP TRIGGER fail_refund_event_for_test;')
+refund_rollback_after = d1_rows(refund_rollback_sql)
+check(refund_failure_status >= 500 and refund_rollback_after == refund_rollback_baseline,
+      f"failed refund event write rolls back package, credit ledger, and audit "
+      f"(status={refund_failure_status}, unchanged={refund_rollback_after == refund_rollback_baseline})")
 refund_key = {'idempotency-key': f'course-refund-{suffix}-remaining'}
 refund_status, refund, _, _ = call('POST', f"/admin/courses/packages/{package['id']}/entries", refund_body, admin, refund_key)
 refund_retry_status, refund_retry, _, _ = call('POST', f"/admin/courses/packages/{package['id']}/entries", refund_body, admin, refund_key)
