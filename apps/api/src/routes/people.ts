@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { GrantReq, AccountCreateReq, AccountPatchReq } from '@taiyue/shared';
-import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, unprocessable, conflict, auditStmt, notifyStmt, getSettings, storeDate, storeTz } from '../lib/core';
+import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, unprocessable, conflict, auditStmt, notifyStmt, getSettings, storeDate, storeTz, isGuardFailure } from '../lib/core';
 import { presentTask } from '../services/tasks';
-import { requireAuth, requireRole, teacherStudentIds, assertCanActOnStudent, revokeUserSessions } from '../lib/auth';
+import { requireAuth, requireRole, teacherStudentSubquery, teacherStudentIds, assertCanActOnStudent, revokeUserSessions, closeRealtimeSessions } from '../lib/auth';
 import { hashPassword, tempPassword } from '../lib/crypto';
 import { pinyinInitials } from '../lib/pinyin';
 import { ledgerStmts, reversiblePointLedger, runBatch } from '../services/ledger';

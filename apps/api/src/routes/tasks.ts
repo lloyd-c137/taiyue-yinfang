@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { TaskCreateReq, CancelReq, IssueReq, PickupConfirmReq, ISSUE_TYPES } from '@taiyue/shared';
 import { Env, Actor, one, all, stmt, now, id, bad, forbidden, unprocessable, auditStmt, getSettings } from '../lib/core';
 import { requireAuth, requireRole, teacherStudentIds, assertCanActOnStudent } from '../lib/auth';
-import { createTask, loadTask, presentTask, cancelTask, transition, techNotifyStmts, TaskRow } from '../services/tasks';
+import { buildTaskListQuery, createTask, loadTask, presentTask, cancelTask, transition, techNotifyStmts, TaskRow } from '../services/tasks';
 import { invalidate, kick } from '../lib/hub';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };

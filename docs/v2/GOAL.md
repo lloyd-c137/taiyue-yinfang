@@ -1,6 +1,6 @@
 # Taiyue V2.0 Goal
 
-**Status: ACTIVE.** This is the continuity source for the V2.0 engineering goal. It supersedes conflicting V1 student self-service behavior, while preserving compatible V1.2 operations, points, catalog, redemption, printing, analytics, and the valid parts of PR #5.
+**Status: ACTIVE.** This is the continuity source for the V2.0 engineering goal. It supersedes conflicting V1 student self-service behavior, while preserving compatible V1.3 operations, points, catalog, redemption, manual printing, analytics, and the unified `TECH` role already in `main`.
 
 ## North star
 
@@ -10,7 +10,7 @@ Improve **effective lesson consumption** through reliable class operations, low-
 
 - Students do not log in. Teachers handle classroom operations, points, redemption, and delivery.
 - Administrators manage organization, packages, schedule, complete records, operations, and production.
-- TECH_OWNER manages technical equipment and does not gain business-profile access.
+- `TECH` manages technical orders and authorized printer operations through the unified account/session system; it cannot access business profiles or full exports. The separate `TECH_OWNER` identity and console are retired.
 - Keep the current React/TypeScript, Workers/Hono, D1/R2/DO, Node connector, and Python geometry/slicing stack unless evidence justifies a change.
 - Do not deploy production or operate a physical printer without explicit, specific authorization.
 

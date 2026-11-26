@@ -1,5 +1,5 @@
 import { displayTitle, nextStatus, TaskEvent, TaskStatus, PricingRule, DEFAULT_RULE, handlePointsFor, basePointsFor, quote, SealDesign, colorById, sealText, FRIENDLY_LABEL, friendlyStatus } from '@taiyue/shared';
-import { Env, one, all, stmt, id, now, conflict, unprocessable, notFound, bad, auditStmt, notifyStmt, storeDate, storeTz, Actor, getSettings } from '../lib/core';
+import { Env, one, all, stmt, id, now, conflict, unprocessable, notFound, bad, auditStmt, notifyStmt, storeDate, storeTz, Actor, getSettings, boundedListLimit } from '../lib/core';
 import { ledgerStmts, guard, runBatch } from './ledger';
 import { teacherStudentSubquery } from '../lib/auth';
 
@@ -35,8 +35,10 @@ export async function currentRule(db: D1Database): Promise<{ version: number; ru
   return r ? { version: r.version, rule: JSON.parse(r.rules_json) } : { version: 0, rule: DEFAULT_RULE };
 }
 
-export async function loadTask(db: D1Database, taskId: string) {
-  const t = await one<TaskRow>(db, 'SELECT * FROM print_tasks WHERE id=?', taskId);
+export async function loadTask(db: D1Database, taskId: string, storeId?: string) {
+  const t = storeId
+    ? await one<TaskRow>(db, 'SELECT * FROM print_tasks WHERE id=? AND store_id=?', taskId, storeId)
+    : await one<TaskRow>(db, 'SELECT * FROM print_tasks WHERE id=?', taskId);
   if (!t) throw notFound('找不到这个兑换');
   return t;
 }

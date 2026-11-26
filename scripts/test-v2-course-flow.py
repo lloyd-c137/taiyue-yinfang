@@ -235,46 +235,22 @@ check(foreign_points_status == 200 and secondary_wallet_status == 200 and second
       f"(grant={foreign_points_status}, own-balance={secondary_wallet.get('balance')}, "
       f"foreign-wallet/ledger/course/timeline={main_wallet_status}/{main_points_status}/{main_course_status}/{main_timeline_status})")
 
-tech_owner_id = f'tech-{suffix}'
-tech_login = f'tech-owner-{suffix}'
-tech_password = secrets.token_urlsafe(24)
-tech_salt = secrets.token_bytes(16)
-tech_hash = hashlib.pbkdf2_hmac('sha256', tech_password.encode(), tech_salt, 210_000, 32)
-d1(f"INSERT INTO tech_owners(id,login,display_name,password_hash,password_salt,password_iter,status,created_at,updated_at) "
-   f"VALUES('{tech_owner_id}','{tech_login}','隔离技术所有者','{base64.b64encode(tech_hash).decode()}',"
-   f"'{base64.b64encode(tech_salt).decode()}',210000,'ACTIVE','{now.isoformat()}','{now.isoformat()}');")
-tech_cookie = '__Host-ty_tech_sid'
-tech_origin = BASE.split('/api/v1', 1)[0]
-tech_login_status, tech_login_data, tech_session, _ = call('POST', '/tech/auth/login', {
-    'login': tech_login, 'password': tech_password,
-}, extra={'origin': tech_origin}, base_url=BASE, cookie_name=tech_cookie)
-tech_me_status, tech_me, _, _ = call('GET', '/tech/auth/me', token=tech_session, cookie_name=tech_cookie)
-tech_business_status, _, _, _ = call('GET', f"/admin/profiles/students/{secondary_student['id']}",
-                                     token=tech_session, cookie_name=tech_cookie)
-business_tech_status, _, _, _ = call('GET', '/tech/printers', token=admin)
-tech_schema_status, tech_schema, _, _ = call('GET', '/tech/data/schema', token=tech_session,
-                                              cookie_name=tech_cookie)
-tech_overview_status, tech_overview, _, _ = call('GET', '/tech/overview', token=tech_session,
-                                                  cookie_name=tech_cookie)
-tech_users_status, _, _, _ = call('GET', '/tech/data/users', token=tech_session,
-                                  cookie_name=tech_cookie)
-tech_points_status, _, _, _ = call('GET', '/tech/data/point_ledger', token=tech_session,
-                                   cookie_name=tech_cookie)
-tech_tables = {row.get('name') for row in tech_schema.get('items', [])}
-business_tables = {'users', 'classes', 'class_members', 'point_ledger', 'enrollments',
-                   'course_packages', 'course_credit_ledger', 'attendance_records'}
-overview_json = json.dumps(tech_overview, ensure_ascii=False).lower()
-check(tech_login_status == 200 and tech_me_status == 200 and tech_me.get('user', {}).get('role') == 'TECH_OWNER' and
-      tech_business_status == 401 and business_tech_status == 401 and
-      tech_schema_status == 200 and not (tech_tables & business_tables) and
-      tech_overview_status == 200 and not any(term in overview_json for term in
-          ('student', 'course', 'points', 'enrollment', 'revenue', 'payment')) and
-      tech_users_status == 404 and tech_points_status == 404,
-      f"TECH_OWNER data remains technical-only and business administrator sessions cannot enter tech routes "
-      f"(login={tech_login_status}:{tech_login_data}, me={tech_me_status}:{tech_me}, "
-      f"tech-to-business={tech_business_status}, business-to-tech={business_tech_status}, "
-      f"schema={tech_schema_status}:{sorted(tech_tables)}, overview={tech_overview_status}, "
-      f"business-table-status={tech_users_status}/{tech_points_status})")
+tech_id = f'tech-{suffix}'
+tech_login = f'tech-{suffix}'
+tech_session = secrets.token_urlsafe(32)
+tech_session_id = hashlib.sha256(tech_session.encode()).hexdigest()
+d1(f"""INSERT INTO users(id,store_id,login,display_name,pinyin_initials,role,status,password_hash,password_salt,password_iter,must_change_password,created_at,updated_at)
+SELECT '{tech_id}',store_id,'{tech_login}','隔离技术员',pinyin_initials,'TECH',status,password_hash,password_salt,password_iter,0,'{now.isoformat()}','{now.isoformat()}'
+FROM users WHERE id='{setup['id']}';
+INSERT INTO wallets(user_id,updated_at) VALUES('{tech_id}','{now.isoformat()}');
+INSERT INTO sessions(id,user_id,mfa_pending,created_at,last_seen_at,expires_at)
+VALUES('{tech_session_id}','{tech_id}',0,'{now.isoformat()}','{now.isoformat()}','{(now + timedelta(days=1)).isoformat()}');""")
+tech_orders_status, _, _, _ = call('GET', '/tech/orders?tab=all', token=tech_session)
+tech_business_status, _, _, _ = call('GET', f"/admin/profiles/students/{secondary_student['id']}", token=tech_session)
+business_tech_status, _, _, _ = call('GET', '/tech/orders?tab=all', token=admin)
+check(tech_orders_status == 200 and tech_business_status == 403 and business_tech_status == 403,
+      f"unified TECH role can manage orders but cannot enter business profiles, and ADMIN cannot enter TECH routes "
+      f"(tech-orders={tech_orders_status}, tech-to-business={tech_business_status}, business-to-tech={business_tech_status})")
 
 klass, _ = ok('POST', '/admin/classes', {'name': '课时集成班'}, admin)
 invalid_class_login = f'invalid-class-{suffix}'
@@ -739,13 +715,13 @@ changed_order_status, changed_order, _, _ = call('POST', '/tasks', {**task_body,
 reserved_wallet, _ = ok('GET', f"/wallet?studentId={student['id']}", token=teacher_token)
 check(order_status == 200 and order['status'] == 'QUEUED' and order_retry_status == 200 and order_retry['id'] == order['id'] and
       order_retry_headers.get('x-idempotent-replay') == '1' and changed_order_status == 409 and changed_order['code'] == 'IDEMPOTENCY_CONFLICT' and
-      reserved_wallet['available'] == 80 and reserved_wallet['held'] == 20,
-      'wish redemption reserves real points once and rejects changed-payload replay')
+      reserved_wallet['available'] == 80 and reserved_wallet['held'] == 0,
+      'wish redemption captures real points on order once and rejects changed-payload replay')
 cancel_rollback_sql = (
     f"SELECT (SELECT status FROM print_tasks WHERE id='{order['id']}' AND store_id='main') AS status, "
     f"COALESCE((SELECT balance FROM wallets WHERE user_id='{student['id']}'),0) AS balance, "
     f"COALESCE((SELECT held FROM wallets WHERE user_id='{student['id']}'),0) AS held, "
-    f"(SELECT COUNT(*) FROM point_ledger WHERE task_id='{order['id']}' AND kind='RELEASE') AS releases, "
+    f"(SELECT COUNT(*) FROM point_ledger WHERE task_id='{order['id']}' AND kind='REFUND') AS refunds, "
     f"(SELECT COUNT(*) FROM audit_logs WHERE actor_id='{teacher['id']}' AND entity_id='{order['id']}' AND action='task.cancel') AS audits;"
 )
 cancel_rollback_baseline = d1_rows(cancel_rollback_sql)
@@ -763,8 +739,27 @@ released_wallet, _ = ok('GET', f"/wallet?studentId={student['id']}", token=teach
 order_detail, _ = ok('GET', f"/tasks/{order['id']}", token=teacher_token)
 check(cancelled['cancelled'] is True and order_detail['task']['status'] == 'CANCELLED' and
       released_wallet['available'] == 100 and released_wallet['held'] == 0,
-      'cancelled synthetic order releases its held points without capture')
+      'cancelled synthetic order refunds points captured at order time')
 
+attendance_rollback_sql = (
+    f"SELECT (SELECT status FROM lesson_sessions WHERE id='{session['id']}' AND store_id='main') AS session_status, "
+    f"(SELECT attendance_status FROM lesson_roster WHERE lesson_session_id='{session['id']}' AND student_id='{student['id']}' AND store_id='main') AS attendance_status, "
+    f"(SELECT COUNT(*) FROM attendance_changes WHERE lesson_session_id='{session['id']}' AND store_id='main') AS changes, "
+    f"(SELECT COUNT(*) FROM audit_logs WHERE entity_id='{session['id']}' AND action='lesson.attendance_recorded') AS audits, "
+    f"(SELECT COUNT(*) FROM domain_events WHERE entity_id='{session['id']}' AND type='attendance.recorded' AND store_id='main') AS events;"
+)
+attendance_rollback_before = d1_rows(attendance_rollback_sql)
+d1(f"CREATE TRIGGER fail_attendance_event_for_test BEFORE INSERT ON domain_events "
+   f"WHEN NEW.type='attendance.recorded' AND NEW.entity_id='{session['id']}' "
+   "BEGIN SELECT RAISE(ABORT,'injected attendance event failure'); END;")
+attendance_failure_status, _, _, _ = call('POST', f"/teacher/sessions/{session['id']}/attendance", {
+    'records': [{'studentId': student['id'], 'status': 'PRESENT'}],
+}, teacher_token)
+d1('DROP TRIGGER fail_attendance_event_for_test;')
+attendance_rollback_after = d1_rows(attendance_rollback_sql)
+check(attendance_failure_status >= 500 and attendance_rollback_after == attendance_rollback_before,
+      f"failed attendance event rolls back roster, session, history, audit, and domain event "
+      f"(status={attendance_failure_status}, unchanged={attendance_rollback_after == attendance_rollback_before})")
 attendance, _ = ok('POST', f"/teacher/sessions/{session['id']}/attendance", {
     'records': [{'studentId': student['id'], 'status': 'PRESENT'}],
 }, teacher_token)

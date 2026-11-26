@@ -15,7 +15,7 @@ const NAV = [
   { to: '/a', icon: 'home', label: '今天', end: true }, { to: '/a/pickup', icon: 'gift', label: '发成品' }, { to: '/a/students', icon: 'user', label: '学生' },
   { to: '/a/points', icon: 'coins', label: '积分' }, { to: '/a/catalog', icon: 'cube', label: '模型和价格' }, { to: '/a/data', icon: 'chart', label: '数据' }, { to: '/a/accounts', icon: 'users', label: '账号和设置' },
 ];
-const useToday = () => useQuery({ queryKey: ['today'], queryFn: () => api<any>('/admin/today'), refetchInterval: 30_000 });
+const useToday = (enabled = true) => useQuery({ queryKey: ['today'], queryFn: () => api<any>('/admin/today'), refetchInterval: 30_000, enabled });
 
 export function AdminShell({ children, practice = false }: { children: ReactNode; practice?: boolean }) {
   const me = useMe();
@@ -48,8 +48,8 @@ function ReplayTutorial() {
   return <button className="nav" style={{ marginTop: 'auto', fontSize: 15, height: 46, color: '#6E6E6E', background: 'none', border: 0, cursor: 'pointer', fontFamily: 'inherit', fontWeight: 800 }} onClick={async () => { await ob.reset(); nav('/a'); }}><Icon n="eye" s={22} />再看一遍新手教程</button>;
 }
 
-const Head = ({ title, sub, actions }: { title: string; sub?: string; actions?: ReactNode }) => (
-  <div className="spread" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><div className="col" style={{ gap: 6 }}><h1 style={{ fontSize: 32, fontWeight: 900 }}>{title}</h1>{sub && <span className="note">{sub}</span>}</div><div className="row" style={{ flexWrap: 'wrap' }}>{actions}</div></div>
+const Head = ({ title, sub, actions, tour }: { title: string; sub?: string; actions?: ReactNode; tour?: string }) => (
+  <div className="spread" data-tour={tour} style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><div className="col" style={{ gap: 6 }}><h1 style={{ fontSize: 32, fontWeight: 900 }}>{title}</h1>{sub && <span className="note">{sub}</span>}</div><div className="row" style={{ flexWrap: 'wrap' }}>{actions}</div></div>
 );
 const Tabs = ({ names, value, onChange }: { names: [string, string][]; value: string; onChange: (v: string) => void }) => (
   <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} role="tablist">{names.map(([k, l]) => <button key={k} role="tab" aria-selected={value === k} className={`chip${value === k ? ' on' : ''}`} style={{ height: 44, fontSize: 16 }} onClick={() => onChange(k)}>{l}</button>)}</div>
@@ -79,7 +79,7 @@ export function Today() {
         { art: <SlideArt icon="coins" bg="#E3F6DC" fg="#3E9F2B" />, title: '查学生、改积分、改价格', text: <>「学生」看每个人的分和记录；「积分」能撤回点错的；<br />「模型和价格 → 把手积分」直接改每个把手要多少分。</> },
       ]} />
       {setup.data && <SetupChecklist s={setup.data} />}
-      <Head title="今天" sub={new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })} />
+      <Head title="今天" tour="admin-workbench" sub={new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })} />
       <h2 className="sec" style={{ fontSize: 22 }}>需要你处理</h2>
       {todo.length === 0 ? <div className="card row" style={{ padding: 20 }}><Mascot s={56} /><b className="big">都处理完了，休息一下吧</b></div> :
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(520px, 100%), 1fr))', gap: 16 }}>
@@ -538,7 +538,7 @@ export function Points() {
   const sName = sid ? items[0]?.studentName : null;
   return (
     <>
-      <Head title="积分" actions={<Link to={`/a/points/grant${sid ? `?s=${sid}` : ''}`} className="btn btn-g"><Icon n="plus" w={3} />给学生登分</Link>} />
+      <Head title="积分" tour="admin-points" actions={<Link to={`/a/points/grant${sid ? `?s=${sid}` : ''}`} className="btn btn-g"><Icon n="plus" w={3} />给学生登分</Link>} />
       {sid && <div className="row"><span className="pill p-sky" style={{ height: 40, fontSize: 16 }}>只看{sName ?? '这个学生'}</span><button className="link" onClick={() => { sp.delete('s'); setSp(sp); setRange('1'); }}>看全部学生</button></div>}
       <div className="row" style={{ flexWrap: 'wrap', alignItems: 'flex-end', gap: 10 }}>
         <Tabs value={range} onChange={setRange} names={[['1', '今天'], ['7', '这周'], ['30', '这个月'], ['365', '一年内']]} />
@@ -606,7 +606,7 @@ export function Catalog() {
   const practice = inPracticeMode(), tab = practice ? (sp.get('tab') === 'models' ? 'models' : 'price') : sp.get('tab') ?? 'models';
   return (
     <>
-      <Head title="模型和价格" />
+      <Head title="模型和价格" tour="admin-catalog" />
       <Tabs value={tab} onChange={(v) => setSp({ tab: v })} names={[['models', '把手（模型）'], ['points', '把手积分'], ['price', '计价规则'], ['fonts', '字体']]} />
       {tab === 'price' ? <PricingTab /> : tab === 'points' ? <HandlePoints /> : tab === 'models' ? <ModelsTab /> : <FontsTab />}
     </>
@@ -751,9 +751,10 @@ const MODEL_PAGE = 60;
 
 function ModelsTab() {
   const qc = useQueryClient();
-  const manual = useToday().data?.printMode !== 'AUTO';
-  const q = useQuery({ queryKey: ['models', 'all'], queryFn: () => api<{ items: Model[] }>('/models?all=1'), refetchInterval: (qq) => (qq.state.data?.items.some((m) => m.status === 'VALIDATING') ? 4000 : false) });
-  const [view, setView] = useState('NEEDS_FILE'), [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>('ALL'), [kw, setKw] = useState(''), [shown, setShown] = useState(MODEL_PAGE);
+  const practice = inPracticeMode(), queryKey = practice ? ['models', 'practice', 'all'] : ['models', 'all'], queryRoot = practice ? ['models', 'practice'] : ['models'];
+  const manual = useToday(!practice).data?.printMode !== 'AUTO';
+  const q = useQuery({ queryKey, queryFn: () => api<{ items: Model[] }>('/models?all=1'), refetchInterval: (qq) => (qq.state.data?.items.some((m) => m.status === 'VALIDATING') ? 4000 : false) });
+  const [view, setView] = useState(practice ? 'ALL' : 'NEEDS_FILE'), [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>('ALL'), [kw, setKw] = useState(''), [shown, setShown] = useState(MODEL_PAGE);
   const [add, setAdd] = useState(false), [edit, setEdit] = useState<Model | null>(null), [upload, setUpload] = useState<Model | null>(null), [toast, setToast] = useState<{ m: string; ok: boolean } | null>(null);
   const act = useMutation({ mutationFn: (p: { id: string; a: string }) => api(`/admin/models/${p.id}/${p.a}`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: queryRoot }), onError: (e: any) => setToast({ m: e.message, ok: false }) });
   const all = q.data?.items ?? [];

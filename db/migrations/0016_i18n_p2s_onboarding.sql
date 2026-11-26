@@ -1,6 +1,4 @@
 ALTER TABLE users ADD COLUMN preferred_locale TEXT NOT NULL DEFAULT 'zh-CN' CHECK (preferred_locale IN ('zh-CN','en-US'));
-ALTER TABLE tech_owners ADD COLUMN preferred_locale TEXT NOT NULL DEFAULT 'zh-CN' CHECK (preferred_locale IN ('zh-CN','en-US'));
-
 ALTER TABLE printers ADD COLUMN gateway_id TEXT REFERENCES gateways(id);
 UPDATE printers SET gateway_id=(SELECT id FROM gateways WHERE gateways.store_id=printers.store_id AND revoked_at IS NULL ORDER BY created_at LIMIT 1)
 WHERE gateway_id IS NULL;

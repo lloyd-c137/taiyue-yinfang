@@ -70,35 +70,8 @@ auth.post('/login', async (c) => {
   }
   upd.push(auditStmt(db, u.id, 'auth.login', 'user', u.id, undefined, c.req.header('cf-connecting-ip')));
   await db.batch(upd);
-  const mfa = u.role === 'ADMIN' || u.role === 'TECH';
-  await createSession(c as any, u.id, mfa);
-  return c.json({ role: u.role, displayName: u.display_name, mfa: mfa ? (u.totp_secret_enc ? 'verify' : 'setup') : null, mustChangePassword: !!u.must_change_password });
-});
-
-auth.get('/mfa/setup', requireAuth({ allowMfaPending: true, allowMustChange: true }), async (c) => {
-  const u = await one<any>(c.env.DB, 'SELECT login, totp_secret_enc FROM users WHERE id=?', c.get('actor').id);
-  if (u.totp_secret_enc) throw bad('已经设置过验证器');
-  const secret = newTotpSecret();
-  await c.env.DB.prepare('UPDATE sessions SET ua=? WHERE id=?').bind(`totp-setup:${await encrypt(c.env.DATA_KEY, secret)}`, c.get('actor').sessionId).run();
-  return c.json({ secret, uri: `otpauth://totp/${encodeURIComponent('太悦印坊:' + u.login)}?secret=${secret}&issuer=${encodeURIComponent('太悦印坊')}` });
-});
-
-auth.post('/mfa', requireAuth({ allowMfaPending: true, allowMustChange: true }), async (c) => {
-  const { code } = MfaReq.parse(await c.req.json());
-  const a = c.get('actor');
-  const u = await one<any>(c.env.DB, 'SELECT totp_secret_enc FROM users WHERE id=?', a.id);
-  let secret: string | null = null; let enabling = false;
-  if (u.totp_secret_enc) secret = await decrypt(c.env.DATA_KEY, u.totp_secret_enc);
-  else {
-    const s = await one<{ ua: string }>(c.env.DB, 'SELECT ua FROM sessions WHERE id=?', a.sessionId);
-    if (!s?.ua?.startsWith('totp-setup:')) throw bad('请先打开验证器设置');
-    secret = await decrypt(c.env.DATA_KEY, s.ua.slice('totp-setup:'.length)); enabling = true;
-  }
-  if (!(await verifyTotp(secret, code))) throw new ApiError(401, 'BAD_CODE', '验证码不对，请看手机上最新的 6 位数');
-  const stmts = [stmt(c.env.DB, 'UPDATE sessions SET mfa_pending=0, ua=NULL WHERE id=?', a.sessionId)];
-  if (enabling) stmts.push(stmt(c.env.DB, 'UPDATE users SET totp_secret_enc=? WHERE id=?', await encrypt(c.env.DATA_KEY, secret), a.id), auditStmt(c.env.DB, a.id, 'auth.mfa_enabled', 'user', a.id));
-  await c.env.DB.batch(stmts);
-  return c.json({ ok: true });
+  await createSession(c as any, u.id);
+  return c.json({ role: u.role, displayName: u.display_name, mustChangePassword: !!u.must_change_password });
 });
 
 auth.post('/logout', async (c) => { await endSession(c as any); return c.json({ ok: true }); });
@@ -128,11 +101,11 @@ auth.get('/me', async (c) => {
   const classes = await currentStoreClasses(db, s.store_id, s.user_id);
   const w = await one<{ balance: number; held: number }>(db, 'SELECT balance, held FROM wallets WHERE user_id=?', s.user_id);
   const unread = await one<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND read_at IS NULL', s.user_id);
-  const u = await one<any>(db, 'SELECT login, totp_secret_enc, onboarding_json FROM users WHERE id=?', s.user_id);
+  const u = await one<any>(db, 'SELECT login, onboarding_json FROM users WHERE id=?', s.user_id);
   let onboarding: Record<string, string> = {};
   try { onboarding = JSON.parse(u.onboarding_json || '{}'); } catch { /* 坏数据当成没看过 */ }
   return c.json({ user: { id: s.user_id, login: u.login, role: s.role, displayName: s.display_name, mustChangePassword: !!s.must_change_password,
-    mfa: s.mfa_pending ? (u.totp_secret_enc ? 'verify' : 'setup') : null, classes, wallet: w ? { balance: w.balance, held: w.held, available: w.balance - w.held } : null, unread: unread?.n ?? 0, onboarding } });
+    classes, wallet: w ? { balance: w.balance, held: w.held, available: w.balance - w.held } : null, unread: unread?.n ?? 0, onboarding } });
 });
 
 // 新手教程：记下看过哪一段；reset=true 时全部清空（「再看一遍教程」）

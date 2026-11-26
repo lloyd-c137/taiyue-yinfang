@@ -196,7 +196,7 @@ admin.post('/tasks/:id/cancel-request', async (c) => {
       invalidate(c.env, a.storeId, { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'orders', 'today'] }, wu(c));
       return c.json({ ok: true });
     }
-    await db.batch([enqueueStmt(db, 'printer.stop', { printerId: t.printer_id, taskId: t.id, code: 'STOPPED_BY_ADMIN' }, { taskId: t.id, printerId: t.printer_id, dedupe: `stop:${t.id}:${Date.now()}` }),
+    await db.batch([enqueueStmt(db, 'printer.stop', { printerId: t.printer_id, taskId: t.id, code: 'STOPPED_BY_ADMIN' }, { storeId: a.storeId, taskId: t.id, printerId: t.printer_id, dedupe: `stop:${t.id}:${Date.now()}` }),
       auditStmt(db, a.id, 'task.cancel_request.stop', 'print_task', t.id)]);
     kick(c.env, a.storeId, wu(c));
   }

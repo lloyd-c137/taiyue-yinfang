@@ -1,4 +1,6 @@
-# P2S native console capability matrix
+# P2S native console capability matrix (historical; not active in the V1.3 TECH backoffice)
+
+This matrix records earlier local implementation and hardware observations for the retired separate `TECH_OWNER` console. That console and its API authentication were removed when V2 was synchronized with V1.3. These results do not mean P2S controls are currently reachable from the unified `TECH` backoffice; a future adapter must use the shared user/session role model and pass fresh software and onsite hardware acceptance.
 
 Scope: LAN-mode Bambu Lab P2S through the authenticated Tech Console, StoreHub, and the local Node Connector. `Verified` means the operation was observed on the connected device in this development session. `Implemented` alone is not a hardware acceptance result.
 

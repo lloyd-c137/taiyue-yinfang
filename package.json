@@ -10,7 +10,6 @@
     "build": "pnpm --filter @taiyue/web build",
     "db:migrate:local": "pnpm --filter @taiyue/api exec wrangler d1 migrations apply DB --local",
     "db:seed:local": "pnpm --filter @taiyue/api exec wrangler d1 execute DB --local --file=../../db/seed-staging.sql",
-    "tech:owner": "node tools/tech-console/bootstrap-owner.mjs",
     "typecheck": "pnpm -r typecheck",
     "i18n:check": "node scripts/check-i18n.mjs",
     "test": "pnpm -r test",

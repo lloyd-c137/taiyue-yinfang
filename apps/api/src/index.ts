@@ -7,7 +7,6 @@ import { catalog } from './routes/catalog';
 import { tasks } from './routes/tasks';
 import { admin } from './routes/admin';
 import { analytics } from './routes/analytics';
-import { tech } from './routes/tech';
 import { courses } from './routes/courses';
 import { schedule } from './routes/schedule';
 import { profiles } from './routes/profiles';
@@ -18,11 +17,10 @@ import { experiments } from './routes/experiments';
 import { gateway, realtime } from './routes/gateway';
 import { orders } from './routes/orders';
 import { everyMinute, nightly } from './services/housekeeping';
-import { loadSession, COOKIE } from './lib/auth';
 import { idempotencyMiddleware } from './lib/idempotency';
 export { StoreHub } from './do/StoreHub';
 
-type H = { Bindings: Env; Variables: { actor: Actor; requestId: string; techOwner: { id: string } } };
+type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 const app = new Hono<H>();
 
 app.use('*', async (c, next) => {
@@ -39,7 +37,7 @@ app.use('*', async (c, next) => {
       try { errorCode = (await c.res.clone().json() as { code?: string }).code ?? null; } catch { /* non-JSON error */ }
     }
     const level = c.res.status >= 500 ? 'ERROR' : c.res.status >= 400 ? 'WARN' : 'INFO';
-    const actor = (c.get('techOwner') as { id?: string } | undefined)?.id ?? (c.get('actor') as { id?: string } | undefined)?.id ?? null;
+    const actor = (c.get('actor') as { id?: string } | undefined)?.id ?? null;
     await writeDiagnosticLog(c.env.DB, {
       level, service: 'api', storeId: c.env.STORE_ID, event: c.res.status >= 400 ? 'request.failed' : 'request.completed',
       requestId: c.get('requestId'), actorId: actor, method: c.req.method,
@@ -65,11 +63,13 @@ app.get('/api/v1/health', (c) => c.json({ ok: true, env: c.env.APP_ENV }));
 app.route('/api/v1/auth', auth);
 app.route('/api/v1/realtime', realtime);
 app.route('/api/v1/experiments', experiments);
-// Mount the separate TECH_OWNER console before the /api/v1 analytics router,
-// whose wildcard authentication middleware is scoped to the whole API prefix.
-app.route('/api/v1/tech', tech);
-app.route('/api/v1', analytics);
+app.route('/api/v1/onboarding', onboarding);
+// Mount authenticated TECH order routes before analytics' API-wide middleware.
 app.route('/api/v1/tech', orders);
+app.route('/api/v1', analytics);
+app.route('/api/v1/admin/profiles', profiles);
+app.route('/api/v1/admin/followups', followups);
+app.route('/api/v1/wishlist', wishlists);
 app.route('/api/v1/admin', admin);
 app.route('/api/v1/admin/courses', courses);
 app.route('/api/v1', schedule);

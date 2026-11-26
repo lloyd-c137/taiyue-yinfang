@@ -14,6 +14,7 @@ export const catalog = new Hono<H>();
 catalog.use('*', requireAuth());
 
 const MAX_MODEL = 100 * 1024 * 1024, MAX_IMG = 5 * 1024 * 1024, MAX_FONT = 40 * 1024 * 1024;
+const PUBLIC_KINDS = new Set(['cover', 'proof', 'font', 'issue_photo']);
 
 async function putFile(env: Env, key: string, kind: string, file: File, actorId: string, allowed: RegExp, max: number) {
   if (!allowed.test(file.name.toLowerCase())) throw bad('文件类型不对');
@@ -92,7 +93,7 @@ catalog.post('/admin/models', requireRole('ADMIN'), async (c) => {
   await c.env.DB.batch([
     stmt(c.env.DB, `INSERT INTO models (id, title, category, status, source_key, cover_key, license_note, grade_band, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       mid, title, category, status, src.key, coverKey, licenseNote, gradeBand, a.id, t, t),
-    ...(manual ? [] : [enqueueStmt(c.env.DB, 'model.validate', { modelId: mid, sourceKey: src.key, sourceSha256: src.sha, uploadPrefix: `models/${mid}/` }, { modelId: mid, dedupe: `validate:${mid}:1` })]),
+    ...(manual ? [] : [enqueueStmt(c.env.DB, 'model.validate', { modelId: mid, sourceKey: src.key, sourceSha256: src.sha, uploadPrefix: `models/${mid}/` }, { storeId: a.storeId, modelId: mid, dedupe: `validate:${mid}:1` })]),
     auditStmt(c.env.DB, a.id, 'model.create', 'model', mid, { title }),
   ]);
   if (!manual) kick(c.env, a.storeId, c.executionCtx.waitUntil.bind(c.executionCtx));

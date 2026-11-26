@@ -15,7 +15,7 @@
 |---|---|---|
 | Teacher | Assigned classes, classroom facts, point grants, assisted redemption, delivery | No package finances or complete business analytics |
 | Administrator | Organization, packages, scheduling, attendance correction, profiles, analytics, follow-up, catalog, production | Sensitive reads and exports audited |
-| TECH_OWNER | Device and connector configuration, diagnostics, authorized technical actions | No access to business profiles or full business exports |
+| TECH | Technical orders and authorized printer operations through the unified account/session system | No access to business profiles or full business exports |
 | Student | No platform login | No student account portal or student-side workflow |
 
 ## Core flows

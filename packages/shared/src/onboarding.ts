@@ -51,7 +51,7 @@ export const ADMIN_GUIDE: OnboardingStep[] = [
   { id: 'admin-pricing', chapter: '学习激励', title: '调整商品价格', detail: '定价变更会影响后续兑换，历史订单仍保留当时的价格版本。', path: '/a/catalog?tab=pricing', kind: 'action', target: 'admin-catalog' },
   { id: 'admin-redemption-orders', chapter: '生产与交付', title: '查看兑换订单', detail: '从订单确认学生、作品、操作老师和价格快照。', path: '/a/print', kind: 'read', target: 'admin-print' },
   { id: 'admin-print-tasks', chapter: '生产与交付', title: '管理打印任务', detail: '按任务状态安排生产。未检查设备就绪状态前不要启动真实打印。', path: '/a/print', kind: 'read', target: 'admin-print' },
-  { id: 'admin-printers', chapter: '生产与交付', title: '检查打印机和网关', detail: '区分模拟设备与真实设备；技术连接问题交由 TECH_OWNER 处理。', path: '/a/printers', kind: 'action', target: 'admin-printers' },
+  { id: 'admin-printers', chapter: '生产与交付', title: '检查打印机和网关', detail: '区分模拟设备与真实设备；技术连接问题交由 TECH 处理。', path: '/a/printers', kind: 'action', target: 'admin-printers' },
   { id: 'admin-print-issue', chapter: '生产与交付', title: '处理打印异常', detail: '根据真实设备和任务记录选择重打、退款或关闭，并留下处理原因。', path: '/a/print?tab=problem', kind: 'action', target: 'admin-print' },
   { id: 'admin-delivery', chapter: '生产与交付', title: '登记成品交付', detail: '打印完成和交付是两个状态；确认交给正确学生后再登记。', path: '/a/pickup', kind: 'action', target: 'admin-pickup' },
   { id: 'admin-attendance-analysis', chapter: '数据与跟进', title: '查看到课和消课分析', detail: '指标区分已完成课堂、到课记录和有效课时流水；未来课程不计入缺课。', path: '/a/data?tab=classes', kind: 'read', target: 'admin-data' },

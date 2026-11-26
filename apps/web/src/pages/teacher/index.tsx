@@ -163,7 +163,7 @@ export function TeacherTasks({ practice = false }: { practice?: boolean } = {}) 
   return (
     <div className="ty phone">
       <Topbar title="兑换进度" />
-      <main className="page">
+      <main className="page" data-tour="teacher-tasks">
         <div style={{ position: 'relative' }}><label htmlFor="tq" className="sr">搜学生或任务号</label><input id="tq" className="input" placeholder="搜学生名字、拼音首字母或任务号" value={q} onChange={(e) => setQ(e.target.value)} style={{ paddingLeft: 46 }} /><span style={{ position: 'absolute', left: 14, top: 14, color: '#6E6E6E' }}><Icon n="search" /></span></div>
         {tasks.isLoading ? <Loading /> : !tasks.data?.items.length ? <Empty text="没找到" /> : tasks.data.items.map((t) => (
           <Link key={t.id} to={`${practice ? '/practice/teacher/tasks' : '/t/tasks'}/${t.id}`} className="row" style={{ minHeight: 66, borderBottom: '2px solid #F1EEE9', textDecoration: 'none', color: '#3C3C3C' }}>
@@ -176,8 +176,9 @@ export function TeacherTasks({ practice = false }: { practice?: boolean } = {}) 
 }
 
 /** 选人（头像网格，点一下选中、再点取消）——登分与帮兑换共用 */
-function StudentPicker({ selected, onToggle, single, onSetMany }: { selected: string[]; onToggle: (s: Student) => void; single?: boolean; onSetMany?: (list: Student[], on: boolean) => void }) {
-  const classes = useClasses();
+function StudentPicker({ selected, onToggle, single, onSetMany, practice = false }: { selected: string[]; onToggle: (s: Student) => void; single?: boolean; onSetMany?: (list: Student[], on: boolean) => void; practice?: boolean }) {
+  const scope = practice ? 'practice' : 'live';
+  const classes = useClasses(scope);
   const [cls, setCls] = useState<string | null>(null), [q, setQ] = useState(''), [search, setSearch] = useState(false);
   const classId = cls ?? classes.data?.items[0]?.id ?? null;
   const st = useStudents(q ? null : classId, q, scope);
@@ -202,6 +203,7 @@ function StudentPicker({ selected, onToggle, single, onSetMany }: { selected: st
 
 export function TeacherPoints({ embedded = false, practice = false }: { embedded?: boolean; practice?: boolean }) {
   const qc = useQueryClient();
+  const scope = practice ? 'practice' : 'live';
   const [sp] = useSearchParams();
   const [sel, setSel] = useState<Student[]>([]), [amt, setAmt] = useState(20), [custom, setCustom] = useState(''), [reason, setReason] = useState('书写进步'), [deduct, setDeduct] = useState(false);
   const pre = useProfile(sp.get('s'));
@@ -235,8 +237,8 @@ export function TeacherPoints({ embedded = false, practice = false }: { embedded
   return (
     <div className="ty phone" style={deduct ? { boxShadow: '0 0 0 4px #F4B9B4' } : undefined}>
       <Topbar title={deduct ? '扣分' : '登分'} right={<span ref={target} className="pill p-gold" style={{ height: 34 }}><Coin s={18} />{embedded ? '' : left != null ? `今天还能发 ${left}` : ''}</span>} />
-      <main className="page" style={{ gap: 12 }}>
-        <StudentPicker selected={sel.map((s) => s.id)} onToggle={toggle} onSetMany={setMany} />
+      <main className="page" style={{ gap: 12 }} data-tour="teacher-points">
+        <StudentPicker practice={practice} selected={sel.map((s) => s.id)} onToggle={toggle} onSetMany={setMany} />
         {sel.length > 0 && <div className="row" style={{ flexWrap: 'wrap', gap: 6 }} aria-label="已选的学生">{sel.map((s) => <button key={s.id} className="chip on" style={{ height: 34, fontSize: 14 }} onClick={() => toggle(s)} aria-label={`取消选择${s.name}`}>{s.name}<Icon n="x" s={14} w={3} /></button>)}</div>}
         <b className="big">② {deduct ? '扣多少' : '加多少'}</b>
         <div data-coach="amount" onClick={() => setTouched((t) => ({ ...t, amt: true }))} style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: 8 }}>
@@ -414,11 +416,11 @@ export function TeacherPrint() {
   return (
     <div className="ty phone">
       <Topbar title="帮学生兑换" onBack={() => { track('flow_back', { sessionId: flow, props: { fromStep: step } }); if (step) setStep(step - 1); else nav('/t'); }} />
-      <main className="page" style={{ gap: 14 }}>
+      <main className="page" style={{ gap: 14 }} data-tour="teacher-catalog">
         {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构兑换</b><p className="note" style={{ margin: 0 }}>学生、作品、印章和积分都是演示数据。提交只模拟积分预留，不创建真实订单、打印任务或经营记录；刷新页面会重置。</p><Link to="/t" className="note">退出练习</Link></section>}
         <Steps names={['学生', '把手', '底座', '确认']} cur={step} />
         {stu && step > 0 && <div className="card row" style={{ padding: '12px 14px' }}><Avatar name={stu.name} s={44} /><b style={{ flex: 1, fontSize: 17 }}>{stu.name}</b><span className="note">有 {stu.available} 分</span></div>}
-        {step === 0 && <StudentPicker single selected={stu ? [stu.id] : []} onToggle={(s) => { setStu(s); setStuId(s.id); setBase(null); setDesign(null); setText(''); }} />}
+        {step === 0 && <StudentPicker practice={practice} single selected={stu ? [stu.id] : []} onToggle={(s) => { setStu(s); setStuId(s.id); setBase(null); setDesign(null); setText(''); }} />}
         {step === 1 && stu && <HandlePicker value={handle} onChange={(x) => setHandle(x.id)} available={stu.available} studentId={stu.id} flow={flow} />}
         {step === 2 && <div className="col" data-coach="base">
           <b className="big">要不要配一个印章底座？</b>
@@ -500,7 +502,7 @@ export function TeacherStudent() {
   );
 }
 
-export function Handout() {
+export function Handout({ practice = false }: { practice?: boolean } = {}) {
   const qc = useQueryClient();
   const taskKey = practice ? ['tasks', 'ready', 'practice'] : ['tasks', 'ready'];
   const q = useQuery({ queryKey: taskKey, queryFn: () => api<{ items: (TaskView & { studentName: string })[] }>('/tasks?status=COMPLETED') });

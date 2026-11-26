@@ -7,9 +7,15 @@ import { Loading } from './components/ui';
 import { Login, ChangePassword } from './pages/Auth';
 import { Account } from './pages/shared/Account';
 import { TaskDetail } from './pages/shared/TaskDetail';
-import { TeacherHome, TeacherPoints, TeacherPrint, Handout, TeacherTasks, TeacherStudents, TeacherStudent } from './pages/teacher';
-import { AdminShell, Today, Data, Print, Pickup, Points, Students, Catalog, Printers, Accounts, Orders, Resolve, Audit } from './pages/admin';
+import { TeacherHome, TeacherPoints, TeacherPrint, Handout, TeacherTasks, TeacherClassroom, TeacherStudents, TeacherStudent } from './pages/teacher';
+import { AdminShell, Today, Data, Print, Pickup, Points, Students, Catalog, Printers, Accounts, Orders, Resolve, Audit, StudentTimeline } from './pages/admin';
 import { TechShell, TechSettings, TechAccounts } from './pages/tech';
+import { CoursePackages } from './pages/admin/CoursePackages';
+import { ScheduleAdmin } from './pages/admin/ScheduleAdmin';
+import { Followups } from './pages/admin/Followups';
+import { OnboardingGuide } from './components/OnboardingGuide';
+import { LearningCenter } from './pages/shared/LearningCenter';
+import { Experiments } from './pages/admin/Experiments';
 
 export function App() {
   const { me, loading } = useAuth();
@@ -18,7 +24,6 @@ export function App() {
   const isPracticePath = loc.pathname.startsWith('/practice/');
   useEffect(() => { if (!isTechPath && !isPracticePath && me && !me.mustChangePassword) return connectRealtime(); }, [me?.id, me?.mustChangePassword, isTechPath, isPracticePath]);
   useEffect(() => { window.scrollTo(0, 0); }, [loc.pathname]);
-  if (loc.pathname.startsWith('/tech')) return <TechApp />;
   if (loading) return <div className="ty phone"><Loading /></div>;
   if (!me) return <Login />;
   if (me.mustChangePassword) return <ChangePassword />;
