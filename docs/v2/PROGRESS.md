@@ -6,7 +6,7 @@ Updated: 2026-11-26 (Asia/Singapore)
 
 - Goal: improve effective lesson consumption through truthful attendance/package operations, teacher efficiency, learning incentives, and data-driven operational improvement. See [GOAL.md](GOAL.md).
 - Branch: `feat/taiyue-v2-platform` in isolated worktree `/private/tmp/taiyue-v2`.
-- Latest implementation commit before this UI follow-up: `e9efce9`, on `feat/taiyue-v2-platform`. PR #11 remains open and draft.
+- Latest implementation commit: `346ca7b` (course-picker border and text spacing), on `feat/taiyue-v2-platform`. PR #11 remains open and draft.
 - Base: latest fetched `origin/main` at `0f0f2a8` (V1.2, PR #10).
 - Latest functional milestone: teacher order review, print progress, issue/cancel reporting, and handoff can now be practiced with synthetic data; simulated handoff resets on refresh and never calls task or pickup endpoints. Practice direct-link login now permits only `/auth/login` and `/auth/me` through real authentication. Earlier administrator CSV import practice uses the real preview UI with a memory-only directory; duplicate validation, class assignment, and refresh reset were browser verified. The mobile onboarding launcher returns to document flow after page content, so it cannot cover student choices. Account creation and membership changes reject missing, inactive, or cross-store classes; role-only changes close historical membership and clear stale class links.
 - Draft PR: [#11](https://github.com/lloyd-c137/taiyue-yinfang/pull/11), OPEN/DRAFT with the student-picker and teacher-handoff milestones pushed. `gh pr checks 11` reports no checks on this branch. Production remains undeployed.
