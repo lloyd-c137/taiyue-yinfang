@@ -576,6 +576,12 @@ for class_id in (standard_class, compact_class):
         'classId': class_id, 'startsAt': experiment_session_start.isoformat(),
         'endsAt': (experiment_session_start + timedelta(hours=1)).isoformat(), 'source': 'EXTRA',
     }, admin)
+cancelled_session, _ = ok('POST', '/admin/sessions', {
+    'classId': compact_class, 'startsAt': (experiment_session_start + timedelta(hours=2)).isoformat(),
+    'endsAt': (experiment_session_start + timedelta(hours=3)).isoformat(), 'source': 'EXTRA',
+}, admin)
+ok('POST', f"/admin/sessions/{cancelled_session['id']}/cancel", {}, admin)
+d1(f"UPDATE lesson_sessions SET starts_at='{(experiment_session_start - timedelta(seconds=1)).isoformat()}', ends_at='{experiment_session_start.isoformat()}' WHERE id='{cancelled_session['id']}'")
 time_until_session = (experiment_session_start - datetime.now(timezone.utc)).total_seconds()
 if time_until_session > 0:
     time.sleep(time_until_session + 0.1)

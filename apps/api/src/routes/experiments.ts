@@ -50,7 +50,7 @@ async function experimentDetail(db: D1Database, storeId: string, experiment: any
       SUM(o.status='CONSUMED' AND r.attendance_status IN ('PRESENT','MAKEUP')) AS consumedCredits,
       SUM(o.status='NO_VALID_CREDITS' AND r.attendance_status IN ('PRESENT','MAKEUP')) AS noValidCredits
     FROM experiment_assignments a JOIN lesson_sessions s ON s.class_id=a.class_id AND s.store_id=a.store_id
-      AND s.starts_at>=? AND s.starts_at<?
+      AND s.status<>'CANCELLED' AND s.starts_at>=? AND s.starts_at<?
     LEFT JOIN lesson_roster r ON r.lesson_session_id=s.id AND r.store_id=s.store_id
     LEFT JOIN lesson_credit_outcomes o ON o.lesson_session_id=s.id AND o.store_id=s.store_id AND o.student_id=r.student_id
     WHERE a.store_id=? AND a.experiment_id=? GROUP BY a.variant`, experiment.startsAt, experiment.endsAt < timestamp ? experiment.endsAt : timestamp, storeId, experiment.id);
