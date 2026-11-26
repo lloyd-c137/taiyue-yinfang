@@ -20,7 +20,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 - Read-only audit confirmed staging D1 migration-lineage and TECH role CHECK mismatch.
 - Previous temporary Worker update was rolled back; current health is staging and no new unified TECH user was created.
 - Added bounded project-settings printer identity fallback in main 3MF parser and regression coverage; API suite (74 tests) and API typecheck pass.
-- Added `scripts/test-legacy-tech-upgrade.py` and `pnpm test:legacy-tech-upgrade`; it reconstructs real legacy migrations with synthetic rows and reproduces the locale-loss and duplicate-column blockers in isolation.
+- Added `scripts/test-legacy-tech-upgrade.py` and `pnpm test:legacy-tech-upgrade`; it reconstructs pinned legacy migrations, reproduces the ordinary replay blockers, then applies an audited test-only DDL allowlist and locale restore. The resulting shared columns and main indexes match a fresh main schema; synthetic records and foreign keys pass.
 - Full `pnpm test`, `pnpm typecheck`, `pnpm build`, `pnpm i18n:check`, `pnpm test:v1-upgrade`, onboarding/credit migration tests, and Connector Node tests pass. Gateway Python tests remain NOT_TESTED because dependency installation stalled.
 - Playwright visually loaded the main login screen, but `/api/v1/auth/me` returned 500 because the API was not running; authenticated browser role flows remain unverified.
 

@@ -27,7 +27,9 @@ Status as of 2026-11-26.
 | Onboarding migration | PASS | `python3 scripts/test-onboarding-migration.py` preserves v1 completion and accepts REVIEWED. |
 | Credit policy migration | PASS | `python3 scripts/test-credit-policy-migration.py` freezes historical policy and preserves outcomes. |
 | Legacy schema reconstruction | PASS | `pnpm test:legacy-tech-upgrade` replays 12 pinned old migration fixtures into in-memory SQLite with synthetic rows. |
-| Legacy to main replay compatibility | FAIL (expected and contained) | Main 0016 conflicts on duplicate `printers.gateway_id`; main 0015 drops the existing `preferred_locale` value. No shared database was changed. |
+| Ordinary legacy to main replay | FAIL (expected and contained) | Main 0016 conflicts on duplicate `printers.gateway_id`; main 0015 drops the existing `preferred_locale` value. |
+| Guarded isolated schema replay | PASS | Test-only allowlist skips verified duplicate DDL, preserves locale, applies main 0016–0041, and matches shared columns, CHECKs, FKs, unique constraints, and indexes to a fresh main database. No shared database was changed. |
+| Production D1 bridge and migration ledger | NOT_TESTED | The test harness does not execute against D1 or reconcile Cloudflare `d1_migrations`; interruption/recovery path still needs implementation and rehearsal. |
 | Unified TECH account conversion | NOT_TESTED | Test confirms no implicit promotion; explicit identity/store authorization mapping remains unspecified. |
 | Gateway Python suite | NOT_TESTED | System Python 3.9 lacks pytest; dependency installation in a temporary Python 3.11 venv stalled and was stopped. No repo files were changed by the install attempt. |
 | Connector Node tests | PASS | `node --test tools/p2s-connection/telemetry.test.mjs`: 4 passed. |

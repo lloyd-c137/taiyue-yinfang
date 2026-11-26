@@ -1,6 +1,6 @@
 # Database Migration Plan
 
-Status: BLOCKED for shared/online D1; isolated fixture proves the current main chain is not replay-safe on the legacy lineage.
+Status: isolated guarded replay PASS; production D1 bridge and migration-ledger reconciliation BLOCKED / NOT_TESTED.
 
 ## Non-negotiable
 
@@ -30,4 +30,6 @@ Main's migration chain begins with `0012_teacher_only_makerworld.sql`, while rem
 1. Main `0015_tech_role.sql` rebuilds `users` without `preferred_locale`, so a non-default preference is lost before `0016` recreates the column with `zh-CN` default.
 2. Main `0016_i18n_p2s_onboarding.sql` fails on the legacy schema at duplicate `printers.gateway_id`.
 
-The test deliberately does not claim a compatibility upgrade. A replay-safe bridge still needs explicit per-migration handling and representative preservation assertions before any shared database write.
+The script then runs an explicit test-only allowlist for known equivalent duplicate columns/tables/indexes, preserves locale values around the main users rebuild, applies main `0016`–`0041`, and compares every shared table's columns, CHECKs, foreign keys, unique constraints, and main indexes to a clean database upgraded through the full main chain. Synthetic balances, point ledger, model/order, Gateway command store ownership, sessions, favorites, legacy auth separation, and foreign keys are checked. This isolated schema replay passes.
+
+This is not yet a production bridge: it does not write Cloudflare's `d1_migrations` ledger or execute through the D1 API. The test does confirm a failed ordinary `0016` rolls back its earlier statements in the SQLite transaction, but interruption and resume across the complete chain have not been rehearsed. Before a real cutover, convert the allowlist into a reviewable one-time D1 runbook/script that accounts for D1 transaction boundaries, captures and restores `preferred_locale`, marks or records each migration exactly once, and is tested against a protected backup of the exact target schema. No online write is authorized here.
