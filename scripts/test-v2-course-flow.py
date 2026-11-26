@@ -442,6 +442,23 @@ package_body = {
     'purchasedAt': (now - timedelta(days=1)).isoformat(), 'validFrom': (now - timedelta(days=1)).isoformat(),
     'expiresAt': None,
 }
+rollback_sql = (
+    f"SELECT (SELECT COUNT(*) FROM course_packages WHERE store_id='main' AND student_id='{student['id']}') AS packages, "
+    f"(SELECT COUNT(*) FROM course_credit_ledger WHERE store_id='main' AND student_id='{student['id']}') AS credits, "
+    f"(SELECT COUNT(*) FROM audit_logs WHERE action='course_package.created' AND json_extract(detail_json,'$.studentId')='{student['id']}') AS audits, "
+    f"(SELECT COUNT(*) FROM domain_events WHERE store_id='main' AND student_id='{student['id']}' "
+    "AND type IN ('course.package.created','course.credit.purchase','course.credit.gift')) AS events;"
+)
+rollback_baseline = d1_rows(rollback_sql)
+d1("CREATE TRIGGER fail_package_event_for_test BEFORE INSERT ON domain_events "
+   "WHEN NEW.type='course.credit.purchase' BEGIN SELECT RAISE(ABORT,'injected course event failure'); END;")
+failed_status, _, _, _ = call('POST', '/admin/courses/packages', {**package_body, 'name': '事务回滚验证'}, admin,
+                              {'idempotency-key': f'package-rollback-{suffix}'})
+d1('DROP TRIGGER fail_package_event_for_test;')
+rollback_after = d1_rows(rollback_sql)
+check(failed_status >= 500 and rollback_after == rollback_baseline,
+      f"failed purchase-event write rolls back package, credit ledgers, audit, and domain events "
+      f"(status={failed_status}, unchanged={rollback_after == rollback_baseline})")
 idem = {'idempotency-key': f'package-flow-{suffix}'}
 status, package, _, _ = call('POST', '/admin/courses/packages', package_body, admin, idem)
 check(status == 201, 'record package purchase and gift')
