@@ -550,6 +550,24 @@ quote, _ = ok('POST', '/quotes', {
 }, teacher_token)
 task_body = {'studentId': student['id'], 'handleModelId': model['id'], 'handleColor': 'red', 'quantity': 1, 'expectedTotal': quote['total']}
 order_key = {'idempotency-key': f'wish-redemption-{suffix}'}
+redemption_rollback_sql = (
+    f"SELECT (SELECT COUNT(*) FROM print_tasks WHERE store_id='main' AND student_id='{student['id']}') AS tasks, "
+    f"(SELECT COUNT(*) FROM point_ledger WHERE user_id='{student['id']}' AND kind='HOLD') AS holds, "
+    f"(SELECT COUNT(*) FROM audit_logs WHERE actor_id='{teacher['id']}' AND action='task.create') AS audits, "
+    f"COALESCE((SELECT balance FROM wallets WHERE user_id='{student['id']}'),0) AS balance, "
+    f"COALESCE((SELECT held FROM wallets WHERE user_id='{student['id']}'),0) AS held;"
+)
+redemption_rollback_baseline = d1_rows(redemption_rollback_sql)
+d1(f"CREATE TRIGGER fail_redemption_event_for_test BEFORE INSERT ON task_events "
+   f"WHEN NEW.actor_id='{teacher['id']}' AND NEW.from_status IS NULL AND NEW.to_status='QUEUED' "
+   "BEGIN SELECT RAISE(ABORT,'injected redemption event failure'); END;")
+redemption_failure_status, _, _, _ = call('POST', '/tasks', task_body, teacher_token,
+                                          {'idempotency-key': f'redemption-rollback-{suffix}'})
+d1('DROP TRIGGER fail_redemption_event_for_test;')
+redemption_rollback_after = d1_rows(redemption_rollback_sql)
+check(redemption_failure_status >= 500 and redemption_rollback_after == redemption_rollback_baseline,
+      f"failed redemption task-event write rolls back task, point hold, audit, and wallet "
+      f"(status={redemption_failure_status}, unchanged={redemption_rollback_after == redemption_rollback_baseline})")
 order_status, order, _, _ = call('POST', '/tasks', task_body, teacher_token, order_key)
 order_retry_status, order_retry, _, order_retry_headers = call('POST', '/tasks', task_body, teacher_token, order_key)
 changed_order_status, changed_order, _, _ = call('POST', '/tasks', {**task_body, 'quantity': 2}, teacher_token, order_key)
