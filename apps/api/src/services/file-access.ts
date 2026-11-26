@@ -77,9 +77,14 @@ export async function assertGatewayCanReadFile(db: D1Database, gateway: GatewayI
     WHERE t.store_id=? AND t.status IN ('QUEUED','PREPARING','READY','PRINTING','PAUSED')
       AND json_extract(t.snapshot_json,'$.handle.stlKey')=?`, gateway.store_id, key)) return;
 
-  const task = /^tasks\/([0-9A-Z]{26})\/[A-Za-z0-9._-]{1,80}$/.exec(key);
+  const task = /^tasks\/([0-9A-Z]{26})\/(?:print\.3mf|print\.gcode\.3mf)$/.exec(key);
   if (!task) throw forbidden();
-  if (!(await one(db, 'SELECT id FROM print_tasks WHERE id=? AND store_id=?', task[1], gateway.store_id))) throw forbidden();
+  const artifact = await one(db, `SELECT t.id FROM print_tasks t
+    JOIN printers p ON p.id=t.printer_id AND p.store_id=t.store_id
+    WHERE t.id=? AND t.store_id=? AND t.status='STARTING' AND t.artifact_key=?
+      AND p.gateway_id=?`,
+  task[1], gateway.store_id, key, gateway.id);
+  if (!artifact) throw forbidden();
 }
 
 /** Gateway uploads may only target an existing model or task in its store. */
@@ -92,7 +97,13 @@ export async function assertGatewayCanWriteFile(db: D1Database, gateway: Gateway
     if (!validation) throw forbidden();
     return;
   }
-  const task = /^tasks\/([0-9A-Z]{26})\/[A-Za-z0-9._-]{1,80}$/.exec(key);
-  if (task && await one(db, 'SELECT id FROM print_tasks WHERE id=? AND store_id=?', task[1], gateway.store_id)) return;
+  const task = /^tasks\/([0-9A-Z]{26})\/(?:proof\.png|base\.stl|print\.3mf|print\.gcode\.3mf)$/.exec(key);
+  if (!task) throw forbidden();
+  const preparation = await one(db, `SELECT t.id FROM print_tasks t
+    JOIN gateway_commands c ON c.task_id=t.id
+    WHERE t.id=? AND t.store_id=? AND t.status='PREPARING'
+      AND c.store_id=? AND c.gateway_id=? AND c.type='task.prepare' AND c.status IN ('SENT','ACKED')`,
+  task[1], gateway.store_id, gateway.store_id, gateway.id);
+  if (preparation) return;
   throw forbidden();
 }

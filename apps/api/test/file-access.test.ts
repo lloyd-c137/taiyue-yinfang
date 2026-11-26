@@ -30,7 +30,8 @@ function fakeDb({ taskStudent = 'student-1', visibleStudents = ['student-1'], ow
 }
 
 function gatewayDb({ task = true, model = true, printer = true, operation = true, validation = false, font = false, activeModel = false,
-  modelValidation = false, validationStore = 'store-1', modelStatus = 'VALIDATING', commandStatus = 'SENT' } = {}) {
+  modelValidation = false, validationStore = 'store-1', modelStatus = 'VALIDATING', commandStatus = 'SENT',
+  taskArtifact = false, taskPreparation = false, taskStatus = 'STARTING', taskCommandStatus = 'SENT', taskCommandGateway = 'gateway-1', taskPrinterGateway = 'gateway-1', taskId = '01M00000000000000000000000', taskArtifactKey = `tasks/01M00000000000000000000000/print.3mf` } = {}) {
   return {
     prepare(sql: string) {
       return {
@@ -38,6 +39,9 @@ function gatewayDb({ task = true, model = true, printer = true, operation = true
           return { async first() {
             if (sql.includes('FROM fonts WHERE file_key')) return font ? { id: 'font-1' } : null;
             if (sql.includes("m.kind='HANDLE' AND m.status='VALIDATING'")) return modelValidation && args[0] === 'mw-1218053' && args[1] === validationStore && modelStatus === 'VALIDATING' && ['PENDING', 'SENT', 'ACKED'].includes(String(commandStatus)) ? { id: 'mw-1218053' } : null;
+            if (sql.includes("t.status='STARTING'")) return taskArtifact && taskStatus === 'STARTING' && args[0] === taskId && args[1] === 'store-1' && args[2] === taskArtifactKey && args[3] === taskPrinterGateway ? { id: taskId } : null;
+            if (sql.includes("t.status='PREPARING'")) return taskPreparation && taskStatus === 'PREPARING' && args[0] === taskId && args[1] === 'store-1' && args[2] === 'store-1' && args[3] === taskCommandGateway && ['SENT', 'ACKED'].includes(taskCommandStatus) ? { id: taskId } : null;
+            if (sql.includes('m.source_key=?')) return validation && args[1] === 'store-1' ? { id: 'model-1' } : null;
             if (sql.includes('JOIN gateway_commands')) return validation && args[1] === 'store-1' ? { id: 'model-1' } : null;
             if (sql.includes('FROM print_tasks t')) return activeModel && args[0] === 'store-1' ? { id: 'task-1' } : null;
             if (sql.includes('FROM print_tasks')) return task && args[1] === 'store-1' ? { id: args[0] } : null;
@@ -129,10 +133,16 @@ describe('R2 file object authorization', () => {
     await expect(assertGatewayCanReadFile(gatewayDb(), gateway, 'models/mw-1218053/source-v2.stl')).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
     await expect(assertGatewayCanReadFile(gatewayDb({ font: true }), gateway, 'fonts/font_1.woff2')).resolves.toBeUndefined();
     await expect(assertGatewayCanReadFile(gatewayDb(), gateway, 'fonts/unknown.woff2')).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
-    await expect(assertGatewayCanReadFile(gatewayDb(), gateway, 'tasks/01M00000000000000000000000/handle.stl')).resolves.toBeUndefined();
-    await expect(assertGatewayCanReadFile(gatewayDb({ task: false }), gateway, 'tasks/01M00000000000000000000000/handle.stl'))
+    const taskId = '01M00000000000000000000000', artifactKey = `tasks/${taskId}/print.gcode.3mf`;
+    await expect(assertGatewayCanReadFile(gatewayDb({ taskArtifact: true, taskArtifactKey: artifactKey }), gateway, artifactKey)).resolves.toBeUndefined();
+    await expect(assertGatewayCanReadFile(gatewayDb(), gateway, artifactKey)).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertGatewayCanReadFile(gatewayDb({ taskArtifact: true, taskArtifactKey: artifactKey, taskStatus: 'READY' }), gateway, artifactKey))
       .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
-    await expect(assertGatewayCanReadFile(gatewayDb(), gateway, 'tasks/not-a-task/handle.stl'))
+    await expect(assertGatewayCanReadFile(gatewayDb({ taskArtifact: true, taskArtifactKey: artifactKey, taskPrinterGateway: 'gateway-2' }), gateway, artifactKey))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertGatewayCanReadFile(gatewayDb({ taskArtifact: true, taskArtifactKey: artifactKey }), gateway, `tasks/${taskId}/proof.png`))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertGatewayCanReadFile(gatewayDb(), gateway, 'tasks/not-a-task/print.3mf'))
       .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
     await expect(assertGatewayCanReadFile(gatewayDb(), gateway, `printer-uploads/${printerId}/${uploadId}/payload`)).resolves.toBeUndefined();
     await expect(assertGatewayCanReadFile(gatewayDb({ operation: false }), gateway, `printer-uploads/${printerId}/${uploadId}/payload`))
@@ -146,7 +156,21 @@ describe('R2 file object authorization', () => {
       .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
     await expect(assertGatewayCanWriteFile(gatewayDb({ modelValidation: true, modelStatus: 'READY', commandStatus: 'DONE' }), gateway, 'models/mw-1218053/handle.stl'))
       .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
-    await expect(assertGatewayCanWriteFile(gatewayDb({ task: false }), gateway, 'tasks/01M00000000000000000000000/proof.png'))
+    for (const name of ['proof.png', 'base.stl', 'print.3mf', 'print.gcode.3mf']) {
+      await expect(assertGatewayCanWriteFile(gatewayDb({ taskPreparation: true, taskStatus: 'PREPARING', taskCommandStatus: 'ACKED' }), gateway, `tasks/${taskId}/${name}`)).resolves.toBeUndefined();
+    }
+    await expect(assertGatewayCanWriteFile(gatewayDb({ taskPreparation: true, taskStatus: 'PREPARING', taskCommandStatus: 'SENT' }), gateway, `tasks/${taskId}/print.3mf`)).resolves.toBeUndefined();
+    await expect(assertGatewayCanWriteFile(gatewayDb({ taskPreparation: true, taskStatus: 'PREPARING', taskCommandStatus: 'FAILED' }), gateway, `tasks/${taskId}/print.3mf`))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertGatewayCanWriteFile(gatewayDb({ taskPreparation: true, taskStatus: 'READY' }), gateway, `tasks/${taskId}/print.3mf`))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(assertGatewayCanWriteFile(gatewayDb({ taskPreparation: true, taskStatus: 'PREPARING', taskCommandGateway: 'gateway-2' }), gateway, `tasks/${taskId}/print.3mf`))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    for (const name of ['other.bin', 'handle.stl', 'proof.png.bak']) {
+      await expect(assertGatewayCanWriteFile(gatewayDb({ taskPreparation: true, taskStatus: 'PREPARING' }), gateway, `tasks/${taskId}/${name}`))
+        .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    }
+    await expect(assertGatewayCanWriteFile(gatewayDb(), gateway, `tasks/${taskId}/print.3mf`))
       .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
   });
 });

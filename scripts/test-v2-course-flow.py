@@ -925,14 +925,26 @@ completed_model_write, _, _, _ = call('PUT', model_handle_path, {'synthetic': 'c
 check(foreign_model_write == 403 and authorized_model_write == 200 and bool(authorized_model_body.get('sha256')) and completed_model_write == 403,
       f'gateway model writes require a same-store active validation command (statuses {foreign_model_write}/{authorized_model_write}/{completed_model_write}, body {authorized_model_body})')
 
-cache_probe_key = f"tasks/{order['id']}/cache-probe.bin"
+file_printer, _ = ok('POST', '/admin/printers', {
+    'name': f'ACL-{suffix}', 'serial': f'ACL{suffix}', 'lanIp': '10.0.0.99', 'gatewayId': gateway_setup['id'], 'driver': 'SIMULATED',
+}, admin)
+file_task_id = order['id']
+prepare_command = secrets.token_hex(13).upper()
+d1(f"UPDATE print_tasks SET status='PREPARING',printer_id=NULL,artifact_key=NULL WHERE id='{file_task_id}' AND store_id='main';")
+d1(f"INSERT INTO gateway_commands(id,store_id,gateway_id,task_id,type,payload_json,status,created_at) VALUES('{prepare_command}','main','{gateway_setup['id']}','{file_task_id}','task.prepare','{{}}','SENT','2026-11-25T12:00:00.000Z');")
+cache_probe_key = f"tasks/{file_task_id}/print.3mf"
 cache_probe_write, _, _, _ = call('PUT', '/gateway/files/' + cache_probe_key, {'synthetic': 'cache-control-probe'}, extra=gateway_headers)
-d1(f"UPDATE print_tasks SET base_stl_key='{cache_probe_key}' WHERE id='{order['id']}' AND store_id='main';")
+unsupported_task_write, _, _, _ = call('PUT', '/gateway/files/' + f"tasks/{file_task_id}/cache-probe.bin", {'synthetic': 'unsupported'}, extra=gateway_headers)
+d1(f"UPDATE print_tasks SET status='STARTING',printer_id='{file_printer['id']}',artifact_key='{cache_probe_key}' WHERE id='{file_task_id}' AND store_id='main';")
 gateway_file_status, _, _, gateway_file_headers = call('GET', '/gateway/files/' + cache_probe_key, extra=gateway_headers)
+other_gateway_setup, _ = ok('POST', '/admin/gateways', {'name': f'ACL-other-{suffix}'}, admin)
+wrong_gateway_status, _, _, _ = call('GET', '/gateway/files/' + cache_probe_key,
+    extra={'authorization': 'Bearer ' + other_gateway_setup['token']})
 browser_file_status, _, _, browser_file_headers = call('GET', '/files/' + cache_probe_key, token=admin)
 anonymous_gateway_status, _, _, anonymous_gateway_headers = call('GET', '/gateway/files/' + cache_probe_key)
-check(cache_probe_write == 200 and gateway_file_status == 200 and gateway_file_headers.get('cache-control') == 'no-store' and
+check(cache_probe_write == 200 and unsupported_task_write == 403 and gateway_file_status == 200 and
+      wrong_gateway_status == 403 and gateway_file_headers.get('cache-control') == 'no-store' and
       browser_file_status == 200 and browser_file_headers.get('cache-control') == 'no-store' and
       anonymous_gateway_status == 401 and anonymous_gateway_headers.get('cache-control') == 'no-store',
-      'successful private browser and Gateway file reads, plus unauthenticated Gateway failures, all return no-store')
+      'task artifacts require exact preparation/start state, filename, assigned Gateway, and no-store reads')
 print('PASS isolated D1 migration chain and Worker API flow through course consumption')
