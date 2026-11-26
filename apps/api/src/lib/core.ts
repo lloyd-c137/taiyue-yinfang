@@ -123,7 +123,7 @@ export const domainEventStmt = (db: D1Database, input: {
   return stmt(db, `INSERT INTO domain_events
     (id,type,schema_version,store_id,actor_id,actor_role,entity_type,entity_id,student_id,teacher_id,occurred_at,recorded_at,correlation_id,source,payload_json)
     VALUES(?,?,1,?,?,?,?,?,?,?,?,?,?,?,?)`, id(), input.type, input.actor.storeId, input.actor.id,
-    input.actor.role === 'ADMIN' ? 'ADMIN' : 'TEACHER', input.entityType, input.entityId, input.studentId ?? null, input.teacherId ?? null,
+    input.actor.role === 'TEACHER' ? 'TEACHER' : 'ADMIN', input.entityType, input.entityId, input.studentId ?? null, input.teacherId ?? null,
     input.occurredAt ?? recordedAt, recordedAt, input.correlationId ?? id(), input.source ?? 'API', JSON.stringify(input.payload ?? {}));
 };
 

@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { ModelPatchReq, BulkPriceReq, PricingSaveReq, DesignSaveReq, validateDesign, handlePointsFor, basePointsFor, quote, PricingRule, SealDesign, MODEL_CATEGORIES, gradeMatches } from '@taiyue/shared';
 import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, unprocessable, auditStmt, getSettings } from '../lib/core';
-import { requireAuth, requireRole, assertCanActOnStudent } from '../lib/auth';
+import { requireAuth, requireRole, isAdminRole, assertCanActOnStudent } from '../lib/auth';
 import { sha256Hex } from '../lib/crypto';
 import { currentRule, price } from '../services/tasks';
 import { enqueueStmt } from '../services/gateway';
@@ -49,7 +49,7 @@ const MODEL_COLS = `id, title, category, status, cover_key AS coverKey, points, 
 catalog.get('/models', requireRole('TEACHER', 'ADMIN'), async (c) => {
   const a = c.get('actor');
   const { rule } = await currentRule(c.env.DB);
-  const admin = a.role === 'ADMIN' && c.req.query('all') === '1';
+  const admin = isAdminRole(a.role) && c.req.query('all') === '1';
   const grade = (c.req.query('grade') ?? 'ALL') as 'LOW' | 'HIGH' | 'ALL';
   const rows = await all<any>(c.env.DB, `SELECT ${MODEL_COLS} FROM models WHERE kind='HANDLE' ${admin ? '' : "AND status='LISTED'"}
     ORDER BY CASE grade_band WHEN 'LOW' THEN 0 WHEN 'HIGH' THEN 1 ELSE 2 END, COALESCE(source_rank, 9999), title`);

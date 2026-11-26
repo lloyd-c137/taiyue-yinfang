@@ -10,26 +10,39 @@ import { Model, shortTitle } from '../shared/catalog';
 import { StudentProfile, KIND_LABEL, cleanReason } from '../shared/StudentProfile';
 import { Coach, SlideArt, Welcome, useOnboarding } from '../../components/onboarding';
 
-// 门店管理员后台：不出现任何打印、打印机、订单处理的内容（那些在技术员后台）
+// 管理员工作台；技术工具由 TECH 角色在同一导航中补充显示。
 const NAV = [
   { to: '/a', icon: 'home', label: '今天', end: true }, { to: '/a/pickup', icon: 'gift', label: '发成品' }, { to: '/a/students', icon: 'user', label: '学生' },
   { to: '/a/points', icon: 'coins', label: '积分' }, { to: '/a/catalog', icon: 'cube', label: '模型和价格' }, { to: '/a/data', icon: 'chart', label: '数据' }, { to: '/a/accounts', icon: 'users', label: '账号和设置' },
 ];
+const TECH_ADMIN_NAV = [
+  { to: '/a/courses', icon: 'coins', label: '课包管理' }, { to: '/a/schedule', icon: 'clock', label: '班级与排课' },
+  { to: '/a/followups', icon: 'alert', label: '学生跟进' }, { to: '/a/experiments', icon: 'chart', label: '产品实验' },
+];
+const TECH_TOOLS_NAV = [
+  ['/tech/orders', 'list', '订单'], ['/tech/print', 'printer', '打印调度'], ['/tech/printers', 'wrench', '打印机和网关'],
+  ['/tech/settings', 'gear', '打印设置'], ['/tech/audit', 'clock', '技术操作记录'], ['/tech/accounts', 'users', '技术员账号'],
+] as const;
 const useToday = (enabled = true) => useQuery({ queryKey: ['today'], queryFn: () => api<any>('/admin/today'), refetchInterval: 30_000, enabled });
 
 export function AdminShell({ children, practice = false }: { children: ReactNode; practice?: boolean }) {
   const me = useMe();
   const t = useToday(!practice);
+  const adminNav: { to: string; icon: string; label: string; end?: boolean }[] = [...NAV, ...(me.role === 'TECH' ? TECH_ADMIN_NAV : [])];
   if (practice) return <div className="ty adminshell"><main className="adminmain" style={{ maxWidth: 1280, width: '100%', margin: '0 auto' }}>{children}</main></div>;
   return (
     <div className="ty adminshell">
       <aside className="side" aria-label="管理后台导航">
         <div className="row" style={{ padding: '4px 8px 18px', gap: 10 }}><Mascot s={40} /><b style={{ fontSize: 20, fontWeight: 900, color: '#D23B32' }}>太悦印坊</b></div>
-        {NAV.map((n) => (
+        {adminNav.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav${isActive ? ' on' : ''}`} style={{ fontSize: 17, height: 54 }}>
             <Icon n={n.icon} s={26} />{n.label}{n.to === '/a/pickup' && t.data?.todo.pickup ? <span className="pill p-bam" style={{ marginLeft: 'auto' }}>{t.data.todo.pickup}</span> : null}
           </NavLink>
         ))}
+        {me.role === 'TECH' && <>
+          <div className="lbl" style={{ padding: '12px 10px 4px' }}>技术管理</div>
+          {TECH_TOOLS_NAV.map(([to, icon, label]) => <NavLink key={to} to={to} className={({ isActive }) => `nav${isActive ? ' on' : ''}`} style={{ fontSize: 16, height: 48 }}><Icon n={icon} s={23} />{label}</NavLink>)}
+        </>}
         <ReplayTutorial />
         <div className="row" style={{ marginTop: 8, padding: '12px 8px 0', borderTop: '2px solid #F1EEE9' }}>
           <Avatar name={me.displayName} s={36} /><b style={{ fontSize: 15, flex: 1 }}>{me.displayName}</b>

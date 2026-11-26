@@ -40,35 +40,36 @@ export const onboardingEvidenceIds = new Set(Object.keys(evidence));
 const stepById = new Map([...TEACHER_GUIDE.map((step) => ['TEACHER', step] as const), ...ADMIN_GUIDE.map((step) => ['ADMIN', step] as const)].map(([role, step]) => [step.id, { role, step }]));
 
 onboarding.use('*', requireAuth(), requireRole('TEACHER', 'ADMIN'));
+const guideRole = (role: Actor['role']) => role === 'TEACHER' ? 'TEACHER' : 'ADMIN';
 onboarding.get('/progress', async (c) => {
-  const actor = c.get('actor');
-  const steps = await all<any>(c.env.DB, 'SELECT step_id AS stepId,status,completed_at AS completedAt FROM onboarding_progress WHERE user_id=? AND role=? AND guide_version=?', actor.id, actor.role, VERSION);
+  const actor = c.get('actor'), role = guideRole(actor.role);
+  const steps = await all<any>(c.env.DB, 'SELECT step_id AS stepId,status,completed_at AS completedAt FROM onboarding_progress WHERE user_id=? AND role=? AND guide_version=?', actor.id, role, VERSION);
   return c.json({ version: VERSION, steps });
 });
 onboarding.post('/steps/:stepId', async (c) => {
-  const actor = c.get('actor'), stepId = c.req.param('stepId');
+  const actor = c.get('actor'), role = guideRole(actor.role), stepId = c.req.param('stepId');
   const body = z.object({ action: z.enum(['verify', 'review', 'skip', 'restart']) }).strict().parse(await c.req.json());
   if (body.action === 'restart') {
     await c.env.DB.batch([
-      c.env.DB.prepare('DELETE FROM onboarding_progress WHERE user_id=? AND role=? AND guide_version=?').bind(actor.id, actor.role, VERSION),
+      c.env.DB.prepare('DELETE FROM onboarding_progress WHERE user_id=? AND role=? AND guide_version=?').bind(actor.id, role, VERSION),
       domainEventStmt(c.env.DB, { actor, type: 'onboarding.guide.restarted', entityType: 'onboarding_guide', entityId: String(VERSION),
         occurredAt: now(), correlationId: c.get('requestId'), payload: { version: VERSION } }),
     ]);
     return c.json({ restarted: true });
   }
   const entry = stepById.get(stepId);
-  if (!entry || actor.role !== entry.role) throw bad('这一步不适用于当前账号', 'ONBOARDING_STEP_INVALID');
+  if (!entry || role !== entry.role) throw bad('这一步不适用于当前账号', 'ONBOARDING_STEP_INVALID');
   if (body.action === 'review' && entry.step.kind !== 'read') throw bad('请完成页面里的实际操作后再验证', 'ONBOARDING_ACTION_REQUIRED');
   if (body.action === 'verify') {
     const rule = evidence[stepId];
-    if (entry.step.kind !== 'action' || !rule || actor.role !== rule.role) throw bad('这一步没有可验证的操作', 'ONBOARDING_STEP_INVALID');
+    if (entry.step.kind !== 'action' || !rule || role !== rule.role) throw bad('这一步没有可验证的操作', 'ONBOARDING_STEP_INVALID');
     if (!(await one(c.env.DB, rule.sql, actor.id))) return c.json({ verified: false, message: '还没有找到对应的实际操作记录' });
   }
   const status = body.action === 'verify' ? 'COMPLETED' : body.action === 'review' ? 'REVIEWED' : 'SKIPPED', completedAt = now();
   await c.env.DB.batch([
     c.env.DB.prepare(`INSERT INTO onboarding_progress(user_id,role,guide_version,step_id,status,completed_at) VALUES(?,?,?,?,?,?)
       ON CONFLICT(user_id,role,guide_version,step_id) DO UPDATE SET status=excluded.status,completed_at=excluded.completed_at`)
-      .bind(actor.id, actor.role, VERSION, stepId, status, completedAt),
+      .bind(actor.id, role, VERSION, stepId, status, completedAt),
     domainEventStmt(c.env.DB, { actor, type: `onboarding.step.${status.toLowerCase()}`, entityType: 'onboarding_step', entityId: stepId,
       occurredAt: completedAt, correlationId: c.get('requestId'), payload: { version: VERSION, stepId } }),
   ]);

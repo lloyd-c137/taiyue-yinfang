@@ -133,7 +133,7 @@ export async function createTask(env: Env, actor: Actor, input: { studentId: str
 export function presentTask(t: TaskRow, viewerRole: string, extra: Record<string, unknown> = {}) {
   const snap = JSON.parse(t.snapshot_json);
   const fs = friendlyStatus(t.status);
-  const isAdmin = viewerRole === 'TECH';
+  const isAdmin = viewerRole === 'ADMIN' || viewerRole === 'TECH';
   const base = {
     id: t.id, taskNo: t.task_no, studentId: t.student_id, status: t.status, friendly: fs, friendlyLabel: FRIENDLY_LABEL[fs],
     handle: { title: isAdmin ? snap.handle.title : displayTitle(snap.handle.title), color: snap.handle.color, coverKey: snap.handle.coverKey, modelId: t.handle_model_id },
@@ -143,7 +143,7 @@ export function presentTask(t: TaskRow, viewerRole: string, extra: Record<string
     cancelRequested: !!t.cancel_requested_at, createdAt: t.created_at, createdByRole: t.created_by_role, reviewRequired: !!t.review_required,
     failureCode: t.failure_code, resolution: t.resolution, statusChangedAt: t.status_changed_at,
   };
-  const admin = viewerRole === 'TECH' ? { printerId: t.printer_id, artifactReady: !!t.artifact_key, failureDetail: t.failure_detail, revision: t.revision, estSeconds: t.est_seconds } : {};
+  const admin = isAdmin ? { printerId: t.printer_id, artifactReady: !!t.artifact_key, failureDetail: t.failure_detail, revision: t.revision, estSeconds: t.est_seconds } : {};
   return { ...base, ...admin, ...extra };
 }
 

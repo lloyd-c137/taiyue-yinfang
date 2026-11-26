@@ -10,7 +10,7 @@ Improve **effective lesson consumption** through reliable class operations, low-
 
 - Students do not log in. Teachers handle classroom operations, points, redemption, and delivery.
 - Administrators manage organization, packages, schedule, complete records, operations, and production.
-- `TECH` manages technical orders and authorized printer operations through the unified account/session system; it cannot access business profiles or full exports. The separate `TECH_OWNER` identity and console are retired.
+- `TECH` uses the unified account/session system and has the same current-store permissions as `ADMIN`, including accounts, profiles, course operations, points, catalog, analytics, exports, and printing. It also retains the technical orders and device console. The separate `TECH_OWNER` identity and console are retired.
 - Keep the current React/TypeScript, Workers/Hono, D1/R2/DO, Node connector, and Python geometry/slicing stack unless evidence justifies a change.
 - Do not deploy production or operate a physical printer without explicit, specific authorization.
 

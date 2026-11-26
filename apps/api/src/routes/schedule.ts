@@ -146,7 +146,7 @@ schedule.post('/admin/schedule-rules/:id/generate', requireAuth(), requireRole('
       db.prepare(`INSERT INTO domain_events(id,type,schema_version,store_id,actor_id,actor_role,entity_type,entity_id,student_id,teacher_id,occurred_at,recorded_at,correlation_id,source,payload_json)
         SELECT ?,'schedule.session.generated',1,?,?,?,'lesson_session',?,?,NULL,?,?,?,'API',? WHERE EXISTS (
           SELECT 1 FROM lesson_sessions WHERE id=? AND store_id=? AND status='SCHEDULED'
-        )`).bind(eventId, actor.storeId, actor.id, actor.role === 'ADMIN' ? 'ADMIN' : 'TEACHER', sessionId,
+        )`).bind(eventId, actor.storeId, actor.id, actor.role === 'TEACHER' ? 'TEACHER' : 'ADMIN', sessionId,
           rule.student_id, occurrence.startsAt, timestamp, c.get('requestId'), JSON.stringify({ scheduleRuleId: rule.id, rosterSize: students.length }), sessionId, actor.storeId),
     ]);
     if (results[0]?.meta?.changes) createdCount++;

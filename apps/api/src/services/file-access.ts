@@ -1,6 +1,6 @@
 import type { Actor } from '../lib/core';
 import { forbidden, notFound, one } from '../lib/core';
-import { assertCanActOnStudent } from '../lib/auth';
+import { assertCanActOnStudent, isAdminRole } from '../lib/auth';
 
 type FileAccess = { key: string; kind: string; createdBy: string | null };
 type GatewayIdentity = { id: string; store_id: string };
@@ -13,12 +13,12 @@ export async function assertCanReadFile(db: D1Database, actor: Actor, file: File
     const task = await one<{ student_id: string }>(db,
       'SELECT student_id FROM print_tasks WHERE proof_key=? AND store_id=?', file.key, actor.storeId);
     if (!task) throw notFound();
-    if (actor.role === 'ADMIN') return;
+    if (isAdminRole(actor.role)) return;
     await assertCanActOnStudent(db, actor, task.student_id);
     return;
   }
 
-  if (actor.role !== 'ADMIN') throw forbidden();
+  if (!isAdminRole(actor.role)) throw forbidden();
   if (file.kind === 'issue_photo' || file.kind === 'export') {
     if (!file.createdBy || file.createdBy.startsWith('gateway:')) throw notFound();
     const owner = await one(db, 'SELECT id FROM users WHERE id=? AND store_id=?', file.createdBy, actor.storeId);

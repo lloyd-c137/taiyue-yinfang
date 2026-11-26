@@ -85,7 +85,10 @@ export class StoreHub extends DurableObject<Env> {
     const msg = JSON.stringify({ type: 'invalidate', keys: inv.keys });
     const seen = new Set<WebSocket>();
     for (const u of inv.users ?? []) for (const ws of this.ctx.getWebSockets(`u:${u}`)) seen.add(ws);
-    for (const r of inv.roles ?? []) for (const ws of this.ctx.getWebSockets(`r:${r}`)) seen.add(ws);
+    for (const r of inv.roles ?? []) {
+      for (const ws of this.ctx.getWebSockets(`r:${r}`)) seen.add(ws);
+      if (r === 'ADMIN') for (const ws of this.ctx.getWebSockets('r:TECH')) seen.add(ws);
+    }
     for (const ws of seen) { try { ws.send(msg); } catch { /* closed */ } }
   }
 

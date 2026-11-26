@@ -15,7 +15,7 @@
 |---|---|---|
 | Teacher | Assigned classes, classroom facts, point grants, assisted redemption, delivery | No package finances or complete business analytics |
 | Administrator | Organization, packages, scheduling, attendance correction, profiles, analytics, follow-up, catalog, production | Sensitive reads and exports audited |
-| TECH | Technical orders and authorized printer operations through the unified account/session system | No access to business profiles or full business exports |
+| TECH | All same-store administrator operations plus technical orders and authorized printer/device operations through the unified account/session system | Store-scoped; at least one active ADMIN account must remain |
 | Student | No platform login | No student account portal or student-side workflow |
 
 ## Core flows

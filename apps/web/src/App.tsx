@@ -27,8 +27,9 @@ export function App() {
   if (loading) return <div className="ty phone"><Loading /></div>;
   if (!me) return <Login />;
   if (me.mustChangePassword) return <ChangePassword />;
-  // 学生不登录（后端也会拒绝），这里只有老师和管理员
-  const home = me.role === 'ADMIN' ? '/a' : me.role === 'TECH' ? '/tech' : '/t';
+  // 学生不登录（后端也会拒绝）；TECH 同时可以使用管理员工作台。
+  const home = me.role === 'TEACHER' ? '/t' : '/a';
+  const canAdmin = me.role === 'ADMIN' || me.role === 'TECH';
   return (
     <><Routes>
       {me.role === 'TEACHER' && <>
@@ -50,7 +51,7 @@ export function App() {
         <Route path="/t/me" element={<Account home="/t" />} />
         <Route path="/t/me/password" element={<ChangePassword first={false} onDone={() => history.back()} />} />
       </>}
-      {me.role === 'ADMIN' && <>
+      {canAdmin && <>
         <Route path="/a" element={<AdminShell><Today /></AdminShell>} />
         <Route path="/a/help" element={<AdminShell><LearningCenter /></AdminShell>} />
         <Route path="/a/data" element={<AdminShell><Data /></AdminShell>} />

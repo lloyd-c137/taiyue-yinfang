@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertCanActOnStudent, loadSession } from '../src/lib/auth';
+import { assertCanActOnStudent, loadSession, roleCanAccess } from '../src/lib/auth';
 import { ApiError, type Actor } from '../src/lib/core';
 
 function fakeDb(visibleStudentIds: string[] = [], adminStudentInStore = true) {
@@ -44,6 +44,16 @@ describe('student object scope', () => {
   it('denies an administrator a student from another store', async () => {
     await expect(assertCanActOnStudent(fakeDb([], false), admin, 'student-1'))
       .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+  });
+});
+
+describe('TECH administrator permissions', () => {
+  it('grants TECH every ADMIN-protected operation without granting teacher-only operations', () => {
+    expect(roleCanAccess('TECH', ['ADMIN'])).toBe(true);
+    expect(roleCanAccess('TECH', ['TEACHER', 'ADMIN'])).toBe(true);
+    expect(roleCanAccess('TECH', ['TEACHER'])).toBe(false);
+    expect(roleCanAccess('ADMIN', ['TECH'])).toBe(false);
+    expect(roleCanAccess('TEACHER', ['ADMIN'])).toBe(false);
   });
 });
 

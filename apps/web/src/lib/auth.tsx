@@ -15,7 +15,7 @@ const Ctx = createContext<{ me: Me | null; loading: boolean; refresh: () => void
 export function AuthProvider({ children }: { children: ReactNode }) {
   const q = useQuery({ queryKey: ['me'], queryFn: () => api<{ user: Me | null }>('/auth/me'), staleTime: 30_000 });
   const client = useQueryClient();
-  useEffect(() => { setApiActorRole(q.data?.user?.role === 'TEACHER' || q.data?.user?.role === 'ADMIN' ? q.data.user.role as OnboardingRole : null); }, [q.data?.user?.id, q.data?.user?.role]);
+  useEffect(() => { setApiActorRole(q.data?.user?.role === 'TEACHER' ? 'TEACHER' : q.data?.user ? 'ADMIN' : null); }, [q.data?.user?.id, q.data?.user?.role]);
   useEffect(() => {
     const h = () => client.invalidateQueries({ queryKey: ['me'] });
     window.addEventListener('taiyue:auth', h);
