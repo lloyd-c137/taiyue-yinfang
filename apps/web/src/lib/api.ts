@@ -65,6 +65,26 @@ const practicePoints = {
   ],
 };
 const practiceId = () => `practice-${crypto.randomUUID()}`;
+const practiceTasks = { items: [] as { task: any; events: any[]; issues: any[]; pickup: null }[] };
+export function resetPracticeTasks() {
+  const now = Date.now();
+  const makeTask = (id: string, friendly: string, status: string, progress: number) => ({
+    id, taskNo: id === 'practice-task-queue' ? '练习订单-001' : '练习订单-002', status,
+    friendly, friendlyLabel: ({ queue: '排队中', print: '正在打印' } as Record<string, string>)[friendly],
+    studentName: id === 'practice-task-queue' ? '练习学生林林' : '练习学生小悦', studentId: id === 'practice-task-queue' ? 'practice-task-student-1' : 'practice-task-student-2',
+    handle: { title: id === 'practice-task-queue' ? '梅花练习把手' : '云纹练习把手', color: '#d94b45', coverKey: null },
+    base: { name: '练习方章底座', text: id === 'practice-task-queue' ? '林' : '悦', style: 'square', shape: 'square', engraving: id === 'practice-task-queue' ? '林' : '悦', color: '#d94b45' },
+    quantity: 1, pointsTotal: id === 'practice-task-queue' ? 28 : 36, captured: friendly === 'print', progress,
+    remainingMin: friendly === 'print' ? 18 : null, proofKey: null, cancelRequested: false, createdAt: new Date(now - 20 * 60_000).toISOString(),
+    queueAhead: friendly === 'queue' ? 1 : null, failureCode: null, reviewRequired: false,
+  });
+  const queue = makeTask('practice-task-queue', 'queue', 'QUEUED', 0);
+  const printing = makeTask('practice-task-print', 'print', 'PRINTING', 62);
+  practiceTasks.items = [
+    { task: queue, events: [{ fromStatus: 'PENDING', toStatus: 'QUEUED', note: '练习订单已确认，等待打印。', actorName: '系统', createdAt: new Date(now - 20 * 60_000).toISOString() }], issues: [], pickup: null },
+    { task: printing, events: [{ fromStatus: 'QUEUED', toStatus: 'PRINTING', note: '练习打印已开始。', actorName: '练习管理员', createdAt: new Date(now - 8 * 60_000).toISOString() }], issues: [], pickup: null },
+  ];
+}
 export function resetPracticeDirectory() {
   practiceDirectory.classes = [];
   practiceDirectory.users = [];
@@ -159,7 +179,11 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   const pickupPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/delivery';
   const pricingPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/admin/catalog';
   const redemptionPractice = typeof window !== 'undefined' && window.location.pathname === '/practice/teacher/redemption';
+  const tasksPractice = typeof window !== 'undefined' && window.location.pathname.startsWith('/practice/teacher/tasks');
   const attendance = path.match(/^\/teacher\/sessions\/([^/]+)\/attendance$/);
+  const practiceTask = route.match(/^\/tasks\/([^/]+)$/);
+  const practiceTaskCancel = route.match(/^\/tasks\/([^/]+)\/cancel$/);
+  const practiceTaskIssue = route.match(/^\/tasks\/([^/]+)\/issues$/);
   const practiceProfile = route.match(/^\/admin\/courses\/students\/([^/]+)$/);
   const practiceAccount = route.match(/^\/admin\/accounts\/([^/]+)$/);
   const packageEntry = route.match(/^\/admin\/courses\/packages\/([^/]+)\/entries$/);
@@ -171,6 +195,40 @@ async function practiceApi(path: string, method: string, body?: unknown) {
   const practiceProfileTimeline = route.match(/^\/admin\/profiles\/students\/([^/]+)\/timeline$/);
   const practiceDynamicProfile = route.match(/^\/admin\/profiles\/students\/([^/]+)$/);
   const practiceProfileDetailsRoute = route.match(/^\/admin\/profiles\/students\/([^/]+)\/details$/);
+  if (tasksPractice && method === 'GET' && route === '/tasks') {
+    const q = (new URLSearchParams(path.split('?')[1] ?? '').get('q') ?? '').trim().toLowerCase();
+    return { items: practiceTasks.items.map(({ task }) => task).filter((task) => !q || `${task.taskNo} ${task.studentName} ${task.handle.title}`.toLowerCase().includes(q)).map((task) => structuredClone({ ...task, studentName: task.studentName })) };
+  }
+  if (tasksPractice && method === 'GET' && practiceTask) {
+    const item = practiceTasks.items.find(({ task }) => task.id === practiceTask[1]);
+    if (!item) throw new ApiErr(404, 'NOT_FOUND', '练习订单不存在。');
+    return structuredClone(item);
+  }
+  if (tasksPractice && method === 'POST' && practiceTaskIssue) {
+    const item = practiceTasks.items.find(({ task }) => task.id === practiceTaskIssue[1]);
+    const input = body as { type?: string; description?: string } | undefined;
+    if (!item) throw new ApiErr(404, 'NOT_FOUND', '练习订单不存在。');
+    if (!['BAD_PRINT', 'BROKEN', 'WRONG_TEXT', 'OTHER'].includes(input?.type ?? '') || (input?.description?.length ?? 0) > 200) throw new ApiErr(400, 'PRACTICE_INVALID', '请选择问题类型，说明不超过 200 个字。');
+    const createdAt = new Date().toISOString(), label: Record<string, string> = { BAD_PRINT: '打印效果不好', BROKEN: '作品损坏', WRONG_TEXT: '文字不对', OTHER: '其他问题' };
+    item.issues.unshift({ id: practiceId(), type: input!.type, description: input?.description ?? null, status: 'OPEN', reporter: '练习老师', createdAt });
+    item.events.unshift({ fromStatus: item.task.status, toStatus: item.task.status, note: `练习老师反馈：${label[input!.type!]}${input?.description ? `，${input.description}` : ''}`, actorName: '练习老师', createdAt });
+    return { id: item.issues[0].id, practiceOnly: true };
+  }
+  if (tasksPractice && method === 'POST' && practiceTaskCancel) {
+    const item = practiceTasks.items.find(({ task }) => task.id === practiceTaskCancel[1]);
+    if (!item) throw new ApiErr(404, 'NOT_FOUND', '练习订单不存在。');
+    if (item.task.friendly === 'print' && !item.task.cancelRequested) {
+      item.task.cancelRequested = true;
+      item.events.unshift({ fromStatus: item.task.status, toStatus: item.task.status, note: '练习老师已申请取消，等待管理员处理。', actorName: '练习老师', createdAt: new Date().toISOString() });
+      return { requested: true, practiceOnly: true };
+    }
+    if (['wait', 'queue'].includes(item.task.friendly)) {
+      item.task.status = 'CANCELLED'; item.task.friendly = 'cancelled'; item.task.friendlyLabel = '已取消';
+      item.events.unshift({ fromStatus: 'QUEUED', toStatus: 'CANCELLED', note: '练习订单已取消。', actorName: '练习老师', createdAt: new Date().toISOString() });
+      return { cancelled: true, practiceOnly: true };
+    }
+    throw new ApiErr(409, 'PRACTICE_INVALID', '这个练习订单当前不能申请取消。');
+  }
   if (classroomPractice && method === 'GET' && route === '/reason-templates') return { items: structuredClone(practicePoints.reasons.filter((item) => item.direction === 'ADD')) };
   if (classroomPractice && method === 'GET' && route === '/points/quota') return { granted: practiceClassroomPoints.granted, limit: practiceClassroomPoints.dailyLimit };
   if (classroomPractice && method === 'POST' && route === '/points/grants') {

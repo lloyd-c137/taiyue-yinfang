@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './lib/auth';
-import { connectRealtime, resetPracticeDirectory, resetPracticeFollowups, resetPracticePickup, resetPracticePoints, resetPracticePricing, resetPracticeRedemption, resetPracticeSchedule, resetPracticeStudentProfile, resetPracticeTeacherProfile } from './lib/api';
+import { connectRealtime, resetPracticeDirectory, resetPracticeFollowups, resetPracticePickup, resetPracticePoints, resetPracticePricing, resetPracticeRedemption, resetPracticeSchedule, resetPracticeStudentProfile, resetPracticeTasks, resetPracticeTeacherProfile } from './lib/api';
 import { Loading } from './components/ui';
 import { Login, ChangePassword } from './pages/Auth';
 import { Account } from './pages/shared/Account';
@@ -36,6 +36,7 @@ export function App() {
         <Route path="/practice/teacher/classroom" element={<TeacherClassroom />} />
         <Route path="/practice/teacher/points" element={<PracticeTeacherPoints />} />
         <Route path="/practice/teacher/redemption" element={<PracticeTeacherRedemption />} />
+        <Route path="/practice/teacher/tasks/*" element={<PracticeTeacherTasks />} />
         <Route path="/t/points" element={<TeacherPoints />} />
         <Route path="/t/print" element={<TeacherPrint />} />
         <Route path="/t/handout" element={<Handout />} />
@@ -171,6 +172,18 @@ function PracticeTeacherPoints() {
     setReady(true);
   }, [client]);
   return ready ? <TeacherPoints practice /> : <div className="ty phone"><Loading /></div>;
+}
+
+function PracticeTeacherTasks() {
+  const client = useQueryClient();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    resetPracticeTasks();
+    client.removeQueries({ queryKey: ['tasks', 'practice'] });
+    client.removeQueries({ queryKey: ['task', 'practice'] });
+    setReady(true);
+  }, [client]);
+  return ready ? <Routes><Route index element={<TeacherTasks practice />} /><Route path=":id" element={<TaskDetail practice />} /></Routes> : <div className="ty phone"><Loading /></div>;
 }
 
 function PracticeTeacherRedemption() {

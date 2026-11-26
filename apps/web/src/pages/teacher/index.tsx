@@ -117,20 +117,22 @@ export function TeacherClassroom() {
   </div>;
 }
 
-export function TeacherTasks() {
+export function TeacherTasks({ practice = false }: { practice?: boolean } = {}) {
   const [q, setQ] = useState('');
-  const tasks = useQuery({ queryKey: ['tasks', 'search', q], queryFn: () => api<{ items: (TaskView & { studentName: string })[] }>(`/tasks?limit=100${q ? `&q=${encodeURIComponent(q)}` : ''}`) });
+  const scope = practice ? 'practice' : 'live';
+  const tasks = useQuery({ queryKey: ['tasks', scope, 'search', q], queryFn: () => api<{ items: (TaskView & { studentName: string })[] }>(`/tasks?limit=100${q ? `&q=${encodeURIComponent(q)}` : ''}`) });
   return (
     <div className="ty phone">
       <Topbar title="打印进度" />
       <main className="page" data-tour="teacher-tasks">
+        {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 打印进度与反馈</b><p className="note" style={{ margin: 0 }}>下面的订单、问题反馈和取消申请都是虚构练习数据，只保存在当前浏览器内存，不会创建真实订单、退款或打印任务，也不会连接打印机；刷新会重新开始。</p><Link to="/t/tasks" className="note">退出练习</Link></section>}
         <div style={{ position: 'relative' }}><label htmlFor="tq" className="sr">搜学生或任务号</label><input id="tq" className="input" placeholder="搜学生名字、拼音首字母或任务号" value={q} onChange={(e) => setQ(e.target.value)} style={{ paddingLeft: 46 }} /><span style={{ position: 'absolute', left: 14, top: 14, color: '#6E6E6E' }}><Icon n="search" /></span></div>
         {tasks.isLoading ? <Loading /> : !tasks.data?.items.length ? <Empty text="没找到" /> : tasks.data.items.map((t) => (
-          <Link key={t.id} to={`/t/tasks/${t.id}`} className="row" style={{ minHeight: 66, borderBottom: '2px solid #F1EEE9', textDecoration: 'none', color: '#3C3C3C' }}>
+          <Link key={t.id} to={`${practice ? '/practice/teacher/tasks' : '/t/tasks'}/${t.id}`} className="row" style={{ minHeight: 66, borderBottom: '2px solid #F1EEE9', textDecoration: 'none', color: '#3C3C3C' }}>
             <Avatar name={t.studentName} /><div className="col" style={{ flex: 1, gap: 2 }}><b>{t.studentName}</b><span className="note" style={{ fontSize: 14 }}>{itemName(t)} · {timeAgo(t.createdAt)}</span></div><FriendlyPill f={t.friendly} /></Link>
         ))}
       </main>
-      <Tabbar items={TEACHER_TABS} />
+      {!practice && <Tabbar items={TEACHER_TABS} />}
     </div>
   );
 }

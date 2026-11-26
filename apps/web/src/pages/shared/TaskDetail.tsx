@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ISSUE_TYPES, SEAL_STYLES, FriendlyStatus } from '@taiyue/shared';
 import { api, fileUrl } from '../../lib/api';
@@ -16,16 +16,17 @@ export interface TaskView {
 export const itemName = (t: Pick<TaskView, 'handle' | 'base'>) => `${t.handle.title}${t.base ? ` +「${t.base.text}」` : ''}`;
 const STEP_OF: Record<FriendlyStatus, number> = { wait: 0, queue: 1, print: 2, ready: 3, gone: 4, oops: 2, cancelled: 0 };
 
-export function TaskDetail() {
+export function TaskDetail({ practice = false }: { practice?: boolean } = {}) {
   const { id } = useParams();
   const me = useMe();
   const nav = useNavigate();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['task', id], queryFn: () => api<{ task: TaskView; events: any[]; issues: any[]; pickup: { location: string; hours: string } | null }>(`/tasks/${id}`), refetchInterval: (qq) => (qq.state.data?.task.friendly === 'print' ? 10_000 : false) });
+  const taskKey = practice ? ['task', 'practice', id] : ['task', id];
+  const q = useQuery({ queryKey: taskKey, queryFn: () => api<{ task: TaskView; events: any[]; issues: any[]; pickup: { location: string; hours: string } | null }>(`/tasks/${id}`), refetchInterval: (qq) => (qq.state.data?.task.friendly === 'print' && !practice ? 10_000 : false) });
   const [confirm, setConfirm] = useState(false), [msg, setMsg] = useState<{ ok: boolean; t: string; s?: string } | null>(null), [issue, setIssue] = useState(false), [log, setLog] = useState(false);
   const cancel = useMutation({
     mutationFn: () => api<{ cancelled?: boolean; requested?: boolean }>(`/tasks/${id}/cancel`, { body: {} }),
-    onSuccess: (r) => { setConfirm(false); qc.invalidateQueries(); setMsg(r.cancelled ? { ok: true, t: '取消好了', s: '预留的积分已经退回给学生' } : { ok: true, t: '已经告诉管理员了', s: '正在打印，管理员会决定停下退分还是打完' }); },
+    onSuccess: (r) => { setConfirm(false); practice ? qc.invalidateQueries({ queryKey: taskKey }) : qc.invalidateQueries(); setMsg(r.cancelled ? { ok: true, t: '取消好了', s: practice ? '练习订单已更新，没有退还真实积分。' : '预留的积分已经退回给学生' } : { ok: true, t: '已经告诉管理员了', s: practice ? '仅更新虚构练习记录，没有发送设备命令。' : '正在打印，管理员会决定停下退分还是打完' }); },
     onError: (e: any) => { setConfirm(false); setMsg({ ok: false, t: '没取消成功', s: e.message }); },
   });
   if (q.isLoading || !q.data) return <div className="ty phone"><Topbar title="打印" /><Loading /></div>;
@@ -38,6 +39,7 @@ export function TaskDetail() {
     <div className="ty phone">
       <Topbar title={`${t.studentName ?? ''}的打印`} onBack={() => nav(-1)} />
       <main className="page" style={{ gap: 18 }}>
+        {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 订单反馈</b><p className="note" style={{ margin: 0 }}>这里的订单和操作都是虚构练习数据。反馈与取消申请只保存在浏览器内存，不会影响真实订单或打印机；刷新会重置。</p><Link to="/practice/teacher/tasks" className="note">返回练习订单</Link></section>}
         {t.friendly !== 'cancelled' && t.friendly !== 'oops' && <Steps names={['已兑换', '排队', '打印', '做好了']} cur={STEP_OF[t.friendly]} />}
         <StatusCard t={t} />
         <div className="paper row" style={{ borderRadius: 18, padding: '14px 16px', gap: 14 }}>
@@ -58,7 +60,7 @@ export function TaskDetail() {
       </main>
       {confirm && <Modal label="确认取消" onClose={() => setConfirm(false)}>
         <h2 style={{ fontSize: 24, fontWeight: 900 }}>{canRequest ? '告诉管理员不要了？' : '确定不要了吗？'}</h2>
-        <p className="big">{canRequest ? '已经在打印了，管理员会决定是停下来退分，还是打完。' : `预留的 ${t.pointsTotal} 分会马上退回给${t.studentName ?? '学生'}。`}</p>
+        <p className="big">{canRequest ? practice ? '练习会记录取消申请，不会发送设备指令或退还真实积分。' : '已经在打印了，管理员会决定是停下来退分，还是打完。' : practice ? '练习会取消这条虚构订单，不会退还或修改真实积分。' : `预留的 ${t.pointsTotal} 分会马上退回给${t.studentName ?? '学生'}。`}</p>
         <div className="row"><button className="btn btn-r" style={{ flex: 2 }} disabled={cancel.isPending} onClick={() => cancel.mutate()}>{canRequest ? '告诉管理员' : '不要了'}</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => setConfirm(false)}>再想想</button></div>
       </Modal>}
       {log && <Modal label="记录" onClose={() => setLog(false)}>
@@ -66,7 +68,7 @@ export function TaskDetail() {
         <div className="col" style={{ gap: 0 }}>{events.map((e, i) => <div key={i} className="row" style={{ alignItems: 'flex-start', paddingBottom: 12 }}><span className="dot" style={{ width: 14, height: 14, marginTop: 4 }} /><div><b style={{ fontSize: 15 }}>{e.note ?? e.toStatus}</b><div className="note" style={{ fontSize: 13 }}>{timeAgo(e.createdAt)}{e.actorName ? ` · ${e.actorName}` : ''}</div></div></div>)}</div>
         <button className="btn btn-w" onClick={() => setLog(false)}>关上</button>
       </Modal>}
-      {issue && <IssueModal taskId={t.id} onClose={() => setIssue(false)} onDone={() => { setIssue(false); qc.invalidateQueries({ queryKey: ['task', id] }); setMsg({ ok: true, t: '已经告诉管理员了', s: '处理进展会显示在这里' }); }} />}
+      {issue && <IssueModal taskId={t.id} onClose={() => setIssue(false)} onDone={() => { setIssue(false); qc.invalidateQueries({ queryKey: taskKey }); setMsg({ ok: true, t: '已经告诉管理员了', s: practice ? '仅更新练习记录，不会创建真实工单。' : '处理进展会显示在这里' }); }} />}
       {msg && <Feedback ok={msg.ok} title={msg.t} sub={msg.s} button="知道了" onClose={() => setMsg(null)} />}
     </div>
   );
