@@ -62,6 +62,8 @@ export const notifyStmt = (db: D1Database, userId: string, type: string, title: 
 
 // ---- settings ----
 export const DEFAULT_SETTINGS = {
+  /** MANUAL：不连打印机，老师下单后技术员在后台「订单」里看详情、手动打印；AUTO：门店网关直连 P2S 自动下发 */
+  printMode: 'MANUAL' as 'MANUAL' | 'AUTO',
   reviewMode: 'THRESHOLD' as 'NONE' | 'ALL' | 'THRESHOLD',
   reviewThresholdPoints: 300,
   teacherDailyGrantLimit: 2000,

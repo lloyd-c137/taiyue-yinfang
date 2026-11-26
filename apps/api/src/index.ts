@@ -8,6 +8,7 @@ import { tasks } from './routes/tasks';
 import { admin } from './routes/admin';
 import { analytics } from './routes/analytics';
 import { gateway, realtime } from './routes/gateway';
+import { orders } from './routes/orders';
 import { everyMinute, nightly } from './services/housekeeping';
 import { loadSession, COOKIE } from './lib/auth';
 import { getCookie } from 'hono/cookie';
@@ -54,6 +55,7 @@ app.get('/api/v1/health', (c) => c.json({ ok: true, env: c.env.APP_ENV }));
 app.route('/api/v1/auth', auth);
 app.route('/api/v1/realtime', realtime);
 app.route('/api/v1', analytics);
+app.route('/api/v1/tech', orders);
 app.route('/api/v1/admin', admin);
 app.route('/api/v1', people);
 app.route('/api/v1', catalog);
@@ -62,7 +64,7 @@ app.route('/gateway', gateway);
 
 app.onError((e, c) => {
   if (e instanceof ApiError) return c.json({ code: e.code, message: e.message, details: e.details }, e.status as any);
-  if (e instanceof ZodError) return c.json({ code: 'VALIDATION', message: '填写的内容不对，请检查一下', details: e.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 400);
+  if (e instanceof ZodError) return c.json({ code: 'VALIDATION', message: e.issues.find((i) => i.code === 'custom')?.message ?? '填写的内容不对，请检查一下', details: e.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 400);
   console.error('unhandled', c.get('requestId'), e);
   return c.json({ code: 'INTERNAL', message: '服务出了点问题，请稍后再试', requestId: c.get('requestId') }, 500);
 });

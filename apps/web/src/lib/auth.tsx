@@ -3,8 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
 
 export interface Me {
-  id: string; login: string; role: 'STUDENT' | 'TEACHER' | 'ADMIN'; displayName: string; mustChangePassword: boolean; mfa: 'verify' | 'setup' | null;
+  id: string; login: string; role: 'STUDENT' | 'TEACHER' | 'ADMIN' | 'TECH'; displayName: string; mustChangePassword: boolean; mfa: 'verify' | 'setup' | null;
   classes: { id: string; name: string; role: string }[]; wallet: { balance: number; held: number; available: number } | null; unread: number;
+  /** 看过的新手教程：key → 时间 */
+  onboarding?: Record<string, string>;
 }
 
 const Ctx = createContext<{ me: Me | null; loading: boolean; refresh: () => void }>({ me: null, loading: true, refresh: () => {} });

@@ -25,10 +25,10 @@ export function TaskDetail() {
   const [confirm, setConfirm] = useState(false), [msg, setMsg] = useState<{ ok: boolean; t: string; s?: string } | null>(null), [issue, setIssue] = useState(false), [log, setLog] = useState(false);
   const cancel = useMutation({
     mutationFn: () => api<{ cancelled?: boolean; requested?: boolean }>(`/tasks/${id}/cancel`, { body: {} }),
-    onSuccess: (r) => { setConfirm(false); qc.invalidateQueries(); setMsg(r.cancelled ? { ok: true, t: '取消好了', s: '预留的积分已经退回给学生' } : { ok: true, t: '已经告诉管理员了', s: '正在打印，管理员会决定停下退分还是打完' }); },
+    onSuccess: (r) => { setConfirm(false); qc.invalidateQueries(); setMsg(r.cancelled ? { ok: true, t: '取消好了', s: '积分已经退回给学生' } : { ok: true, t: '已经告诉管理员了', s: '已经在做了，管理员会决定停下来退分，还是做完' }); },
     onError: (e: any) => { setConfirm(false); setMsg({ ok: false, t: '没取消成功', s: e.message }); },
   });
-  if (q.isLoading || !q.data) return <div className="ty phone"><Topbar title="打印" /><Loading /></div>;
+  if (q.isLoading || !q.data) return <div className="ty phone"><Topbar title="兑换" /><Loading /></div>;
   const { task: t, pickup, events, issues } = q.data;
   const canCancel = me.role !== 'ADMIN' && ['wait', 'queue'].includes(t.friendly);
   const canRequest = me.role === 'TEACHER' && t.friendly === 'print' && !t.cancelRequested;
@@ -36,14 +36,14 @@ export function TaskDetail() {
 
   return (
     <div className="ty phone">
-      <Topbar title={`${t.studentName ?? ''}的打印`} onBack={() => nav(-1)} />
+      <Topbar title={`${t.studentName ?? ''}的兑换`} onBack={() => nav(-1)} />
       <main className="page" style={{ gap: 18 }}>
-        {t.friendly !== 'cancelled' && t.friendly !== 'oops' && <Steps names={['已兑换', '排队', '打印', '做好了']} cur={STEP_OF[t.friendly]} />}
+        {t.friendly !== 'cancelled' && t.friendly !== 'oops' && <Steps names={['已下单', '等着做', '正在做', '做好了']} cur={STEP_OF[t.friendly]} />}
         <StatusCard t={t} />
         <div className="paper row" style={{ borderRadius: 18, padding: '14px 16px', gap: 14 }}>
           <div style={{ width: 80 }}><HandleImg coverKey={t.handle.coverKey} title={t.handle.title} /></div>
           {t.proofKey ? <img src={fileUrl(t.proofKey)} alt="印章校样" style={{ width: 80, height: 80, objectFit: 'contain' }} /> : null}
-          <div className="col" style={{ gap: 4, flex: 1 }}><b style={{ fontSize: 18 }}>{itemName(t)}</b><span className="note" style={{ fontSize: 14 }}>{t.quantity} 套 · {t.pointsTotal} 分{t.captured ? '（已扣）' : '（预留中）'}</span></div>
+          <div className="col" style={{ gap: 4, flex: 1 }}><b style={{ fontSize: 18 }}>{itemName(t)}</b><span className="note" style={{ fontSize: 14 }}>{t.quantity} 套 · {t.pointsTotal} 分{t.captured ? '（已扣）' : ''}</span></div>
         </div>
         {t.proofKey && <p className="note" style={{ fontSize: 14 }}>右边是印章的最终校样，盖出来就是这样{style ? `（${style.name}）` : ''}</p>}
         {t.friendly === 'ready' && pickup && <div className="col big" style={{ gap: 6 }}><div className="row"><Icon n="gift" c="#6E6E6E" />放在{pickup.location}</div>{me.role === 'TEACHER' && <span className="note">在「发成品」里点学生名字，当面交给他</span>}</div>}
@@ -58,7 +58,7 @@ export function TaskDetail() {
       </main>
       {confirm && <Modal label="确认取消" onClose={() => setConfirm(false)}>
         <h2 style={{ fontSize: 24, fontWeight: 900 }}>{canRequest ? '告诉管理员不要了？' : '确定不要了吗？'}</h2>
-        <p className="big">{canRequest ? '已经在打印了，管理员会决定是停下来退分，还是打完。' : `预留的 ${t.pointsTotal} 分会马上退回给${t.studentName ?? '学生'}。`}</p>
+        <p className="big">{canRequest ? '已经在做了，管理员会决定是停下来退分，还是做完。' : `${t.pointsTotal} 分会马上退回给${t.studentName ?? '学生'}。`}</p>
         <div className="row"><button className="btn btn-r" style={{ flex: 2 }} disabled={cancel.isPending} onClick={() => cancel.mutate()}>{canRequest ? '告诉管理员' : '不要了'}</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => setConfirm(false)}>再想想</button></div>
       </Modal>}
       {log && <Modal label="记录" onClose={() => setLog(false)}>
@@ -75,14 +75,13 @@ export function TaskDetail() {
 function StatusCard({ t }: { t: TaskView }) {
   if (t.friendly === 'print') return (
     <div style={{ borderRadius: 20, background: '#1A8FD6', boxShadow: '0 4px 0 #136FA8', padding: 20, color: '#fff' }} className="col">
-      <div className="row"><Icon n="printer" s={32} /><b style={{ fontSize: 26, fontWeight: 900 }}>{t.status === 'PAUSED' ? '暂停了' : t.status === 'STARTING' ? '马上开始' : '正在打印'}</b><span style={{ marginLeft: 'auto', fontWeight: 900, fontSize: 20 }}>{t.progress}%</span></div>
-      <div className="bar" style={{ background: 'rgba(255,255,255,.3)' }}><i style={{ width: `${t.progress}%`, background: '#fff' }} /></div>
-      <span style={{ fontWeight: 800, fontSize: 18 }}>{t.remainingMin != null ? `还要 ${t.remainingMin} 分钟` : '打好后会出现在「发成品」里'}</span>
+      <div className="row"><Icon n="cube" s={32} /><b style={{ fontSize: 26, fontWeight: 900 }}>正在做</b></div>
+      <span style={{ fontWeight: 800, fontSize: 18 }}>做好后会出现在「发成品」里，也会提醒你</span>
     </div>
   );
   const map: Record<string, { bg: string; fg: string; icon: string; title: string; sub: string }> = {
-    wait: { bg: '#FFF0D5', fg: '#9A5200', icon: 'hour', title: '等老师同意', sub: '老师同意后就排队打印' },
-    queue: { bg: '#E0F2FD', fg: '#0B66A0', icon: 'list', title: '排队中', sub: t.queueAhead ? `前面还有 ${t.queueAhead} 个` : '马上就轮到了' },
+    wait: { bg: '#FFF0D5', fg: '#9A5200', icon: 'hour', title: '等老师同意', sub: '老师同意后就开始做' },
+    queue: { bg: '#E0F2FD', fg: '#0B66A0', icon: 'list', title: '已下单，等着做', sub: t.queueAhead ? `前面还有 ${t.queueAhead} 个` : '马上就轮到了' },
     ready: { bg: '#E3F6DC', fg: '#2B6E1C', icon: 'gift', title: '做好了', sub: '可以交给学生了' },
     gone: { bg: '#EFEDE9', fg: '#5A5A5A', icon: 'check', title: '已交给学生', sub: '' },
     oops: { bg: '#FDE3E1', fg: '#B42A22', icon: 'alert', title: '出了点问题', sub: '管理员在处理' },
@@ -94,7 +93,7 @@ function StatusCard({ t }: { t: TaskView }) {
 
 function IssueModal({ taskId, onClose, onDone }: { taskId: string; onClose: () => void; onDone: () => void }) {
   const [type, setType] = useState<string | null>(null), [desc, setDesc] = useState(''), [err, setErr] = useState<string | null>(null);
-  const icons: Record<string, string> = { BAD_PRINT: 'printer', BROKEN: 'broken', WRONG_TEXT: 'type', OTHER: 'more' };
+  const icons: Record<string, string> = { BAD_PRINT: 'alert', BROKEN: 'broken', WRONG_TEXT: 'type', OTHER: 'more' };
   const send = useMutation({ mutationFn: () => api(`/tasks/${taskId}/issues`, { body: { type, description: desc || undefined } }), onSuccess: onDone, onError: (e: any) => setErr(e.message) });
   return (
     <Modal label="有问题" onClose={onClose}>

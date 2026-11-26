@@ -11,7 +11,8 @@ import { hubCall, invalidate, kick } from '../lib/hub';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 export const admin = new Hono<H>();
-admin.use('*', requireAuth(), requireRole('ADMIN'));
+// 门店管理员 + 技术员（平台开发者调试：打印机、网关、调度、设置、操作记录）
+admin.use('*', requireAuth(), requireRole('ADMIN', 'TECH'));
 const wu = (c: any) => c.executionCtx.waitUntil.bind(c.executionCtx);
 
 // ---------- 今天（管理员首页）----------
@@ -20,11 +21,15 @@ admin.get('/today', async (c) => {
   const n = async (sql: string, ...args: unknown[]) => (await one<{ n: number }>(db, sql, ...args))?.n ?? 0;
   const tz = await storeTz(db, a.storeId);
   const dayStart = new Date(`${storeDate(tz).iso}T00:00:00${tz === 'Asia/Shanghai' || tz === 'Asia/Singapore' ? '+08:00' : 'Z'}`).toISOString();
+  const printMode = (await getSettings(db)).printMode;
   return c.json({
+    printMode,
     todo: {
-      ready: await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status='READY'", a.storeId),
+      ready: printMode === 'MANUAL' ? 0 : await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status='READY'", a.storeId),
+      newOrders: printMode === 'MANUAL' ? await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status IN ('QUEUED','PREPARING','READY')", a.storeId) : 0,
+      printingOrders: printMode === 'MANUAL' ? await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status IN ('STARTING','PRINTING','PAUSED')", a.storeId) : 0,
       problems: await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND (status='EXCEPTION' OR cancel_requested_at IS NOT NULL AND status IN ('STARTING','PRINTING','PAUSED') OR id IN (SELECT task_id FROM issues WHERE status='OPEN'))", a.storeId),
-      bedClear: await n('SELECT COUNT(*) AS n FROM printers WHERE store_id=? AND needs_bed_clear=1', a.storeId),
+      bedClear: printMode === 'MANUAL' ? 0 : await n('SELECT COUNT(*) AS n FROM printers WHERE store_id=? AND needs_bed_clear=1', a.storeId),
       pickup: await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status='COMPLETED'", a.storeId),
       needFile: await n("SELECT COUNT(*) AS n FROM models WHERE status='NEEDS_FILE'"),
       absent: await n(`SELECT COUNT(*) AS n FROM (SELECT l.user_id, MAX(l.created_at) AS last FROM point_ledger l JOIN users u ON u.id=l.user_id
@@ -41,6 +46,31 @@ admin.get('/today', async (c) => {
     },
     gatewayOnline: await gatewayOnline(db, a.storeId),
   });
+});
+
+// ---------- 开店清单：新店第一次用，按真实数据判断每一步做没做 ----------
+admin.get('/setup', async (c) => {
+  const a = c.get('actor'); const db = c.env.DB;
+  const n = async (sql: string, ...args: unknown[]) => (await one<{ n: number }>(db, sql, ...args))?.n ?? 0;
+  const classes = await n("SELECT COUNT(*) AS n FROM classes WHERE store_id=? AND status='ACTIVE'", a.storeId);
+  const teachers = await n("SELECT COUNT(DISTINCT m.user_id) AS n FROM class_members m JOIN users u ON u.id=m.user_id WHERE u.store_id=? AND m.member_role='TEACHER' AND u.status='ACTIVE'", a.storeId);
+  const students = await n("SELECT COUNT(*) AS n FROM users WHERE store_id=? AND role='STUDENT' AND status='ACTIVE'", a.storeId);
+  const fonts = await n('SELECT COUNT(*) AS n FROM fonts');
+  const handles = await n("SELECT COUNT(*) AS n FROM models WHERE kind='HANDLE' AND status='LISTED'");
+  const gateway = await n('SELECT COUNT(*) AS n FROM gateways WHERE store_id=? AND revoked_at IS NULL AND last_seen_at IS NOT NULL', a.storeId);
+  const printers = await n('SELECT COUNT(*) AS n FROM printers WHERE store_id=?', a.storeId);
+  // 人工打印不连打印机，不用装网关和加打印机
+  const manual = (await getSettings(db)).printMode === 'MANUAL';
+  const steps = [
+    { id: 'classes', done: classes > 0, count: classes },
+    { id: 'teachers', done: teachers > 0, count: teachers },
+    { id: 'students', done: students > 0, count: students },
+    { id: 'handles', done: handles > 0, count: handles },
+    { id: 'fonts', done: fonts > 0, count: fonts },
+    { id: 'gateway', done: gateway > 0, count: gateway },
+    { id: 'printers', done: printers > 0, count: printers },
+  ].filter((x) => !['gateway', 'printers'].includes(x.id));   // 网关、打印机是技术员（平台）的事，门店开店清单不出现
+  return c.json({ steps, done: steps.filter((x) => x.done).length, total: steps.length, printMode: manual ? 'MANUAL' : 'AUTO' });
 });
 
 // ---------- 打印 · 调度（A-06）----------
@@ -128,7 +158,7 @@ admin.post('/tasks/:id/resolve', async (c) => {
   if (t.status === 'EXCEPTION') {
     let extra: D1PreparedStatement[] = []; let resolution = 'CLOSED';
     if (b.action === 'reprint') { extra = [...(t.captured ? [] : releaseStmts(db, t, a.id)), ...reprintStmts()]; resolution = 'REPRINTED'; }
-    else if (b.action === 'refund') { extra = t.captured ? ledgerStmts(db, t.student_id, 'REFUND', t.points_total, { taskId: t.id, actorId: a.id, reason: `退回：${label}`, key: `task:${t.id}:refund` }) : releaseStmts(db, t, a.id); resolution = 'REFUNDED'; }
+    else if (b.action === 'refund') { extra = t.captured ? ledgerStmts(db, t.student_id, 'REFUND', t.points_total, { taskId: t.id, actorId: a.id, reason: label, key: `task:${t.id}:refund` }) : releaseStmts(db, t, a.id); resolution = 'REFUNDED'; }
     else { if (!b.note) throw bad('写一句原因'); extra = t.captured ? [] : releaseStmts(db, t, a.id); }
     await transition(db, t, 'resolve', { type: 'USER', id: a.id }, { set: { resolution }, note: `管理员处理：${{ reprint: '重新打印', refund: '退回积分', close: '就这样结束' }[b.action]}${note}`,
       extra: [...extra, ...closeIssues, auditStmt(db, a.id, `task.resolve.${b.action}`, 'print_task', t.id, b)] });
@@ -136,7 +166,7 @@ admin.post('/tasks/:id/resolve', async (c) => {
     if (!openIssues.length) throw conflict('这个打印没有待处理的问题');
     let extra: D1PreparedStatement[] = [];
     if (b.action === 'reprint') extra = reprintStmts();
-    if (b.action === 'refund') { if (!t.captured) throw conflict('这个打印没有扣过分'); extra = ledgerStmts(db, t.student_id, 'REFUND', t.points_total, { taskId: t.id, actorId: a.id, reason: `退回：${label}`, key: `task:${t.id}:refund` }); }
+    if (b.action === 'refund') { if (!t.captured) throw conflict('这个打印没有扣过分'); extra = ledgerStmts(db, t.student_id, 'REFUND', t.points_total, { taskId: t.id, actorId: a.id, reason: label, key: `task:${t.id}:refund` }); }
     if (b.action === 'close' && !b.note) throw bad('写一句原因');
     await runBatch(db, [...extra, ...closeIssues, stmt(db, 'INSERT INTO task_events (id, task_id, from_status, to_status, actor_type, actor_id, note, created_at) VALUES (?,?,?,?,?,?,?,?)', id(), t.id, t.status, t.status, 'USER', a.id, `处理问题：${b.action}${note}`, now()),
       auditStmt(db, a.id, `issue.resolve.${b.action}`, 'print_task', t.id, b)], { duplicate: '这个打印已经退过分了' });
@@ -156,7 +186,12 @@ admin.post('/tasks/:id/cancel-request', async (c) => {
     await db.batch([stmt(db, 'UPDATE print_tasks SET cancel_requested_at=NULL, updated_at=? WHERE id=?', now(), t.id),
       auditStmt(db, a.id, 'task.cancel_request.continue', 'print_task', t.id)]);
   } else {
-    if (!t.printer_id) throw conflict('找不到打印机');
+    if (!t.printer_id) {
+      // 人工打印没有打印机：直接转到「有问题」，再选退分
+      await transition(db, t, 'fail', { type: 'USER', id: a.id }, { set: { failure_code: 'STOPPED_BY_ADMIN', failure_detail: '老师申请取消，技术员停下了' }, note: '按老师的取消申请停下了', extra: [auditStmt(db, a.id, 'task.cancel_request.stop', 'print_task', t.id)] });
+      invalidate(c.env, a.storeId, { users: [t.student_id], roles: ['ADMIN', 'TEACHER'], keys: ['tasks', 'orders', 'today'] }, wu(c));
+      return c.json({ ok: true });
+    }
     await db.batch([enqueueStmt(db, 'printer.stop', { printerId: t.printer_id, taskId: t.id, code: 'STOPPED_BY_ADMIN' }, { taskId: t.id, printerId: t.printer_id, dedupe: `stop:${t.id}:${Date.now()}` }),
       auditStmt(db, a.id, 'task.cancel_request.stop', 'print_task', t.id)]);
     kick(c.env, a.storeId, wu(c));
@@ -300,6 +335,12 @@ admin.get('/reports/export', async (c) => {
   return new Response('﻿' + lines.join('\n'), { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="taiyue-tasks.csv"` } });
 });
 
-admin.get('/audit', async (c) => c.json({ items: await all(c.env.DB, 'SELECT a.action, a.entity_type AS entityType, a.entity_id AS entityId, a.detail_json AS detail, a.created_at AS createdAt, u.display_name AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.created_at DESC LIMIT 200') }));
+// 门店管理员只看门店自己的操作；打印机、网关、订单处理、技术员账号这些只给技术员看
+admin.get('/audit', async (c) => {
+  const store = c.get('actor').role === 'ADMIN'
+    ? ` WHERE a.entity_type NOT IN ('printer','gateway') AND a.action NOT LIKE 'order.%' AND a.action NOT LIKE 'tech.%' AND a.action NOT LIKE 'dispatch%' AND a.action NOT IN ('task.priority','task.reprepare','task.cancel_request.stop','task.cancel_request.continue','setup.tech')
+       AND COALESCE(u.role,'') <> 'TECH'` : '';
+  return c.json({ items: await all(c.env.DB, `SELECT a.action, a.entity_type AS entityType, a.entity_id AS entityId, a.detail_json AS detail, a.created_at AS createdAt, u.display_name AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id${store} ORDER BY a.created_at DESC LIMIT 200`) });
+});
 
 export { presentPrinter };

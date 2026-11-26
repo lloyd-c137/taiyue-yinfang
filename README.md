@@ -1,9 +1,9 @@
 # 太悦印坊 · Taiyue Seal Studio
 
-> 书法培训机构的「学习积分 × 书法印章定制 × 3D 打印」一体化平台。每件作品由**玩具造型把手（必选）**和**印章底座（可选）**组成，卡槽连接、把手可换。老师登分；学生不登录，想兑换模型就找老师，老师用学生的积分代为兑换。系统自动生成可打印的印章模型，经门店网关直连 Bambu Lab P2S 打印，做好后由老师或管理员当面交给学生。把手库来自 MakerWorld 选品清单（491 个，按年级分档）。
+> 书法培训机构的「学习积分 × 书法印章定制 × 3D 打印」一体化平台。每件作品由**玩具造型把手（必选）**和**印章底座（可选）**组成，卡槽连接、把手可换。老师登分；学生不登录，想兑换模型就找老师，老师用学生的积分代为兑换，**提交即扣分**。订单进入**技术员后台**（平台开发者），由技术员看详情、下载模型、手动打印（也可切换为门店网关直连 Bambu Lab P2S 自动打印），做好后由老师或管理员当面交给学生。把手库来自 MakerWorld 选品清单（491 个，按年级分档）。
 
 **文档版本：** V1.0 生产设计规格 · 2026-11-13（取代 V0.1 Mock Demo 方案）
-**当前阶段：** V1.1（学生不登录、老师代兑换、MakerWorld 把手库）。V1.0 代码完成（前端、Workers 后端、门店网关、印章引擎），本地端到端测试全部通过；待在 Cloudflare 与门店 P2S 实机上验收（见下文「上线前还要做的」）。
+**当前阶段：** V1.3（人工打印 + 技术员后台、下单即扣分、学生档案、撤回登分、把手积分表、新手教程，见 [16](docs/16-V1.3-CORE-LOOP.md)）。V1.0 代码完成（前端、Workers 后端、门店网关、印章引擎），本地端到端测试全部通过；待在 Cloudflare 与门店 P2S 实机上验收（见下文「上线前还要做的」）。
 
 ## 一句话架构
 
@@ -18,11 +18,13 @@ Cloudflare Workers ── D1 (业务数据) ── R2 (模型/字体/STL/封面)
    └─ 打印机：局域网 MQTT(8883/TLS) + FTPS(990) ── Bambu Lab P2S（LAN Only + Developer Mode）
 ```
 
-## 三个角色
+## 四个身份（V1.3）
 
-| 学生（不登录） | 老师 | 管理员 |
-|---|---|---|
-| 只是积分账户，没有密码、没有页面；想兑换找老师（V1.1） | 登录、找学生、登分（增减积分）、帮学生兑换（挑把手、刻印章、下单）、看进度、取消、反馈打印问题、发成品 | 登录、账号管理、模型上传、价格与积分规则、积分管理、任务调度与启动打印、打印机管理、异常处理、取件核销、数据看板 |
+| 学生（不登录） | 老师 | 门店管理员 | 技术员（平台开发者） |
+|---|---|---|---|
+| 只是积分账户，没有密码、没有页面 | 登分（可撤回）、学生档案、帮学生兑换、取消、反馈问题、发成品 | 账号、班级、学生、积分（可撤回）、把手库与把手积分、计价规则、发成品、数据 | 技术员后台：接订单、下载模型、手动打印、重打/退分；调试（打印方式、打印机和网关、操作记录、技术员账号） |
+
+老师和门店管理员的页面不出现任何打印、打印机信息；这些只在技术员后台。
 
 完整功能清单（需求中的 24 项 + 印章设计器，逐项带验收标准）见 [01 PRD](docs/01-PRD.md)。
 
@@ -45,6 +47,7 @@ Cloudflare Workers ── D1 (业务数据) ── R2 (模型/字体/STL/封面)
 | 13 | [产品结构](docs/13-PRODUCT-STRUCTURE.md) | 玩具把手（必选）+ 印章底座（可选），卡槽互换、制造与定价 |
 | 14 | [学生不登录与 MakerWorld 把手库](docs/14-TEACHER-ONLY-AND-MAKERWORLD.md) | V1.1：取消学生端、老师代办兑换、491 个模型导入与补文件流程 |
 | 15 | [数据与埋点](docs/15-ANALYTICS.md) | V1.2：上课记录与间隔、兑换记录、商城热度角标、埋点事件、后台数据页 |
+| 16 | [V1.3 核心闭环](docs/16-V1.3-CORE-LOOP.md) | 人工打印 + 技术员后台、下单即扣分、措辞规则、学生档案、撤回登分、把手积分表、新手教程 |
 | — | [页面设计稿（画布）](https://claude.ai/artifact/1wwxFq2GzT5ZK17a7zFrDt) | V1.2：原则 + 产品结构图 + 设计语言 + 学生 10 页 + 老师 5 页 + 管理员 10 页 + 5 个可交互动效原型（生成器源码在 `design/canvas-generator/`）。V1.1 起学生页面已取消，设计稿中的学生页仅作参考 |
 | — | [MakerWorld 选品清单](data/makerworld-models.csv) | 把手库的 491 个模型；`scripts/gen_makerworld_migration.py` 生成迁移 0012 |
 | — | [上线初始配置](data/initial-config.json) | 门店、打印机、价格规则、取件设置的初始值 |
@@ -90,7 +93,7 @@ python3 scripts/e2e.py --keep-gateway   # 建管理员/班级/学生、给一个
 python3 scripts/ui_smoke.py      # 用 Chrome 走三端主流程，截图在 test-results/ui/
 ```
 
-本地管理员：`admin` / `admin-pass-123`（二次验证密钥在 `.e2e-admin-totp`）。前端热更新开发用 `pnpm dev:web`（代理到 8787）。
+本地管理员：`admin` / `admin-pass-123`（二次验证密钥在 `.e2e-admin-totp`）；本地技术员：`dev1` / `tech-pass-1234`（密钥在 `.e2e-tech-totp`，打开 `/tech`）。前端热更新开发用 `pnpm dev:web`（代理到 8787）。
 
 ## 测试
 
@@ -99,8 +102,8 @@ python3 scripts/ui_smoke.py      # 用 Chrome 走三端主流程，截图在 tes
 | `pnpm --filter @taiyue/shared test` | 状态机、价格、印章版式单测 |
 | `pnpm -r typecheck` | 前端、API、共享包类型检查 |
 | `cd gateway && python3 -m pytest tests` | 印章引擎、白文、缺字、把手卡扣、同盘排版（32 项） |
-| `scripts/e2e.py` | 接口端到端（含真实网关 + 模拟 P2S；学生登录被拒、清单导入、补文件自动上架、老师代兑换） |
-| `scripts/ui_smoke.py` | 浏览器端到端（学生登录被拦、老师帮兑换、管理员发成品与补文件页面） |
+| `scripts/e2e.py` | 接口端到端 109 项（自动模式：真实网关 + 模拟 P2S；人工模式：技术员订单全流程、下单即扣分、撤回登分、学生档案、批量调价、身份隔离） |
+| `scripts/ui_smoke.py` | 浏览器端到端 48 项（三个身份的新手教程、登分/撤回、帮兑换、技术员订单、管理员页面不出现「打印」、把手积分表） |
 
 ## 部署到 Cloudflare
 
@@ -108,8 +111,9 @@ python3 scripts/ui_smoke.py      # 用 Chrome 走三端主流程，截图在 tes
 2. `wrangler secret put DATA_KEY --env production`（32 字节随机数 base64：`head -c 32 /dev/urandom | base64`）；`wrangler secret put SETUP_TOKEN --env production`。
 3. `pnpm --filter @taiyue/api exec wrangler d1 migrations apply DB --env production --remote`
 4. `pnpm deploy:production`
-5. 打开网站前先建第一个管理员：`curl -X POST https://<域名>/api/v1/auth/setup -H 'content-type: application/json' -d '{"token":"<SETUP_TOKEN>","login":"admin","displayName":"管理员","password":"<至少10位>"}'`，然后删除 SETUP_TOKEN secret。
-6. 管理员登录 → 绑定手机验证器 →「打印机」生成网关令牌 → 在门店电脑运行 `sudo gateway/deploy/install.sh <令牌> https://<域名>` → 加打印机、上传字体和把手。
+5. 建第一个技术员（平台开发者）：`curl -X POST https://<域名>/api/v1/auth/setup-tech -H 'content-type: application/json' -d '{"token":"<SETUP_TOKEN>","login":"dev1","displayName":"开发者","password":"<至少10位>"}'`；之后的技术员在技术员后台里加。
+6. 打开网站前先建第一个管理员：`curl -X POST https://<域名>/api/v1/auth/setup -H 'content-type: application/json' -d '{"token":"<SETUP_TOKEN>","login":"admin","displayName":"管理员","password":"<至少10位>"}'`，然后删除 SETUP_TOKEN secret。
+7. 管理员登录 → 绑定手机验证器 → 按「今天」上的开店清单建班、加老师和学生、补把手文件。（只有要自动打印时：技术员后台「打印机和网关」生成网关令牌 → 在门店电脑运行 `sudo gateway/deploy/install.sh <令牌> https://<域名>` → 加打印机，再在「打印设置」切到自动。）
 
 ## 上线前还要做的（本地无法验证）
 

@@ -48,7 +48,7 @@ analytics.post('/events', requireRole('TEACHER', 'ADMIN'), async (c) => {
   return c.json({ ok: true, n: b.events.length });
 });
 
-analytics.use('/admin/*', requireRole('ADMIN'));
+analytics.use('/admin/analytics/*', requireRole('ADMIN'));
 
 // ---------- 上课：每个学生上次 / 这次 / 间隔 ----------
 analytics.get('/admin/analytics/students', async (c) => {

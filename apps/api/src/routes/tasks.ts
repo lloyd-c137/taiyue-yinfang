@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { TaskCreateReq, CancelReq, IssueReq, PickupConfirmReq, ISSUE_TYPES } from '@taiyue/shared';
 import { Env, Actor, one, all, stmt, now, id, bad, forbidden, unprocessable, auditStmt, getSettings } from '../lib/core';
 import { requireAuth, requireRole, teacherStudentIds, assertCanActOnStudent } from '../lib/auth';
-import { createTask, loadTask, presentTask, cancelTask, transition, adminNotifyStmts, TaskRow } from '../services/tasks';
+import { createTask, loadTask, presentTask, cancelTask, transition, techNotifyStmts, TaskRow } from '../services/tasks';
 import { invalidate, kick } from '../lib/hub';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
@@ -12,7 +12,7 @@ tasks.use('*', requireAuth(), requireRole('TEACHER', 'ADMIN'));
 
 async function canSeeTask(db: D1Database, a: Actor, t: TaskRow) {
   if (a.role === 'ADMIN') return;
-  if (!(await teacherStudentIds(db, a.id)).has(t.student_id)) throw forbidden('只能看你班上学生的打印');
+  if (!(await teacherStudentIds(db, a.id)).has(t.student_id)) throw forbidden('只能看你班上学生的兑换');
 }
 
 const wu = (c: any) => c.executionCtx.waitUntil.bind(c.executionCtx);
@@ -58,12 +58,18 @@ tasks.get('/tasks/:id', async (c) => {
     FROM task_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.task_id=? ORDER BY e.created_at`, t.id);
   const issues = await all(c.env.DB, 'SELECT i.id, i.type, i.description, i.status, i.resolution_note AS resolutionNote, u.display_name AS reporter, i.created_at AS createdAt FROM issues i JOIN users u ON u.id=i.reporter_id WHERE i.task_id=? ORDER BY i.created_at', t.id);
   const settings = await getSettings(c.env.DB);
-  const printer = t.printer_id ? await one<any>(c.env.DB, 'SELECT name FROM printers WHERE id=?', t.printer_id) : null;
+  const printer = a.role === 'TECH' && t.printer_id ? await one<any>(c.env.DB, 'SELECT name FROM printers WHERE id=?', t.printer_id) : null;
+  // 老师只看大白话的进展，不出现打印机、切片、网关这些后台细节
+  const plain: Record<string, string> = { QUEUED: '已下单，积分已扣', PRINTING: '开始做了', COMPLETED: '做好了，可以交给学生', PICKED_UP: '已交给学生', CANCELLED: '取消了，积分已退回', EXCEPTION: '出了点问题，管理员在处理', CLOSED: '管理员处理完了', REJECTED: '没通过' };
+  const shown = a.role === 'TECH' ? events : (events as any[]).flatMap((e) => {
+    if (e.toStatus === e.fromStatus) return /取消/.test(e.note ?? '') ? [{ ...e, note: '申请取消', actorType: e.actorType }] : [];
+    const n = plain[e.toStatus]; return n ? [{ ...e, note: n, actorName: e.actorType === 'USER' ? e.actorName : null }] : [];
+  });
   const ahead = t.status === 'QUEUED' || t.status === 'READY' || t.status === 'PREPARING'
     ? (await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status IN ('QUEUED','PREPARING','READY','STARTING','PRINTING','PAUSED') AND created_at < ?", t.store_id, t.created_at))?.n ?? 0 : null;
   return c.json({
-    task: presentTask(t, a.role, { studentName: stu?.display_name, studentLogin: stu?.login, printerName: printer?.name ?? null, queueAhead: ahead }),
-    events, issues,
+    task: presentTask(t, a.role, { studentName: stu?.display_name, studentLogin: stu?.login, ...(a.role === 'TECH' ? { printerName: printer?.name ?? null } : {}), queueAhead: ahead }),
+    events: shown, issues,
     pickup: t.status === 'COMPLETED' ? { location: settings.pickupLocation, hours: settings.pickupHours } : null,
   });
 });
@@ -89,7 +95,7 @@ tasks.post('/tasks/:id/issues', async (c) => {
   await c.env.DB.batch([
     stmt(c.env.DB, 'INSERT INTO issues (id, task_id, reporter_id, type, description, created_at) VALUES (?,?,?,?,?,?)', iid, t.id, a.id, b.type, b.description ?? null, now()),
     stmt(c.env.DB, 'INSERT INTO task_events (id, task_id, from_status, to_status, actor_type, actor_id, note, created_at) VALUES (?,?,?,?,?,?,?,?)', id(), t.id, t.status, t.status, 'USER', a.id, `${a.displayName} 反馈：${label}${b.description ? `，${b.description}` : ''}`, now()),
-    ...(await adminNotifyStmts(c.env.DB, a.storeId, `${a.displayName}反馈 ${t.task_no}：${label}`, `/a/print?tab=problem`)),
+    ...(await techNotifyStmts(c.env.DB, a.storeId, `${a.displayName}反馈 ${t.task_no}：${label}`, `/tech/orders?id=${t.id}`)),
     auditStmt(c.env.DB, a.id, 'issue.create', 'issue', iid),
   ]);
   invalidate(c.env, a.storeId, { roles: ['ADMIN'], keys: ['issues', 'tasks', 'today'] }, wu(c));

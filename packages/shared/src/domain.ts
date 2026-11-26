@@ -1,6 +1,7 @@
 // 太悦印坊 · 领域常量与状态机（前后端共用，唯一来源）
 
-export const ROLES = ['STUDENT', 'TEACHER', 'ADMIN'] as const;
+/** TECH：平台开发者 / 技术员，只用「技术员后台」接订单、调试；不归门店管理员管 */
+export const ROLES = ['STUDENT', 'TEACHER', 'ADMIN', 'TECH'] as const;
 export type Role = (typeof ROLES)[number];
 
 export const TASK_STATUSES = [
@@ -12,14 +13,16 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type TaskEvent =
   | 'approve' | 'reject' | 'cancel' | 'prepare' | 'prepared' | 'prepare_failed'
   | 'start' | 'started' | 'start_failed' | 'pause' | 'resume' | 'finish' | 'fail'
-  | 'pickup' | 'resolve';
+  | 'pickup' | 'resolve'
+  /** 人工打印：技术员在后台点「开始打印」（不连打印机） */
+  | 'manual_start';
 
 /** 显式迁移表：任何接口只能通过事件改变状态。 */
 export const TASK_TRANSITIONS: Record<TaskStatus, Partial<Record<TaskEvent, TaskStatus>>> = {
   PENDING_REVIEW: { approve: 'QUEUED', reject: 'REJECTED', cancel: 'CANCELLED' },
-  QUEUED: { prepare: 'PREPARING', cancel: 'CANCELLED' },
-  PREPARING: { prepared: 'READY', prepare_failed: 'EXCEPTION', cancel: 'CANCELLED' },
-  READY: { start: 'STARTING', cancel: 'CANCELLED', prepare: 'PREPARING' },
+  QUEUED: { prepare: 'PREPARING', cancel: 'CANCELLED', manual_start: 'PRINTING' },
+  PREPARING: { prepared: 'READY', prepare_failed: 'EXCEPTION', cancel: 'CANCELLED', manual_start: 'PRINTING' },
+  READY: { start: 'STARTING', cancel: 'CANCELLED', prepare: 'PREPARING', manual_start: 'PRINTING' },
   STARTING: { started: 'PRINTING', start_failed: 'EXCEPTION' },
   PRINTING: { pause: 'PAUSED', finish: 'COMPLETED', fail: 'EXCEPTION' },
   PAUSED: { resume: 'PRINTING', fail: 'EXCEPTION' },
@@ -52,7 +55,7 @@ export function friendlyStatus(s: TaskStatus): FriendlyStatus {
   }
 }
 export const FRIENDLY_LABEL: Record<FriendlyStatus, string> = {
-  wait: '等老师同意', queue: '排队中', print: '打印中', ready: '做好了', gone: '已交给学生',
+  wait: '等老师同意', queue: '等着做', print: '正在做', ready: '做好了', gone: '已交给学生',
   oops: '出了点问题，管理员在处理', cancelled: '已取消',
 };
 export const ADMIN_STATUS_LABEL: Record<TaskStatus, string> = {
@@ -82,7 +85,7 @@ export const COLORS: { id: string; name: string; hex: string; material: 'PLA' | 
 export const colorById = (id: string) => COLORS.find((c) => c.id === id);
 
 export const ISSUE_TYPES = [
-  { id: 'BAD_PRINT', label: '没打好' },
+  { id: 'BAD_PRINT', label: '没做好' },
   { id: 'BROKEN', label: '断了 / 坏了' },
   { id: 'WRONG_TEXT', label: '字不对' },
   { id: 'OTHER', label: '其他' },
@@ -121,3 +124,17 @@ export type GradeBand = (typeof GRADE_BANDS)[number]['id'];
 export const gradeLabel = (g: string | null | undefined) => GRADE_BANDS.find((b) => b.id === g)?.label ?? '两档都适合';
 /** 老师按年级筛：选 1-2 年级时也包含「两档都适合」 */
 export const gradeMatches = (band: string | null | undefined, want: 'LOW' | 'HIGH' | 'ALL') => want === 'ALL' || band === want || band === 'BOTH' || !band;
+
+// ---------- 给老师、门店看的模型名：去掉 MakerWorld 标题里的打印说明 ----------
+const PRINT_NOTES = [
+  /3d\s*打印/gi, /一体成型/g, /[可已]?(一体|分件|拆件|多色|单色|分色)(打印)?版?/g, /可打印/g, /打印版?/g, /多部件/g,
+  /(无需|免|no)\s*ams/gi, /\bams\b/gi, /无(需)?支撑/g, /无需胶水(组装)?/g, /层纹消失术/g, /(双)?配置/g, /\d+(\.\d+)?\s*(h|g|小时|克)\b/gi,
+];
+/** 「瞅你鸭 小黄鸭 无需AMS 分件打印」→「瞅你鸭 小黄鸭」。只给技术员看原名。 */
+export function displayTitle(t: string): string {
+  let s = t.split(/[|｜]/)[0].replace(/[（(【\[][^）)】\]]*[）)】\]]/g, ' ').split(/\s*[-—–]+\s*/)[0];
+  s = s.split(/[，,：:！!~～]/)[0];
+  for (const r of PRINT_NOTES) s = s.replace(r, ' ');
+  s = s.replace(/[&、/+]+/g, ' ').split(/\s+/).filter((w) => w && !['可', '已', '版', '的'].includes(w)).join(' ');
+  return s.length >= 2 ? s : (t.split(/[|｜（(【\[]/)[0].trim() || t);
+}

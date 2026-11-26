@@ -1,5 +1,5 @@
-import { nextStatus, TaskEvent, TaskStatus, PricingRule, DEFAULT_RULE, handlePointsFor, basePointsFor, quote, SealDesign, colorById, sealText, FRIENDLY_LABEL, friendlyStatus } from '@taiyue/shared';
-import { Env, one, all, stmt, id, now, conflict, unprocessable, notFound, bad, auditStmt, notifyStmt, storeDate, storeTz, Actor } from '../lib/core';
+import { displayTitle, nextStatus, TaskEvent, TaskStatus, PricingRule, DEFAULT_RULE, handlePointsFor, basePointsFor, quote, SealDesign, colorById, sealText, FRIENDLY_LABEL, friendlyStatus } from '@taiyue/shared';
+import { Env, one, all, stmt, id, now, conflict, unprocessable, notFound, bad, auditStmt, notifyStmt, storeDate, storeTz, Actor, getSettings } from '../lib/core';
 import { ledgerStmts, guard, runBatch } from './ledger';
 
 export interface TaskRow {
@@ -19,7 +19,7 @@ export async function currentRule(db: D1Database): Promise<{ version: number; ru
 
 export async function loadTask(db: D1Database, taskId: string) {
   const t = await one<TaskRow>(db, 'SELECT * FROM print_tasks WHERE id=?', taskId);
-  if (!t) throw notFound('找不到这个打印');
+  if (!t) throw notFound('找不到这个兑换');
   return t;
 }
 
@@ -42,16 +42,20 @@ export async function transition(db: D1Database, t: TaskRow, ev: TaskEvent, acto
   return to;
 }
 
+/** 把这单的分还给学生：已经扣了就退分，只是预留就释放（V1.3 起下单即扣，基本都是退分） */
 export const releaseStmts = (db: D1Database, t: TaskRow, actorId: string | null) =>
-  t.points_total > 0 ? ledgerStmts(db, t.student_id, 'RELEASE', t.points_total, { taskId: t.id, actorId, reason: `退回预留：${itemLabel(t)}`, key: `task:${t.id}:release` }) : [];
+  t.points_total <= 0 ? []
+    : t.captured ? ledgerStmts(db, t.student_id, 'REFUND', t.points_total, { taskId: t.id, actorId, reason: `取消兑换：${itemLabel(t)}`, key: `task:${t.id}:refund` })
+    : ledgerStmts(db, t.student_id, 'RELEASE', t.points_total, { taskId: t.id, actorId, reason: `退回预留：${itemLabel(t)}`, key: `task:${t.id}:release` });
+/** 扣分；已经扣过（下单时）就什么都不做 */
 export const captureStmts = (db: D1Database, t: TaskRow) =>
-  t.points_total > 0 ? ledgerStmts(db, t.student_id, 'CAPTURE', t.points_total, { taskId: t.id, reason: `打印${itemLabel(t)}`, key: `task:${t.id}:capture` }) : [];
+  t.points_total > 0 && !t.captured ? ledgerStmts(db, t.student_id, 'CAPTURE', t.points_total, { taskId: t.id, reason: `兑换：${itemLabel(t)}`, key: `task:${t.id}:capture` }) : [];
 
 // ---------- 报价 ----------
 export interface PriceInput { handleModelId: string; baseDesignId?: string | null; quantity: number; studentId: string }
 export async function price(db: D1Database, p: PriceInput) {
   const { version, rule } = await currentRule(db);
-  const m = await one<any>(db, "SELECT id, title, category, status, points, est_grams, handle_stl_key, cover_key FROM models WHERE id=? AND kind='HANDLE'", p.handleModelId);
+  const m = await one<any>(db, "SELECT id, title, category, status, points, est_grams, handle_stl_key, source_key, source_url, cover_key FROM models WHERE id=? AND kind='HANDLE'", p.handleModelId);
   if (!m || m.status !== 'LISTED') throw bad('这个把手现在不能选');
   const handlePoints = handlePointsFor(rule, m.est_grams ?? 10, 'PLA', m.points);
   let design: { id: string; name: string; design: SealDesign } | null = null;
@@ -80,21 +84,27 @@ export async function createTask(env: Env, actor: Actor, input: { studentId: str
   const taskId = id();
   const ts = now();
   const snapshot = {
-    handle: { id: pr.model.id, title: pr.model.title, stlKey: pr.model.handle_stl_key, coverKey: pr.model.cover_key, color: input.handleColor, points: pr.q.handlePoints },
+    handle: { id: pr.model.id, title: pr.model.title, stlKey: pr.model.handle_stl_key, sourceKey: pr.model.source_key, sourceUrl: pr.model.source_url, coverKey: pr.model.cover_key, color: input.handleColor, points: pr.q.handlePoints },
     base: pr.design ? { id: pr.design.id, name: pr.design.name, design: pr.design.design, color: input.baseColor, points: pr.q.basePoints } : null,
     quantity: input.quantity,
   };
-  const itemName = `${pr.model.title}${pr.design ? ` +「${sealText(pr.design.design)}」` : ''}`;
+  const itemName = `${displayTitle(pr.model.title)}${pr.design ? ` +「${sealText(pr.design.design)}」` : ''}`;
   const stmts = [
     stmt(db, `INSERT INTO print_tasks (id, task_no, store_id, student_id, created_by, created_by_role, handle_model_id, handle_color, base_design_id, base_color,
-        snapshot_json, quantity, handle_points, base_points, points_total, rule_version, status, review_required, status_changed_at, created_at, updated_at)
-      VALUES (?, 'TY-' || ? || '-' || printf('%04d', (SELECT COUNT(*) + 1 FROM print_tasks WHERE task_no LIKE ?)), ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        snapshot_json, quantity, handle_points, base_points, points_total, rule_version, status, review_required, status_changed_at, created_at, updated_at, captured)
+      VALUES (?, 'TY-' || ? || '-' || printf('%04d', (SELECT COUNT(*) + 1 FROM print_tasks WHERE task_no LIKE ?)), ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       taskId, day, `TY-${day}-%`, actor.storeId, input.studentId, actor.id, actor.role, input.handleModelId, input.handleColor, input.baseDesignId ?? null, input.baseColor ?? null,
-      JSON.stringify(snapshot), input.quantity, pr.q.handlePoints, pr.q.basePoints, pr.q.total, pr.version, status, 0, ts, ts, ts),
-    ...(pr.q.total > 0 ? ledgerStmts(db, input.studentId, 'HOLD', pr.q.total, { taskId, actorId: actor.id, reason: `预留：打印${itemName}`, key: `task:${taskId}:hold` }) : []),
+      JSON.stringify(snapshot), input.quantity, pr.q.handlePoints, pr.q.basePoints, pr.q.total, pr.version, status, 0, ts, ts, ts, pr.q.total > 0 ? 1 : 0),
+    // 下单即扣分（先预留再扣，同一批原子执行；不够就整批失败）
+    ...(pr.q.total > 0 ? [
+      ...ledgerStmts(db, input.studentId, 'HOLD', pr.q.total, { taskId, actorId: actor.id, reason: `兑换：${itemName}`, key: `task:${taskId}:hold` }),
+      ...ledgerStmts(db, input.studentId, 'CAPTURE', pr.q.total, { taskId, actorId: actor.id, reason: `兑换：${itemName}`, key: `task:${taskId}:capture` }),
+    ] : []),
     stmt(db, 'INSERT INTO task_events (id, task_id, from_status, to_status, actor_type, actor_id, note, created_at) VALUES (?,?,?,?,?,?,?,?)', id(), taskId, null, status, 'USER', actor.id, `${actor.displayName} 帮学生兑换`, ts),
     auditStmt(db, actor.id, 'task.create', 'print_task', taskId, { total: pr.q.total }),
   ];
+  // 人工打印：提醒技术员（管理员）有新订单
+  if ((await getSettings(db)).printMode === 'MANUAL') stmts.push(...(await techNotifyStmts(db, actor.storeId, `新订单：${itemName}（${input.quantity} 套）`, `/tech/orders?id=${taskId}`)));
   await runBatch(db, stmts, { insufficient: `积分不够，需要 ${pr.q.total} 分` });
   return { id: taskId, status, total: pr.q.total };
 }
@@ -103,16 +113,17 @@ export async function createTask(env: Env, actor: Actor, input: { studentId: str
 export function presentTask(t: TaskRow, viewerRole: string, extra: Record<string, unknown> = {}) {
   const snap = JSON.parse(t.snapshot_json);
   const fs = friendlyStatus(t.status);
+  const isAdmin = viewerRole === 'TECH';
   const base = {
     id: t.id, taskNo: t.task_no, studentId: t.student_id, status: t.status, friendly: fs, friendlyLabel: FRIENDLY_LABEL[fs],
-    handle: { title: snap.handle.title, color: snap.handle.color, coverKey: snap.handle.coverKey, modelId: t.handle_model_id },
+    handle: { title: isAdmin ? snap.handle.title : displayTitle(snap.handle.title), color: snap.handle.color, coverKey: snap.handle.coverKey, modelId: t.handle_model_id },
     base: snap.base ? { name: snap.base.name, text: sealText(snap.base.design), style: snap.base.design.style, shape: snap.base.design.shape, engraving: snap.base.design.engraving, color: snap.base.color } : null,
-    quantity: t.quantity, pointsTotal: t.points_total, captured: !!t.captured, progress: t.progress, remainingMin: t.remaining_min,
+    quantity: t.quantity, pointsTotal: t.points_total, captured: !!t.captured, progress: isAdmin ? t.progress : 0, remainingMin: isAdmin ? t.remaining_min : null,
     proofKey: t.proof_key, startedAt: t.started_at, finishedAt: t.finished_at, pickedUpAt: t.picked_up_at,
     cancelRequested: !!t.cancel_requested_at, createdAt: t.created_at, createdByRole: t.created_by_role, reviewRequired: !!t.review_required,
     failureCode: t.failure_code, resolution: t.resolution, statusChangedAt: t.status_changed_at,
   };
-  const admin = viewerRole === 'ADMIN' ? { printerId: t.printer_id, artifactReady: !!t.artifact_key, failureDetail: t.failure_detail, revision: t.revision, estSeconds: t.est_seconds } : {};
+  const admin = viewerRole === 'TECH' ? { printerId: t.printer_id, artifactReady: !!t.artifact_key, failureDetail: t.failure_detail, revision: t.revision, estSeconds: t.est_seconds } : {};
   return { ...base, ...admin, ...extra };
 }
 
@@ -124,7 +135,7 @@ export async function cancelTask(env: Env, actor: Actor, t: TaskRow, reason?: st
     await runBatch(db, [
       stmt(db, 'UPDATE print_tasks SET cancel_requested_at=?, cancel_reason=?, updated_at=? WHERE id=? AND cancel_requested_at IS NULL', now(), reason ?? null, now(), t.id),
       stmt(db, 'INSERT INTO task_events (id, task_id, from_status, to_status, actor_type, actor_id, note, created_at) VALUES (?,?,?,?,?,?,?,?)', id(), t.id, t.status, t.status, 'USER', actor.id, `申请取消${reason ? `：${reason}` : ''}`, now()),
-      ...(await adminNotifyStmts(db, actor.storeId, `${t.task_no} 申请取消，正在打印，需要你处理`, '/a/print?tab=problem')),
+      ...(await techNotifyStmts(db, actor.storeId, `${t.task_no} 申请取消，正在打印，需要你处理`, `/tech/orders?id=${t.id}`)),
     ]);
     return { requested: true };
   }
@@ -136,6 +147,11 @@ export async function adminNotifyStmts(db: D1Database, storeId: string, title: s
   const admins = await all<{ id: string }>(db, "SELECT id FROM users WHERE store_id=? AND role='ADMIN' AND status='ACTIVE'", storeId);
   return admins.map((a) => notifyStmt(db, a.id, 'admin', title, link));
 }
+/** 订单、打印、打印机相关的提醒只发给技术员（平台开发者），门店管理员看不到打印细节 */
+export async function techNotifyStmts(db: D1Database, storeId: string, title: string, link: string) {
+  const techs = await all<{ id: string }>(db, "SELECT id FROM users WHERE store_id=? AND role='TECH' AND status='ACTIVE'", storeId);
+  return techs.map((a) => notifyStmt(db, a.id, 'tech', title, link));
+}
 
 // ---------- 取件码 ----------
 export function pickupCode() {
@@ -145,7 +161,7 @@ export function pickupCode() {
 
 export function itemLabel(t: TaskRow) {
   const s = JSON.parse(t.snapshot_json);
-  return `${s.handle.title}${s.base ? ` +「${sealText(s.base.design)}」底座` : ''}`;
+  return `${displayTitle(s.handle.title)}${s.base ? ` +「${sealText(s.base.design)}」底座` : ''}`;
 }
 
 export { unprocessable };

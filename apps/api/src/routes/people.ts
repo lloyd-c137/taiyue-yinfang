@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { GrantReq, AccountCreateReq, AccountPatchReq } from '@taiyue/shared';
-import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, unprocessable, auditStmt, notifyStmt, getSettings, storeDate, storeTz } from '../lib/core';
+import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, unprocessable, conflict, auditStmt, notifyStmt, getSettings, storeDate, storeTz } from '../lib/core';
+import { presentTask } from '../services/tasks';
 import { requireAuth, requireRole, teacherStudentIds, assertCanActOnStudent, revokeUserSessions } from '../lib/auth';
 import { hashPassword, tempPassword } from '../lib/crypto';
 import { pinyinInitials } from '../lib/pinyin';
@@ -96,28 +97,96 @@ people.get('/points/quota', requireRole('TEACHER'), async (c) => {
 people.get('/points/ledger', requireRole('ADMIN'), async (c) => {
   const q = c.req.query();
   const args: unknown[] = [c.get('actor').storeId];
-  let sql = `SELECT l.id, l.kind, l.amount, l.reason_text AS reason, l.created_at AS createdAt, s.display_name AS studentName, s.id AS studentId, a.display_name AS actorName, l.reverses_id AS reversesId,
+  let sql = `SELECT l.id, l.kind, l.amount, l.reason_text AS reason, l.created_at AS createdAt, s.display_name AS studentName, s.id AS studentId, a.display_name AS actorName, l.reverses_id AS reversesId, l.grant_batch_id AS batchId,
     (SELECT 1 FROM point_ledger r WHERE r.reverses_id=l.id) AS reversed
     FROM point_ledger l JOIN users s ON s.id=l.user_id LEFT JOIN users a ON a.id=l.actor_id WHERE s.store_id=? AND l.kind IN ('GRANT','DEDUCT','REFUND','REVERSAL','CAPTURE')`;
   if (q.from) { sql += ' AND l.created_at >= ?'; args.push(q.from); }
   if (q.to) { sql += ' AND l.created_at < ?'; args.push(q.to); }
   if (q.studentId) { sql += ' AND l.user_id = ?'; args.push(q.studentId); }
+  if (q.q) { const k = q.q.trim().toLowerCase(); sql += ' AND (s.display_name LIKE ? OR lower(s.login) LIKE ? OR s.pinyin_initials LIKE ?)'; args.push(`%${k}%`, `%${k}%`, `${k}%`); }
+  if (q.kind === 'grant') sql += " AND l.kind IN ('GRANT','DEDUCT','REVERSAL')"; else if (q.kind === 'spend') sql += " AND l.kind IN ('CAPTURE','REFUND')";
   if (q.classId) { sql += " AND l.user_id IN (SELECT user_id FROM class_members WHERE class_id=? AND member_role='STUDENT')"; args.push(q.classId); }
   sql += ' ORDER BY l.created_at DESC LIMIT 300';
   return c.json({ items: await all(c.env.DB, sql, ...args) });
 });
 
-people.post('/points/reversals', requireRole('ADMIN'), async (c) => {
+// ---------- 撤回登分：老师撤回自己今天登的，管理员可撤回任何一条 ----------
+type LedgerRow = { id: string; user_id: string; kind: string; amount: number; reason_text: string | null; actor_id: string | null; grant_batch_id: string | null; created_at: string; actor_role: string | null };
+/** 这条登分现在还能不能由 actor 撤回（只看权限与时间，余额够不够由账本约束保证） */
+function undoBlock(a: Actor, l: LedgerRow, today: string, tz: string): string | null {
+  if (!['GRANT', 'DEDUCT'].includes(l.kind)) return '只有登分记录可以撤回';
+  if (a.role === 'ADMIN') return null;
+  if (l.actor_id !== a.id) return '只能撤回你自己登的分';
+  if (storeDate(tz, new Date(l.created_at)).iso !== today) return '只能撤回今天登的分，更早的请找管理员';
+  return null;
+}
+async function reverseEntries(c: any, entries: LedgerRow[]) {
+  const a: Actor = c.get('actor'); const db: D1Database = c.env.DB;
+  const tz = await storeTz(db, a.storeId); const today = storeDate(tz).iso;
+  const stmts: D1PreparedStatement[] = [];
+  for (const l of entries) {
+    const why = undoBlock(a, l, today, tz);
+    if (why) throw forbidden(why);
+    stmts.push(...ledgerStmts(db, l.user_id, 'REVERSAL', -l.amount, { actorId: a.id, reason: `撤回：${l.reason_text ?? ''}`, key: `reversal:${l.id}`, reversesId: l.id }));
+    // 老师当天发出的加分被撤回：把今天的发分额度还给这位老师
+    if (l.kind === 'GRANT' && l.actor_role === 'TEACHER' && storeDate(tz, new Date(l.created_at)).iso === today)
+      stmts.push(stmt(db, 'UPDATE teacher_daily_quota SET granted = MAX(0, granted - ?) WHERE teacher_id=? AND date=?', l.amount, l.actor_id, today));
+  }
+  stmts.push(auditStmt(db, a.id, 'points.reversal', 'point_ledger', entries.length === 1 ? entries[0].id : entries[0].grant_batch_id, { count: entries.length }));
+  await runBatch(db, stmts, { insufficient: entries.length > 1 ? '有学生已经用掉了这次的积分，撤回会变成负数，没法整批撤回' : '这个学生的积分已经用掉了，撤回会变成负数', duplicate: '已经撤回过了' });
+  const users = [...new Set(entries.map((l) => l.user_id))];
+  invalidate(c.env, a.storeId, { users, roles: ['ADMIN', 'TEACHER'], keys: ['wallet', 'points', 'students', 'student', 'quota'] }, c.executionCtx.waitUntil.bind(c.executionCtx));
+  return users.length;
+}
+const LEDGER_FOR_UNDO = `SELECT l.id, l.user_id, l.kind, l.amount, l.reason_text, l.actor_id, l.grant_batch_id, l.created_at, act.role AS actor_role
+  FROM point_ledger l JOIN users s ON s.id=l.user_id LEFT JOIN users act ON act.id=l.actor_id
+  WHERE s.store_id=? AND NOT EXISTS (SELECT 1 FROM point_ledger r WHERE r.reverses_id=l.id)`;
+
+people.post('/points/reversals', requireRole('TEACHER', 'ADMIN'), async (c) => {
   const a = c.get('actor');
   const { ledgerId } = await c.req.json<{ ledgerId: string }>();
-  const l = await one<any>(c.env.DB, 'SELECT * FROM point_ledger WHERE id=?', ledgerId);
-  if (!l || !['GRANT', 'DEDUCT'].includes(l.kind)) throw bad('只有登分记录可以撤回');
-  await runBatch(c.env.DB, [
-    ...ledgerStmts(c.env.DB, l.user_id, 'REVERSAL', -l.amount, { actorId: a.id, reason: `撤回：${l.reason_text ?? ''}`, key: `reversal:${l.id}`, reversesId: l.id }),
-    auditStmt(c.env.DB, a.id, 'points.reversal', 'point_ledger', l.id),
-  ], { insufficient: '这个学生的积分已经用掉了，撤回会变成负数', duplicate: '这一条已经撤回过了' });
-  invalidate(c.env, a.storeId, { users: [l.user_id], roles: ['ADMIN'], keys: ['wallet', 'points'] }, c.executionCtx.waitUntil.bind(c.executionCtx));
+  const l = await one<LedgerRow>(c.env.DB, `${LEDGER_FOR_UNDO} AND l.id=?`, a.storeId, ledgerId);
+  if (!l) throw conflict('这一条已经撤回过了，或者找不到');
+  await reverseEntries(c, [l]);
   return c.json({ ok: true });
+});
+
+/** 刚登完分发现点错了：整次撤回（这次点的所有学生） */
+people.post('/points/grants/:batchId/undo', requireRole('TEACHER', 'ADMIN'), async (c) => {
+  const a = c.get('actor');
+  const rows = await all<LedgerRow>(c.env.DB, `${LEDGER_FOR_UNDO} AND l.grant_batch_id=? AND l.kind IN ('GRANT','DEDUCT')`, a.storeId, c.req.param('batchId'));
+  if (!rows.length) throw conflict('这次登分已经撤回过了');
+  const n = await reverseEntries(c, rows);
+  return c.json({ ok: true, students: n });
+});
+
+// ---------- 学生档案：积分、每一笔记录、兑换过什么（老师看本班，管理员看全部）----------
+people.get('/students/:id', requireRole('TEACHER', 'ADMIN'), async (c) => {
+  const a = c.get('actor'); const db = c.env.DB; const sid = c.req.param('id');
+  await assertCanActOnStudent(db, a, sid);
+  const tz = await storeTz(db, a.storeId); const today = storeDate(tz).iso;
+  const u = await one<any>(db, `SELECT u.id, u.login, u.display_name AS name, w.balance, w.held, w.balance - w.held AS available,
+      (SELECT GROUP_CONCAT(cl.name, '、') FROM class_members cm JOIN classes cl ON cl.id=cm.class_id WHERE cm.user_id=u.id AND cm.member_role='STUDENT') AS classes
+    FROM users u JOIN wallets w ON w.user_id=u.id WHERE u.id=?`, sid);
+  const ledger = await all<any>(db, `SELECT l.id, l.kind, l.amount, l.balance_after AS balanceAfter, l.reason_text AS reason, l.created_at AS createdAt, l.task_id AS taskId,
+      l.grant_batch_id AS batchId, l.actor_id AS actorId, act.display_name AS actorName, act.role AS actorRole,
+      (SELECT 1 FROM point_ledger r WHERE r.reverses_id=l.id) AS reversed
+    FROM point_ledger l LEFT JOIN users act ON act.id=l.actor_id WHERE l.user_id=? AND l.kind IN ('GRANT','DEDUCT','CAPTURE','REFUND','REVERSAL')
+    ORDER BY l.created_at DESC LIMIT 80`, sid);
+  const items = ledger.map((l) => ({ ...l, reversed: !!l.reversed,
+    canUndo: !l.reversed && !undoBlock(a, { ...l, kind: l.kind, actor_id: l.actorId, created_at: l.createdAt } as any, today, tz) }));
+  const tasks = await all<any>(db, `SELECT t.*, u.display_name AS student_name FROM print_tasks t JOIN users u ON u.id=t.student_id WHERE t.student_id=? ORDER BY t.created_at DESC LIMIT 30`, sid);
+  const st = await one<any>(db, `SELECT COUNT(DISTINCT date(created_at)) AS days30, MAX(created_at) AS lastAt FROM point_ledger l
+    WHERE user_id=? AND kind IN ('GRANT','DEDUCT') AND NOT EXISTS (SELECT 1 FROM point_ledger r WHERE r.reverses_id=l.id) AND created_at >= ?`, sid, new Date(Date.now() - 30 * 86400_000).toISOString());
+  const last = await one<any>(db, `SELECT MAX(created_at) AS lastAt FROM point_ledger l WHERE user_id=? AND kind IN ('GRANT','DEDUCT') AND NOT EXISTS (SELECT 1 FROM point_ledger r WHERE r.reverses_id=l.id)`, sid);
+  const earned = await one<any>(db, "SELECT COALESCE(SUM(CASE WHEN kind IN ('GRANT','DEDUCT','REVERSAL') THEN amount END),0) AS net, COALESCE(-SUM(CASE WHEN kind='CAPTURE' THEN amount END),0) - COALESCE(SUM(CASE WHEN kind='REFUND' THEN amount END),0) AS spent FROM point_ledger WHERE user_id=?", sid);
+  const live = tasks.filter((t) => !['CANCELLED', 'REJECTED'].includes(t.status));
+  return c.json({
+    student: u,
+    stats: { lastClassAt: last?.lastAt ?? null, classes30: st?.days30 ?? 0, redemptions: live.length, lastRedeemAt: live[0]?.created_at ?? null, earned: earned?.net ?? 0, spent: earned?.spent ?? 0 },
+    ledger: items,
+    tasks: tasks.map((t) => presentTask(t, a.role, { studentName: t.student_name })),
+  });
 });
 
 // ---------- 账号与班级（A-02）----------
@@ -128,7 +197,7 @@ people.get('/admin/accounts', requireRole('ADMIN'), async (c) => {
   let sql = `SELECT u.id, u.login, u.display_name AS name, u.role, u.status, u.last_login_at AS lastLoginAt, u.must_change_password AS mustChange,
      (SELECT GROUP_CONCAT(cl.name,'、') FROM class_members m JOIN classes cl ON cl.id=m.class_id WHERE m.user_id=u.id) AS classes,
      (SELECT GROUP_CONCAT(m.class_id) FROM class_members m WHERE m.user_id=u.id) AS classIds
-     FROM users u WHERE u.store_id=?`;
+     FROM users u WHERE u.store_id=? AND u.role<>'TECH'`;
   if (role === 'DISABLED') sql += " AND u.status='DISABLED'"; else if (role) { sql += ' AND u.role=?'; args.push(role); }
   if (q) { sql += ' AND (u.display_name LIKE ? OR u.login LIKE ? OR u.pinyin_initials LIKE ?)'; args.push(`%${q}%`, `%${q}%`, `${q.toLowerCase()}%`); }
   sql += ' ORDER BY u.role, u.display_name LIMIT 500';
@@ -195,7 +264,7 @@ people.patch('/admin/accounts/:id', requireRole('ADMIN'), async (c) => {
   const a = c.get('actor');
   const b = AccountPatchReq.parse(await c.req.json());
   const db = c.env.DB;
-  const u = await one<any>(db, 'SELECT * FROM users WHERE id=? AND store_id=?', c.req.param('id'), a.storeId);
+  const u = await one<any>(db, "SELECT * FROM users WHERE id=? AND store_id=? AND role<>'TECH'", c.req.param('id'), a.storeId);
   if (!u) throw notFound();
   if ((b.status === 'DISABLED' || (b.role && b.role !== 'ADMIN')) && u.role === 'ADMIN') {
     const n = await one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM users WHERE store_id=? AND role='ADMIN' AND status='ACTIVE'", a.storeId);
@@ -216,7 +285,7 @@ people.patch('/admin/accounts/:id', requireRole('ADMIN'), async (c) => {
 
 people.post('/admin/accounts/:id/reset-password', requireRole('ADMIN'), async (c) => {
   const a = c.get('actor');
-  const u = await one<any>(c.env.DB, 'SELECT id, role FROM users WHERE id=? AND store_id=?', c.req.param('id'), a.storeId);
+  const u = await one<any>(c.env.DB, "SELECT id, role FROM users WHERE id=? AND store_id=? AND role<>'TECH'", c.req.param('id'), a.storeId);
   if (!u) throw notFound();
   if (u.role === 'STUDENT') throw unprocessable('学生不用登录，没有密码');
   const pwd = tempPassword(); const h = await hashPassword(pwd);
