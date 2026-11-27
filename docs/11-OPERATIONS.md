@@ -10,9 +10,10 @@
 | Cron | `* * * * *`、`0 19 * * *` 在正式环境 | 已清空（免费套餐全账户最多 5 个 cron） |
 | Secrets | `DATA_KEY`；`SETUP_TOKEN` 当前不存在 | `DATA_KEY` |
 
-- 账号：从旧 staging 搬来 `admin_test`、`teacher_test`（密码不变）。首个技术员初始化尚未完成：线上 `/api/v1/auth/setup-tech` 返回 500，D1 中没有 `tech` 账号，临时 `SETUP_TOKEN` 已清理；排除该接口异常后再重新初始化，之后可在技术后台「技术员账号」里添加其他技术员。
+- 账号：从旧 staging 搬来 `admin_test`、`teacher_test`（密码不变）。首个 TECH 账号 `tech` 已创建并验证登录；临时 `SETUP_TOKEN` 已删除。当前 production Worker 实际脚本名为 `taiyue-api`，初始化时应对该脚本执行 `wrangler secret put SETUP_TOKEN` / `wrangler secret delete SETUP_TOKEN`（不要加 `--env production`，否则该 Worker 不会读取到该环境口令）。之后可在技术后台「技术员账号」里添加其他技术员。
 - 回滚：把 `taiyue.lloydev.site` 的 Workers 自定义域改回 `taiyue-api-staging`（旧库旧代码原样保留）。
 - R2 正式桶切换已完成：`taiyue-prod-files` 的 location 为 APAC；临时测试对象已上传、下载校验并删除；旧 `taiyue-files` 确认 0 个对象后已删除。R2 区域仅在首次创建时指定，删除重建不能改变区域。
+- 2026-11-27 已部署 Worker 版本 `a2b62364-7aaf-4157-b527-ffad93c60cfc`，健康检查返回 `env=production`。密码哈希使用 Cloudflare Workers 可支持的 PBKDF2 上限 100,000 次；不要提高到 100,000 以上，否则 Worker WebCrypto 会报错。
 - 以后发版：`pnpm deploy:production`。脚本要求 `CLOUDFLARE_ACCOUNT_ID` 与 `CLOUDFLARE_API_TOKEN`，先导出带 UTC 时间戳的 `backups/prod-*.sql`，最多重试 3 次并将备份设为仅当前用户可读，检查远端迁移名均存在于本地，再应用迁移、构建、部署并轮询健康接口直到 `env=production`。`backups/` 已加入 `.gitignore`，备份不得提交。
 - `pnpm deploy:staging` 当前会拒绝执行：现存 `taiyue-staging` 迁移历史来自旧分支，不能用于主线；只有新建从 `0001` 开始的 staging D1、配置新绑定后，才能启用 staging 部署。
 - staging 若要重新启用：新建一个库从 0001 迁移，不要复用 `taiyue-staging`。
