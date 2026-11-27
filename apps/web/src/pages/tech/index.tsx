@@ -18,6 +18,7 @@ export function TechShell({ children }: { children: ReactNode }) {
   const counts = c.data?.counts ?? {};
   const items: [string, string, string, number?][] = [
     ['/tech', 'list', '订单', (counts.new ?? 0) + (counts.problem ?? 0)],
+    ['/tech/slicing', 'printer', '本地切片'],
     ...(auto ? [['/tech/print', 'printer', '自动打印调度'] as [string, string, string]] : []),
     ['/tech/printers', 'wrench', '打印机和网关'], ['/tech/settings', 'gear', '打印设置'], ['/tech/audit', 'clock', '操作记录'], ['/tech/accounts', 'users', '技术员账号'],
   ];

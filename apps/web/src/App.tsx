@@ -10,6 +10,7 @@ import { TaskDetail } from './pages/shared/TaskDetail';
 import { TeacherHome, TeacherPoints, TeacherPrint, Handout, TeacherTasks, TeacherClassroom, TeacherStudents, TeacherStudent } from './pages/teacher';
 import { AdminShell, Today, Data, Print, Pickup, Points, Students, Catalog, Printers, Accounts, Orders, Resolve, Audit, StudentTimeline } from './pages/admin';
 import { TechShell, TechSettings, TechAccounts } from './pages/tech';
+import { Slicing as TechSlicing } from './pages/tech/Slicing';
 import { CoursePackages } from './pages/admin/CoursePackages';
 import { ScheduleAdmin } from './pages/admin/ScheduleAdmin';
 import { Followups } from './pages/admin/Followups';
@@ -28,7 +29,7 @@ export function App() {
   if (!me) return <Login />;
   if (me.mustChangePassword) return <ChangePassword />;
   // 学生不登录（后端也会拒绝）；TECH 同时可以使用管理员工作台。
-  const home = me.role === 'TEACHER' ? '/t' : '/a';
+  const home = me.role === 'TEACHER' ? '/t' : me.role === 'TECH' ? '/tech' : '/a';
   const canAdmin = me.role === 'ADMIN' || me.role === 'TECH';
   return (
     <><Routes>
@@ -82,6 +83,7 @@ export function App() {
         <Route path="/tech/orders" element={<TechShell><Orders Resolve={Resolve} /></TechShell>} />
         <Route path="/tech/print" element={<TechShell><Print /></TechShell>} />
         <Route path="/tech/printers" element={<TechShell><Printers /></TechShell>} />
+        <Route path="/tech/slicing" element={<TechShell><TechSlicing /></TechShell>} />
         <Route path="/tech/settings" element={<TechShell><TechSettings /></TechShell>} />
         <Route path="/tech/audit" element={<TechShell><h1 style={{ fontSize: 32, fontWeight: 900 }}>操作记录</h1><Audit /></TechShell>} />
         <Route path="/tech/accounts" element={<TechShell><TechAccounts /></TechShell>} />

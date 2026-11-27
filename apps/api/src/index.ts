@@ -16,6 +16,7 @@ import { onboarding } from './routes/onboarding';
 import { experiments } from './routes/experiments';
 import { gateway, realtime } from './routes/gateway';
 import { orders } from './routes/orders';
+import { slicing } from './routes/slicing';
 import { everyMinute, nightly } from './services/housekeeping';
 import { idempotencyMiddleware } from './lib/idempotency';
 export { StoreHub } from './do/StoreHub';
@@ -65,6 +66,7 @@ app.route('/api/v1/realtime', realtime);
 app.route('/api/v1/experiments', experiments);
 app.route('/api/v1/onboarding', onboarding);
 // Mount authenticated TECH order routes before analytics' API-wide middleware.
+app.route('/api/v1/tech/slicing', slicing);
 app.route('/api/v1/tech', orders);
 app.route('/api/v1', analytics);
 app.route('/api/v1/admin/profiles', profiles);

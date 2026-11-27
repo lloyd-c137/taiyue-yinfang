@@ -4,7 +4,8 @@ import { access, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from
 import path from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 
-export const MAX_SLICE_BYTES = 90 * 1024 * 1024;
+export const MAX_SLICE_SOURCE_BYTES = 90 * 1024 * 1024;
+export const MAX_SLICE_OUTPUT_BYTES = 24 * 1024 * 1024;
 export const MAX_3MF_UNPACKED_BYTES = 200 * 1024 * 1024;
 export const SLICE_TIMEOUT_MS = 10 * 60_000;
 
@@ -145,7 +146,7 @@ export function validateStl(bytes) {
 /** Execute a pinned P2S profile without shell interpolation, in an isolated temp directory. */
 export async function sliceModel({ sourceBytes, sourceName, nozzleId, filamentId, cliPath, timeoutMs = SLICE_TIMEOUT_MS }) {
   if (activeSlices) fail('SLICER_BUSY');
-  if (!(sourceBytes instanceof Uint8Array) || sourceBytes.byteLength < 1 || sourceBytes.byteLength > MAX_SLICE_BYTES) fail('SOURCE_SIZE_INVALID');
+  if (!(sourceBytes instanceof Uint8Array) || sourceBytes.byteLength < 1 || sourceBytes.byteLength > MAX_SLICE_SOURCE_BYTES) fail('SOURCE_SIZE_INVALID');
   if (typeof sourceName !== 'string' || !/^[^/\\\0\r\n]{1,160}\.(?:stl|3mf)$/i.test(sourceName) || /\.gcode\.3mf$/i.test(sourceName)) fail('UNSUPPORTED_SOURCE_MODEL');
   if (/\.3mf$/i.test(sourceName)) validate3mfContainer(sourceBytes);
   else validateStl(sourceBytes);
@@ -172,7 +173,7 @@ export async function sliceModel({ sourceBytes, sourceName, nozzleId, filamentId
     if (result.code !== 0) fail('SLICING_FAILED');
     const outputPath = path.join(outputDir, outputName);
     const info = await lstat(outputPath).catch(() => null);
-    if (!info?.isFile() || info.isSymbolicLink() || info.size < 4 || info.size > MAX_SLICE_BYTES) fail('SLICED_OUTPUT_SIZE_INVALID');
+    if (!info?.isFile() || info.isSymbolicLink() || info.size < 4 || info.size > MAX_SLICE_OUTPUT_BYTES) fail('SLICED_OUTPUT_SIZE_INVALID');
     const outputBytes = await readFile(outputPath);
     if (outputBytes[0] !== 0x50 || outputBytes[1] !== 0x4b) fail('SLICED_OUTPUT_INVALID');
     validate3mfContainer(outputBytes);

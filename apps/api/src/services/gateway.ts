@@ -5,6 +5,7 @@ import { decrypt, hmacHex, sha256Hex } from '../lib/crypto';
 import { loadTask, transition, captureStmts, pickupCode, itemLabel, techNotifyStmts, TaskRow } from './tasks';
 import { runBatch } from './ledger';
 import type { Telemetry } from './dispatch';
+import { inspectSliced3MF } from '../lib/p2s-3mf';
 
 export interface Command { id: string; type: string; payloadJson: string; expiresAt: string; sig?: string }
 
@@ -269,6 +270,56 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
           stmt(db, "UPDATE gateway_commands SET status='FAILED', error=? WHERE model_id=? AND store_id=? AND type='model.validate'", String(p.error ?? '').slice(0, 300), m.id, storeId)]);
       }
       return { invalidate: { roles: ['ADMIN', 'TEACHER'], keys: ['models'] } };
+    }
+    case 'model.slice_result': {
+      if (typeof p.jobId !== 'string' || typeof p.ok !== 'boolean') return { invalidate: null };
+      const job = await one<any>(db, `SELECT j.*,c.status AS command_status,c.gateway_id AS command_gateway_id
+        FROM model_slice_jobs j JOIN gateway_commands c ON c.id=j.id AND c.store_id=j.store_id
+        WHERE j.id=? AND j.store_id=? AND j.gateway_id=? AND c.type='model.slice'`, p.jobId, storeId, gatewayId);
+      if (!job || job.status !== 'RUNNING' || job.command_status !== 'SENT' || job.command_gateway_id !== gatewayId) return { invalidate: null };
+      const timestamp = now();
+      const failJob = async (errorCode: string) => {
+        await db.batch([
+          stmt(db, "UPDATE model_slice_jobs SET status='FAILED',error_code=?,completed_at=?,updated_at=? WHERE id=? AND status='RUNNING'", errorCode, timestamp, timestamp, job.id),
+          stmt(db, "UPDATE gateway_commands SET status='FAILED',error=?,acked_at=? WHERE id=? AND store_id=? AND gateway_id=? AND status='SENT'", errorCode, timestamp, job.id, storeId, gatewayId),
+          stmt(db, 'DELETE FROM files WHERE key=?', job.output_key),
+          auditStmt(db, `gateway:${gatewayId}`, 'model.slice.failed', 'model_slice_job', job.id, { errorCode }),
+        ]);
+        await env.FILES.delete(job.output_key);
+        return { invalidate: { roles: ['ADMIN'], keys: ['model-slicing'] } };
+      };
+      if (!p.ok) {
+        const errorCode = typeof p.errorCode === 'string' && /^SLICER_[A-Z0-9_]{2,72}$/.test(p.errorCode) ? p.errorCode : 'SLICER_FAILED';
+        return failJob(errorCode);
+      }
+      const key = `model-slice-jobs/${job.id}/output.gcode.3mf`;
+      if (p.outputKey !== key || !Number.isSafeInteger(p.size) || p.size < 4 || p.size > 24 * 1024 * 1024 || typeof p.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(p.sha256)) {
+        return failJob('SLICER_RESULT_INVALID');
+      }
+      const fileRow = await one<any>(db, "SELECT size,sha256,kind FROM files WHERE key=? AND created_by=?", key, `gateway:${gatewayId}`);
+      const object = await env.FILES.get(key);
+      if (!fileRow || fileRow.kind !== 'model_slice' || fileRow.size !== p.size || fileRow.sha256 !== p.sha256 || !object || object.size !== p.size) return failJob('SLICER_RESULT_INVALID');
+      let inspected;
+      try {
+        const bytes = new Uint8Array(await object.arrayBuffer());
+        if (bytes.byteLength !== p.size || await sha256Hex(bytes.slice().buffer as ArrayBuffer) !== p.sha256) return failJob('SLICER_RESULT_INVALID');
+        inspected = await inspectSliced3MF('sliced-model.gcode.3mf', bytes);
+      } catch { return failJob('SLICER_RESULT_INVALID'); }
+      if (inspected.kind !== 'SLICED' || inspected.printable !== true || inspected.printerModelId !== 'Bambu Lab P2S') return failJob('SLICER_RESULT_INVALID');
+      // Store only production facts used by the UI; avoid persisting embedded 3MF preview images or object names.
+      const metadata = {
+        kind: inspected.kind, printable: inspected.printable, printerModelId: inspected.printerModelId,
+        projectFilamentCount: inspected.projectFilamentCount, nozzleDiameters: inspected.nozzleDiameters,
+        plates: inspected.plates.map((plate) => ({ id: plate.id, name: plate.name, estimatedSeconds: plate.estimatedSeconds,
+          filaments: plate.filaments.map((filament) => ({ id: filament.id, type: filament.type, color: filament.color,
+            usedGrams: filament.usedGrams, used: filament.used })) })),
+      };
+      await db.batch([
+        stmt(db, "UPDATE model_slice_jobs SET status='DONE',output_sha256=?,output_size=?,metadata_json=?,completed_at=?,updated_at=? WHERE id=? AND status='RUNNING'", p.sha256, p.size, JSON.stringify(metadata), timestamp, timestamp, job.id),
+        stmt(db, "UPDATE gateway_commands SET status='DONE',acked_at=? WHERE id=? AND store_id=? AND gateway_id=? AND status='SENT'", timestamp, job.id, storeId, gatewayId),
+        auditStmt(db, `gateway:${gatewayId}`, 'model.slice.completed', 'model_slice_job', job.id, { outputSha256: p.sha256, outputSize: p.size, plateCount: inspected.plates.length }),
+      ]);
+      return { invalidate: { roles: ['ADMIN'], keys: ['model-slicing'] } };
     }
     default: return { invalidate: null };
   }

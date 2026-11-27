@@ -7,6 +7,7 @@ import { Env, one, all, stmt, now, id, auditStmt, ApiError, conflict, writeDiagn
 import { handleGatewayEvent, helloPayload, signCommand, claimPrepare, enqueueStmt, pendingGatewayCommands } from '../services/gateway';
 import { loadTask, transition } from '../services/tasks';
 import { startChecks, PrinterRow, gatewayOnline } from '../services/dispatch';
+import { sanitizeSliceProfiles } from '../services/slicing-profiles';
 
 type Invalidate = { users?: string[]; roles?: string[]; keys: string[] };
 
@@ -92,8 +93,8 @@ export class StoreHub extends DurableObject<Env> {
     for (const ws of seen) { try { ws.send(msg); } catch { /* closed */ } }
   }
 
-  private gatewaySocket(): { ws: WebSocket; gid: string } | null {
-    const ws = this.ctx.getWebSockets('gw')[0];
+  private gatewaySocket(gatewayId?: string): { ws: WebSocket; gid: string } | null {
+    const ws = (gatewayId ? this.ctx.getWebSockets(`gw:${gatewayId}`) : this.ctx.getWebSockets('gw'))[0];
     if (!ws) return null;
     const tag = this.ctx.getTags(ws).find((t) => t.startsWith('gw:'))!;
     return { ws, gid: tag.slice(3) };
@@ -102,7 +103,6 @@ export class StoreHub extends DurableObject<Env> {
   /** 把待发送的指令发给网关（网关断线时留在库里，重连后补发） */
   private async pump() {
     const gw = this.gatewaySocket();
-    if (!gw) return;
     await claimPrepare(this.env, this.storeId);
     const cmds = await pendingGatewayCommands(this.env.DB, this.storeId, new Date(Date.now() - 60_000).toISOString());
     for (const c of cmds) {
@@ -141,16 +141,40 @@ export class StoreHub extends DurableObject<Env> {
         ]);
         continue;
       }
+      const commandGateway = c.type === 'model.slice' ? this.gatewaySocket(c.gateway_id ?? undefined) : gw;
+      if (c.type === 'model.slice' && c.status === 'SENT') {
+        const job = await one<any>(this.env.DB, 'SELECT status,updated_at,output_key FROM model_slice_jobs WHERE id=? AND store_id=? AND gateway_id=?', c.id, this.storeId, c.gateway_id);
+        if (job?.status === 'RUNNING' && Date.parse(job.updated_at) < Date.now() - 12 * 60_000) {
+          await this.env.DB.batch([
+            stmt(this.env.DB, "UPDATE model_slice_jobs SET status='UNKNOWN',error_code='SLICE_RESULT_UNKNOWN',completed_at=?,updated_at=? WHERE id=? AND status='RUNNING'", now(), now(), c.id),
+            stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='SLICE_RESULT_UNKNOWN' WHERE id=? AND store_id=? AND status='SENT'", c.id, this.storeId),
+            ...(job.output_key ? [stmt(this.env.DB, 'DELETE FROM files WHERE key=?', job.output_key)] : []),
+          ]);
+          if (job.output_key) await this.env.FILES.delete(job.output_key);
+        }
+        // Slicing can take up to ten minutes; never replay a sent local job.
+        continue;
+      }
+      if (!commandGateway) continue;
       if (['printer.start', 'printer.light', 'printer.file.upload'].includes(c.type) && c.status === 'SENT') {
         // 设备写入指令状态未知时不自动重发；避免重复执行真实硬件操作。
         continue;
       }
-      const cmd = await signCommand(this.env, gw.gid, { id: c.id, type: c.type, payloadJson: c.payload_json, expiresAt: new Date(Date.now() + 60_000).toISOString() });
-      gw.ws.send(JSON.stringify({ kind: 'command', ...cmd }));
+      const cmd = await signCommand(this.env, commandGateway.gid, { id: c.id, type: c.type, payloadJson: c.payload_json, expiresAt: new Date(Date.now() + 60_000).toISOString() });
+      if (c.type === 'model.slice') {
+        const results = await this.env.DB.batch([
+          stmt(this.env.DB, "UPDATE model_slice_jobs SET status='RUNNING',started_at=?,updated_at=? WHERE id=? AND store_id=? AND gateway_id=? AND status='QUEUED'", now(), now(), c.id, this.storeId, commandGateway.gid),
+          stmt(this.env.DB, "UPDATE gateway_commands SET status='SENT',sent_at=?,attempts=attempts+1,gateway_id=? WHERE id=? AND store_id=? AND gateway_id=? AND status='PENDING'", now(), commandGateway.gid, c.id, this.storeId, commandGateway.gid),
+        ]);
+        if (results.some((result) => result.meta.changes !== 1)) continue;
+        commandGateway.ws.send(JSON.stringify({ kind: 'command', ...cmd }));
+        continue;
+      }
+      commandGateway.ws.send(JSON.stringify({ kind: 'command', ...cmd }));
       if (c.type === 'printer.probe') await this.env.DB.prepare("UPDATE printer_connection_tests SET status='RUNNING' WHERE id=? AND status='QUEUED'").bind(c.id).run();
       if (c.type === 'printer.files.list' || c.type === 'printer.file.upload') await this.env.DB.prepare("UPDATE printer_file_operations SET status='RUNNING',updated_at=? WHERE id=? AND status='QUEUED'").bind(now(), c.id).run();
       if (c.type.startsWith('printer.native.')) await this.env.DB.prepare("UPDATE printer_native_operations SET status='SENT',updated_at=? WHERE id=? AND status='QUEUED'").bind(now(), c.id).run();
-      await this.env.DB.prepare("UPDATE gateway_commands SET status='SENT', sent_at=?, attempts=attempts+1, gateway_id=? WHERE id=? AND store_id=?").bind(now(), gw.gid, c.id, this.storeId).run();
+      await this.env.DB.prepare("UPDATE gateway_commands SET status='SENT', sent_at=?, attempts=attempts+1, gateway_id=? WHERE id=? AND store_id=?").bind(now(), commandGateway.gid, c.id, this.storeId).run();
     }
   }
 
@@ -207,9 +231,12 @@ export class StoreHub extends DurableObject<Env> {
     const db = this.env.DB;
     await db.prepare('UPDATE gateways SET last_seen_at=?, version=COALESCE(?, version) WHERE id=?').bind(now(), msg.type === 'hello' ? String(msg.payload?.version ?? '') : null, gid).run();
     if (msg.type === 'hello') {
+      const profiles = sanitizeSliceProfiles(msg.payload?.slicer);
+      await db.prepare('UPDATE gateways SET slicer_available=?,slice_profiles_json=? WHERE id=? AND store_id=? AND revoked_at IS NULL')
+        .bind(profiles.length ? 1 : 0, JSON.stringify(profiles), gid, this.storeId).run();
       ws.send(JSON.stringify({ kind: 'hello.ok', payload: await helloPayload(this.env, this.storeId, gid) }));
       await this.serial(() => this.pump());
-      this.broadcast({ roles: ['ADMIN'], keys: ['printers', 'dispatch'] });
+      this.broadcast({ roles: ['ADMIN'], keys: ['printers', 'dispatch', 'model-slicing'] });
       return;
     }
     if (msg.type === 'heartbeat') { ws.send(JSON.stringify({ kind: 'ack', id: msg.id })); return; }
@@ -217,7 +244,7 @@ export class StoreHub extends DurableObject<Env> {
       const r = await this.serial(() => handleGatewayEvent(this.env, this.storeId, gid, msg));
       if (r.invalidate) this.broadcast(r.invalidate);
       ws.send(JSON.stringify({ kind: 'ack', id: msg.id }));
-      if (['task.prepared', 'task.prepare_failed', 'task.finished', 'task.failed', 'model.validated'].includes(msg.type)) await this.serial(() => this.pump());
+      if (['task.prepared', 'task.prepare_failed', 'task.finished', 'task.failed', 'model.validated', 'model.slice_result'].includes(msg.type)) await this.serial(() => this.pump());
     } catch (e) {
       await writeDiagnosticLog(this.env.DB, {
         level: 'ERROR', service: 'gateway', storeId: this.storeId, event: 'gateway.event_failed', actorId: `gateway:${gid}`,
@@ -229,7 +256,7 @@ export class StoreHub extends DurableObject<Env> {
   }
 
   async webSocketClose(ws: WebSocket) {
-    if (this.ctx.getTags(ws).includes('gw')) this.broadcast({ roles: ['ADMIN'], keys: ['printers', 'dispatch'] });
+    if (this.ctx.getTags(ws).includes('gw')) this.broadcast({ roles: ['ADMIN'], keys: ['printers', 'dispatch', 'model-slicing'] });
   }
 }
 

@@ -8,6 +8,7 @@ import { stdout } from 'node:process';
 import WebSocket from 'ws';
 import { P2SClient, probeTcp, verifyTls } from './client.mjs';
 import { P2SFTPS } from './ftps.mjs';
+import { MAX_SLICE_OUTPUT_BYTES, MAX_SLICE_SOURCE_BYTES, locateBambuStudio, readSlicerProfiles, sliceModel } from './slicer.mjs';
 
 const api = new URL(process.env.TAIYUE_API_URL || 'http://localhost:8787');
 if (!['http:', 'https:'].includes(api.protocol) || api.username || api.password || api.search || api.hash) throw new Error('TAIYUE_API_URL must be a plain HTTP(S) origin.');
@@ -27,6 +28,7 @@ let stopping = false;
 let retry = 1000;
 const pendingBootstraps = new Map();
 let localServer;
+let slicerProfiles = [];
 
 async function ensureCredentialDirectory() {
   await mkdir(connectorDirectory, { recursive: true, mode: 0o700 });
@@ -122,6 +124,11 @@ function send(type, payload = {}) {
   socket.send(JSON.stringify({ id: randomUUID(), type, payload }));
 }
 
+function helloPayload() {
+  return { version: 'node-p2s-connector/0.2.0', printers: Object.fromEntries([...devices].map(([id, d]) => [id, Boolean(d.client.getStatus().online)])),
+    slicer: { available: slicerProfiles.length > 0, profiles: slicerProfiles } };
+}
+
 function telemetryPayload(driver) {
   const s = driver.client.getStatus();
   const mqttConnected = driver.client.isConnected;
@@ -200,13 +207,66 @@ function validSignature(command) {
 async function handleCommand(command) {
   if (!validSignature(command)) { console.error('Rejected expired or invalidly signed Gateway command.'); return; }
   let payload; try { payload = JSON.parse(command.payloadJson); } catch { payload = null; }
-  if (command.type === 'config.reload') { send('hello', { version: 'node-p2s-connector/0.1.0', printers: Object.fromEntries([...devices].map(([id, d]) => [id, Boolean(d.client.getStatus().online)])) }); send('command.ack', { commandId: command.id, ok: true }); return; }
+  if (command.type === 'config.reload') { send('hello', helloPayload()); send('command.ack', { commandId: command.id, ok: true }); return; }
+  if (command.type === 'model.slice') { await sliceModelCommand(command, payload); return; }
   if (command.type === 'printer.probe') { await probeCommand(command, payload); return; }
   if (command.type === 'printer.light') { await lightCommand(command, payload); return; }
   if (command.type === 'printer.files.list') { await listFilesCommand(command, payload); return; }
   if (command.type === 'printer.file.upload') { await uploadFileCommand(command, payload); return; }
   if (command.type.startsWith('printer.native.')) { await nativeCommand(command, payload); return; }
   send('command.ack', { commandId: command.id, ok: false, error: 'UNSUPPORTED_BY_NODE_CONNECTOR' });
+}
+
+async function readBoundedBody(response, maxBytes) {
+  const announced = Number(response.headers.get('content-length'));
+  if (!Number.isSafeInteger(announced) || announced < 1 || announced > maxBytes || !response.body) throw Object.assign(new Error('SOURCE_SIZE_INVALID'), { code: 'SOURCE_SIZE_INVALID' });
+  const reader = response.body.getReader(), chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes || total > announced) throw Object.assign(new Error('SOURCE_SIZE_INVALID'), { code: 'SOURCE_SIZE_INVALID' });
+      chunks.push(Buffer.from(value));
+    }
+  } finally { reader.releaseLock(); }
+  if (total !== announced) throw Object.assign(new Error('SOURCE_SIZE_INVALID'), { code: 'SOURCE_SIZE_INVALID' });
+  return Buffer.concat(chunks, total);
+}
+
+async function sliceModelCommand(command, payload) {
+  const jobId = command.id;
+  const expected = 'filamentId,jobId,nozzleId,outputKey,sourceKey,sourceName,sourceSha256';
+  try {
+    if (!payload || Object.keys(payload).sort().join(',') !== expected || payload.jobId !== jobId ||
+        !/^[0-9A-Z]{26}$/.test(jobId) || !/^models\/(?:[0-9A-Z]{26}|mw-[0-9]{1,12})\/[A-Za-z0-9._-]{1,80}\.(?:stl|3mf)$/i.test(payload.sourceKey) ||
+        /\.gcode\.3mf$/i.test(payload.sourceKey) || payload.sourceName !== payload.sourceKey.split('/').at(-1) ||
+        !/^[a-f0-9]{64}$/.test(payload.sourceSha256) || payload.outputKey !== `model-slice-jobs/${jobId}/output.gcode.3mf` ||
+        !['0.2', '0.4', '0.6', '0.8'].includes(payload.nozzleId) || typeof payload.filamentId !== 'string' || payload.filamentId.length > 128) {
+      throw Object.assign(new Error('SLICER_COMMAND_INVALID'), { code: 'SLICER_COMMAND_INVALID' });
+    }
+    const profile = slicerProfiles.find((item) => item.id === payload.nozzleId);
+    if (!profile?.filaments.some((item) => item.id === payload.filamentId)) throw Object.assign(new Error('SLICER_PROFILE_INVALID'), { code: 'SLICER_PROFILE_INVALID' });
+    const encodedKey = payload.sourceKey.split('/').map(encodeURIComponent).join('/');
+    const sourceResponse = await fetch(new URL(`/gateway/files/${encodedKey}`, api), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60_000) });
+    if (!sourceResponse.ok) throw Object.assign(new Error('SLICER_SOURCE_UNAVAILABLE'), { code: 'SLICER_SOURCE_UNAVAILABLE' });
+    const sourceBytes = await readBoundedBody(sourceResponse, MAX_SLICE_SOURCE_BYTES);
+    const sourceSha256 = createHash('sha256').update(sourceBytes).digest('hex');
+    if (sourceSha256 !== payload.sourceSha256) throw Object.assign(new Error('SLICER_SOURCE_HASH_MISMATCH'), { code: 'SLICER_SOURCE_HASH_MISMATCH' });
+    const cliPath = await locateBambuStudio();
+    const output = await sliceModel({ sourceBytes, sourceName: payload.sourceName, nozzleId: payload.nozzleId, filamentId: payload.filamentId, cliPath });
+    if (output.size > MAX_SLICE_OUTPUT_BYTES) throw Object.assign(new Error('SLICER_OUTPUT_TOO_LARGE'), { code: 'SLICER_OUTPUT_TOO_LARGE' });
+    const encodedOutput = payload.outputKey.split('/').map(encodeURIComponent).join('/');
+    const upload = await fetch(new URL(`/gateway/files/${encodedOutput}`, api), { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/vnd.ms-package.3dmanufacturing-3dmodel+zip' }, body: output.bytes, signal: AbortSignal.timeout(5 * 60_000) });
+    const receipt = upload.ok ? await upload.json().catch(() => null) : null;
+    if (!receipt || receipt.key !== payload.outputKey || receipt.size !== output.size || receipt.sha256 !== output.sha256) throw Object.assign(new Error('SLICER_UPLOAD_FAILED'), { code: 'SLICER_UPLOAD_FAILED' });
+    send('model.slice_result', { jobId, ok: true, outputKey: payload.outputKey, size: output.size, sha256: output.sha256 });
+  } catch (error) {
+    const raw = typeof error?.code === 'string' ? error.code : '';
+    const errorCode = /^SLICER_[A-Z0-9_]{2,72}$/.test(raw) ? raw : 'SLICER_FAILED';
+    send('model.slice_result', { jobId, ok: false, errorCode });
+  }
 }
 
 function mapError(error) {
@@ -322,7 +382,7 @@ async function connect() {
   const url = new URL('/gateway/connect', api); url.protocol = api.protocol === 'https:' ? 'wss:' : 'ws:';
   const current = new WebSocket(url, { headers: { authorization: `Bearer ${token}` }, maxPayload: 8 * 1024 * 1024 });
   socket = current;
-  current.on('open', () => { if (socket !== current) return; retry = 1000; current.send(JSON.stringify({ id: randomUUID(), type: 'hello', payload: { version: 'node-p2s-connector/0.1.0', printers: {} } })); console.log('Cloud Gateway link connected.'); });
+  current.on('open', () => { if (socket !== current) return; retry = 1000; current.send(JSON.stringify({ id: randomUUID(), type: 'hello', payload: helloPayload() })); console.log('Cloud Gateway link connected.'); });
   current.on('message', (raw) => {
     let message; try { message = JSON.parse(raw.toString()); } catch { return; }
     if (message.kind === 'hello.ok') void configure(message.payload?.printers || []);
@@ -334,6 +394,8 @@ async function connect() {
 }
 
 await loadIdentity();
+const slicerCli = await locateBambuStudio();
+slicerProfiles = slicerCli ? await readSlicerProfiles(slicerCli) : [];
 await startLocalBootstrap();
 console.log('Local Node P2S Connector ready at http://localhost:8788. Start connection from the authenticated Tech Console (Ctrl+C to stop).');
 const timers = [setInterval(() => { send('heartbeat', {}); for (const d of devices.values()) send('telemetry', telemetryPayload(d)); }, 5000)];
