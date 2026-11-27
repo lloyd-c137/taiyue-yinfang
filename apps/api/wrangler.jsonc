@@ -25,7 +25,7 @@
       "name": "taiyue-api",
       "vars": { "APP_ENV": "production", "STORE_ID": "main" },
       "d1_databases": [{ "binding": "DB", "database_name": "taiyue-prod", "database_id": "80e07298-0b45-4361-99cb-a77d6acbebc7", "migrations_dir": "../../db/migrations" }],
-      "r2_buckets": [{ "binding": "FILES", "bucket_name": "taiyue-files" }],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "taiyue-prod-files" }],
       "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "StoreHub" }] },
       "triggers": { "crons": ["* * * * *", "0 19 * * *"] }
     }

@@ -14,7 +14,7 @@
     "i18n:check": "node scripts/check-i18n.mjs",
     "test": "pnpm -r test",
     "test:v1-upgrade": "python3 scripts/test-v1-upgrade.py",
-    "deploy:staging": "pnpm build && pnpm --filter @taiyue/api exec wrangler deploy --env staging",
-    "deploy:production": "pnpm build && pnpm --filter @taiyue/api exec wrangler deploy --env production"
+    "deploy:staging": "bash scripts/deploy-staging.sh",
+    "deploy:production": "bash scripts/deploy-production.sh"
   }
 }
