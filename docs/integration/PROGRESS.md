@@ -9,7 +9,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 ## Git
 
 - Branch: `integration/unified-platform`, based on fetched `origin/main` `042ea912da5eea53c000559263a12d3b9a04a5fe`.
-- Current commit: HEAD of `integration/unified-platform`, pushed to PR #15 (resolve the exact hash with `git rev-parse HEAD`). Core slicing implementation commit: `7f9fa81`.
+- Current commit: `c497dea` (`feat(tech): add guarded printer file management`), pending push to PR #15. Core slicing implementation commit: `7f9fa81`.
 - Draft PR: [#15](https://github.com/lloyd-c137/taiyue-yinfang/pull/15), open against `main`.
 - PR #15 remains Draft; the integration branch now includes the signed local slicing lifecycle, migration 0043, TECH landing route, multi-Gateway dispatch correction, bounded 24 MiB output, minimal slice metadata retention, and an isolated full Connector-to-Worker end-to-end test.
 - PR #15 remains open and Draft; GitHub reports the branch mergeable against `main` as of this update.
@@ -21,7 +21,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 
 - Fetched latest refs and confirmed branch divergence: main ahead 251, legacy ahead 1, merge base `a5732fe5351f2706e80a380a54395129348e8e9b`.
 - Re-fetched origin on 2026-11-27: divergence remains 251/1; enumerated all 35 committed legacy-only paths and confirmed each has a matrix classification. Legacy worktree remains untouched.
-- Current continuation commit: file-management milestone is being implemented from main's existing FTPS Connector protocol; latest validated base before this milestone was `ac7fc6a90f874ce09d5b06ed886adcefeb2faf7e`.
+- Current continuation commit `c497dea`: main's FTPS Connector protocol is exposed through the unified TECH/store-scoped file manager, migration 0044 serializes unresolved operations, order starts fail closed while file operations remain unresolved, upload requires onsite acknowledgement and bounded P2S parser verification, and screenshots/test evidence are recorded.
 - Created isolated integration branch and initial audit documents.
 - Confirmed old independent TECH_OWNER source and new unified TECH source paths.
 - Read-only audit confirmed staging D1 migration-lineage and TECH role CHECK mismatch.
