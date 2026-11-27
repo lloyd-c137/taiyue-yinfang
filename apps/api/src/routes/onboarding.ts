@@ -30,8 +30,6 @@ const evidence: Record<string, { role: 'TEACHER' | 'ADMIN'; sql: string }> = {
   'admin-points-rules': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM point_ledger WHERE actor_id=? AND kind='GRANT' LIMIT 1" },
   'admin-catalog': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM audit_logs WHERE actor_id=? AND action IN ('model.create','model.file','model.update','model.list') LIMIT 1" },
   'admin-pricing': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM audit_logs WHERE actor_id=? AND action='pricing.save' LIMIT 1" },
-  'admin-printers': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM audit_logs WHERE actor_id=? AND action IN ('printer.create','printer.update') LIMIT 1" },
-  'admin-print-issue': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM audit_logs WHERE actor_id=? AND action LIKE 'task.resolve.%' LIMIT 1" },
   'admin-delivery': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM audit_logs WHERE actor_id=? AND action='pickup.confirm' LIMIT 1" },
   'admin-student-followup': { role: 'ADMIN', sql: 'SELECT 1 AS ok FROM followup_records WHERE created_by=? LIMIT 1' },
   'admin-data-export': { role: 'ADMIN', sql: "SELECT 1 AS ok FROM audit_logs WHERE actor_id=? AND action='data.export' LIMIT 1" },

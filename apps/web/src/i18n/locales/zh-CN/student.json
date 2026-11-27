@@ -1,1 +1,1 @@
-{"home":"首页","make":"做一个","myPrints":"我的打印","points":"积分","myAccount":"我的账号","noActive":"还没有在做的东西，做一个吧！","makeNew":"做一个新的","queue":"排队中，轮到了会开始打印","printing":"正在打印","pickUp":"可以取了，点这里看取件码","tasksEmpty":"还没有打印过","pointsHeld":"另外有 {{count}} 分留给正在做的东西"}
+{"home":"首页","make":"做一个","myPrints":"我的作品","points":"积分","myAccount":"我的账号","noActive":"还没有在做的东西，做一个吧！","makeNew":"做一个新的","queue":"排队中，轮到了就开始做","printing":"正在做","pickUp":"可以取了，点这里看取件码","tasksEmpty":"还没有作品","pointsHeld":"另外有 {{count}} 分留给正在做的东西"}

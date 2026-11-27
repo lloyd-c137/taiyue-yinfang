@@ -26,14 +26,14 @@ export const TEACHER_GUIDE: OnboardingStep[] = [
   { id: 'teacher-redemption', chapter: '心愿与兑换', title: '协助学生提交兑换', detail: '确认学生、作品、定制内容和积分后提交；系统会预留积分并生成可追溯订单。', path: '/t/print', kind: 'action', target: 'teacher-catalog' },
   { id: 'teacher-seal-design', chapter: '心愿与兑换', title: '定制印章样式', detail: '根据学生选择调整文字、字体、边框和颜色，并在提交前检查预览。', path: '/t/print', kind: 'action', target: 'teacher-catalog' },
   { id: 'teacher-order-review', chapter: '生产与交付', title: '核对兑换订单', detail: '订单保留作品、价格版本和操作老师，可从任务列表查看当前状态。', path: '/t/tasks', kind: 'read', target: 'teacher-tasks' },
-  { id: 'teacher-print-status', chapter: '生产与交付', title: '查看打印进度', detail: '识别排队、准备、打印、完成和异常状态；不确定设备状态时先检查，不要重复启动。', path: '/t/tasks', kind: 'read', target: 'teacher-tasks' },
+  { id: 'teacher-print-status', chapter: '生产与交付', title: '查看作品进度', detail: '作品会经历「已下单 → 正在做 → 做好了 → 已交给学生」，在任务列表随时查看。', path: '/t/tasks', kind: 'read', target: 'teacher-tasks' },
   { id: 'teacher-cancel-issue', chapter: '生产与交付', title: '反馈问题或申请取消', detail: '打开对应订单详情提交问题或取消申请；正式退款由管理员按权限处理。', path: '/t/tasks', kind: 'action', target: 'teacher-tasks' },
-  { id: 'teacher-handoff', chapter: '生产与交付', title: '登记成品交付', detail: '确认成品交到正确学生手中后再登记交付，避免把打印完成误记为已交付。', path: '/t/handout', kind: 'action', target: 'teacher-handoff' },
+  { id: 'teacher-handoff', chapter: '生产与交付', title: '登记成品交付', detail: '确认成品交到正确学生手中后再登记交付，避免把「做好了」误记为已交付。', path: '/t/handout', kind: 'action', target: 'teacher-handoff' },
   { id: 'teacher-help', chapter: '生产与交付', title: '使用帮助和新手引导', detail: '按任务分段学习；在学习中心查看所有章节、恢复进度或重新学习。', path: '/t/help', kind: 'read', target: 'teacher-help-center' },
 ];
 
 export const ADMIN_GUIDE: OnboardingStep[] = [
-  { id: 'admin-workbench', chapter: '日常管理', title: '使用管理员工作台', detail: '先看今天需要处理的课堂、打印异常和待交付事项，再从待办进入对应页面。', path: '/a', kind: 'read', target: 'admin-workbench' },
+  { id: 'admin-workbench', chapter: '日常管理', title: '使用管理员工作台', detail: '先看今天需要处理的课堂、跟进和待交付事项，再从待办进入对应页面。', path: '/a', kind: 'read', target: 'admin-workbench' },
   { id: 'admin-settings', chapter: '日常管理', title: '检查门店基础设置', detail: '账号与设置页面维护门店规则。修改前确认积分额度、时区和生产参数适用于本门店。', path: '/a/accounts?tab=settings', kind: 'action', target: 'admin-settings' },
   { id: 'admin-teacher-account', chapter: '学生、老师与班级', title: '创建老师账号', detail: '使用独立账号并按最小需要分配班级；首次登录后由老师设置自己的密码。', path: '/a/accounts?tab=people', kind: 'action', target: 'admin-people' },
   { id: 'admin-student-create', chapter: '学生、老师与班级', title: '创建学生资料', detail: '只记录开展教学所需的信息。学生不登录平台，日常操作由老师协助。', path: '/a/accounts?tab=people', kind: 'action', target: 'admin-people' },
@@ -49,11 +49,8 @@ export const ADMIN_GUIDE: OnboardingStep[] = [
   { id: 'admin-points-rules', chapter: '学习激励', title: '检查积分规则和额度', detail: '积分激励要基于真实学习表现；不要把积分当成到课或消课事实。', path: '/a/points', kind: 'read', target: 'admin-points' },
   { id: 'admin-catalog', chapter: '学习激励', title: '维护作品和模型', detail: '核对模型来源、授权、文件和可生产状态后再上架。', path: '/a/catalog', kind: 'action', target: 'admin-catalog' },
   { id: 'admin-pricing', chapter: '学习激励', title: '调整商品价格', detail: '定价变更会影响后续兑换，历史订单仍保留当时的价格版本。', path: '/a/catalog?tab=pricing', kind: 'action', target: 'admin-catalog' },
-  { id: 'admin-redemption-orders', chapter: '生产与交付', title: '查看兑换订单', detail: '从订单确认学生、作品、操作老师和价格快照。', path: '/a/print', kind: 'read', target: 'admin-print' },
-  { id: 'admin-print-tasks', chapter: '生产与交付', title: '管理打印任务', detail: '按任务状态安排生产。未检查设备就绪状态前不要启动真实打印。', path: '/a/print', kind: 'read', target: 'admin-print' },
-  { id: 'admin-printers', chapter: '生产与交付', title: '检查打印机和网关', detail: '区分模拟设备与真实设备；技术连接问题交由 TECH 处理。', path: '/a/printers', kind: 'action', target: 'admin-printers' },
-  { id: 'admin-print-issue', chapter: '生产与交付', title: '处理打印异常', detail: '根据真实设备和任务记录选择重打、退款或关闭，并留下处理原因。', path: '/a/print?tab=problem', kind: 'action', target: 'admin-print' },
-  { id: 'admin-delivery', chapter: '生产与交付', title: '登记成品交付', detail: '打印完成和交付是两个状态；确认交给正确学生后再登记。', path: '/a/pickup', kind: 'action', target: 'admin-pickup' },
+  { id: 'admin-redemption-orders', chapter: '生产与交付', title: '查看兑换订单', detail: '老师兑换后积分立刻扣除；作品由平台做好后出现在「发成品」。', path: '/a/pickup', kind: 'read', target: 'admin-pickup' },
+  { id: 'admin-delivery', chapter: '生产与交付', title: '登记成品交付', detail: '「做好了」和「已交给学生」是两个状态；确认交给正确学生后再登记。', path: '/a/pickup', kind: 'action', target: 'admin-pickup' },
   { id: 'admin-attendance-analysis', chapter: '数据与跟进', title: '查看到课和消课分析', detail: '指标区分已完成课堂、到课记录和有效课时流水；未来课程不计入缺课。', path: '/a/data?tab=classes', kind: 'read', target: 'admin-data' },
   { id: 'admin-student-followup', chapter: '数据与跟进', title: '跟进需要关注的学生', detail: '查看触发依据，记录实际行动、结果和下次安排；把后续变化作为观察而非因果结论。', path: '/a/followups', kind: 'action', target: 'admin-followups' },
   { id: 'admin-data-export', chapter: '数据与跟进', title: '使用数据中心和导出', detail: '先选合理的日期范围。导出会留审计记录，表格内容需要妥善保存。', path: '/a/data', kind: 'action', target: 'admin-data' },
@@ -92,8 +89,6 @@ export function onboardingStepsForOperation(role: OnboardingRole | null, method:
   if (verb === 'POST' && route === '/points/grants') return ['admin-points-rules'];
   if ((verb === 'POST' && /^\/admin\/models(?:\/[^/]+(?:\/file|\/list|\/unlist|\/validate|\/cover)?)?$/.test(route)) || (verb === 'PATCH' && /^\/admin\/models\/[^/]+$/.test(route))) return ['admin-catalog'];
   if (verb === 'PUT' && route === '/admin/pricing') return ['admin-pricing'];
-  if ((verb === 'POST' || verb === 'PATCH') && /^\/admin\/printers(?:\/[^/]+(?:\/[^/]+)?)?$/.test(route)) return ['admin-printers'];
-  if (verb === 'POST' && /^\/admin\/tasks\/[^/]+\/resolve$/.test(route)) return ['admin-print-issue'];
   if (verb === 'POST' && route === '/tasks/pickups/confirm') return ['admin-delivery'];
   if (verb === 'POST' && route === '/admin/followups') return ['admin-student-followup'];
   if (verb === 'GET' && (route === '/admin/analytics/export' || route === '/admin/reports/export')) return ['admin-data-export'];

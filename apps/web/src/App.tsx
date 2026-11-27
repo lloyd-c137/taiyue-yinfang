@@ -27,8 +27,8 @@ export function App() {
   if (loading) return <div className="ty phone"><Loading /></div>;
   if (!me) return <Login />;
   if (me.mustChangePassword) return <ChangePassword />;
-  // 学生不登录（后端也会拒绝）；TECH 同时可以使用管理员工作台。
-  const home = me.role === 'TEACHER' ? '/t' : '/a';
+  // 学生不登录（后端也会拒绝）。TECH 是平台 root：落在自己的技术后台，也能进门店后台。
+  const home = me.role === 'TEACHER' ? '/t' : me.role === 'TECH' ? '/tech' : '/a';
   const canAdmin = me.role === 'ADMIN' || me.role === 'TECH';
   return (
     <><Routes>
@@ -70,7 +70,6 @@ export function App() {
         <Route path="/practice/admin/teacher-profile" element={<PracticeAdminTeacherProfile />} />
         <Route path="/a/schedule" element={<AdminShell><ScheduleAdmin /></AdminShell>} />
         <Route path="/a/followups" element={<AdminShell><Followups /></AdminShell>} />
-        <Route path="/a/experiments" element={<AdminShell><Experiments /></AdminShell>} />
         <Route path="/a/points/grant" element={<AdminShell><TeacherPoints embedded /></AdminShell>} />
         <Route path="/a/catalog" element={<AdminShell><Catalog /></AdminShell>} />
 
@@ -85,6 +84,7 @@ export function App() {
         <Route path="/tech/settings" element={<TechShell><TechSettings /></TechShell>} />
         <Route path="/tech/audit" element={<TechShell><h1 style={{ fontSize: 32, fontWeight: 900 }}>操作记录</h1><Audit /></TechShell>} />
         <Route path="/tech/accounts" element={<TechShell><TechAccounts /></TechShell>} />
+        <Route path="/tech/experiments" element={<TechShell><Experiments /></TechShell>} />
         <Route path="/tech/me" element={<Account home="/tech" />} />
         <Route path="/tech/me/password" element={<ChangePassword first={false} onDone={() => history.back()} />} />
       </>}

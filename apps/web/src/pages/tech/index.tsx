@@ -19,7 +19,7 @@ export function TechShell({ children }: { children: ReactNode }) {
   const items: [string, string, string, number?][] = [
     ['/tech', 'list', '订单', (counts.new ?? 0) + (counts.problem ?? 0)],
     ...(auto ? [['/tech/print', 'printer', '自动打印调度'] as [string, string, string]] : []),
-    ['/tech/printers', 'wrench', '打印机和网关'], ['/tech/settings', 'gear', '打印设置'], ['/tech/audit', 'clock', '操作记录'], ['/tech/accounts', 'users', '技术员账号'],
+    ['/tech/printers', 'wrench', '打印机和网关'], ['/tech/settings', 'gear', '打印设置'], ['/tech/experiments', 'chart', '产品实验'], ['/tech/audit', 'clock', '操作记录'], ['/tech/accounts', 'users', '技术员账号'],
   ];
   return (
     <div className="ty adminshell">
@@ -30,7 +30,7 @@ export function TechShell({ children }: { children: ReactNode }) {
           <NavLink key={to} to={to} end={to === '/tech'} className={({ isActive }) => `nav${isActive ? ' on' : ''}`} style={{ fontSize: 17, height: 54 }}>
             <Icon n={icon} s={26} />{label}{badge ? <span className={`pill ${counts.problem ? 'p-red' : 'p-gold'}`} style={{ marginLeft: 'auto' }}>{badge}</span> : null}
           </NavLink>))}
-        <NavLink to="/a" className={({ isActive }) => `nav${isActive ? ' on' : ''}`} style={{ fontSize: 17, height: 54 }}><Icon n="home" s={26} />管理员工作台</NavLink>
+        <NavLink to="/a" className={({ isActive }) => `nav${isActive ? ' on' : ''}`} style={{ fontSize: 17, height: 54 }}><Icon n="home" s={26} />进入门店后台</NavLink>
         <button className="nav" style={{ marginTop: 'auto', fontSize: 15, height: 46, color: '#6E6E6E', background: 'none', border: 0, cursor: 'pointer', fontFamily: 'inherit', fontWeight: 800 }} onClick={async () => { await ob.reset(); nav('/tech'); }}><Icon n="eye" s={22} />再看一遍新手教程</button>
         <div className="row" style={{ marginTop: 8, padding: '12px 8px 0', borderTop: '2px solid #F1EEE9' }}>
           <Avatar name={me.displayName} s={36} /><NavLink to="/tech/me" style={{ fontSize: 15, flex: 1, fontWeight: 800, color: '#3C3C3C', textDecoration: 'none' }}>{me.displayName}</NavLink>
@@ -88,7 +88,7 @@ export function TechAccounts() {
   return (
     <>
       <div className="spread"><h1 style={{ fontSize: 32, fontWeight: 900 }}>技术员账号</h1><button className="btn btn-g btn-sm" onClick={() => { setErr(null); setAdd(true); }}><Icon n="plus" w={3} />加一个技术员</button></div>
-      <p className="note">技术员是平台的开发者，用这个后台接订单、调试。门店管理员的「账号」里看不到这些账号。登录要密码 + 手机验证器。</p>
+      <p className="note">技术员是平台的开发者，用这个后台接订单、调试。技术员是平台 root：能进门店后台做任何事，门店管理员的「账号」里看不到这些账号。</p>
       {!q.data ? <Loading /> : <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>名字</th><th>账号</th><th>状态</th><th>最近登录</th><th /></tr></thead><tbody>
         {q.data.items.map((u) => <tr key={u.id}><td><span className="row"><Avatar name={u.name} s={32} />{u.name}{u.id === me.id ? <span className="note">（我）</span> : null}</span></td><td>{u.login}</td>
           <td>{u.status === 'ACTIVE' ? <span className="pill p-bam">在用</span> : <span className="pill p-gray">已停用</span>}</td><td className="muted">{u.lastLoginAt ? timeAgo(u.lastLoginAt) : u.mustChange ? '还没登录过' : '—'}</td>
@@ -105,7 +105,7 @@ export function TechAccounts() {
       {secret && <Modal label="临时密码" onClose={() => setSecret(null)}>
         <h2 style={{ fontSize: 22, fontWeight: 900 }}>临时密码（只显示这一次）</h2>
         <p>账号 <b>{secret.login}</b> · 临时密码 <code style={{ fontSize: 18, background: '#F8F6F2', padding: '4px 8px', borderRadius: 8 }}>{secret.pwd}</code></p>
-        <p className="note">第一次登录会让他改密码（至少 10 位），再绑定手机验证器。</p>
+        <p className="note">第一次登录会让他改密码（至少 10 位）。</p>
         <button className="btn btn-g" onClick={() => setSecret(null)}>记下了</button>
       </Modal>}
     </>

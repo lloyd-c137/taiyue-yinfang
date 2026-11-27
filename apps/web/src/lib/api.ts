@@ -70,7 +70,7 @@ export function resetPracticeTasks() {
   const now = Date.now();
   const makeTask = (id: string, friendly: string, status: string, progress: number) => ({
     id, taskNo: id === 'practice-task-queue' ? '练习订单-001' : '练习订单-002', status,
-    friendly, friendlyLabel: ({ queue: '排队中', print: '正在打印' } as Record<string, string>)[friendly],
+    friendly, friendlyLabel: ({ queue: '排队中', print: '正在做' } as Record<string, string>)[friendly],
     studentName: id === 'practice-task-queue' ? '练习学生林林' : '练习学生小悦', studentId: id === 'practice-task-queue' ? 'practice-task-student-1' : 'practice-task-student-2',
     handle: { title: id === 'practice-task-queue' ? '梅花练习把手' : '云纹练习把手', color: '#d94b45', coverKey: null },
     base: { name: '练习方章底座', text: id === 'practice-task-queue' ? '林' : '悦', style: 'square', shape: 'square', engraving: id === 'practice-task-queue' ? '林' : '悦', color: '#d94b45' },
@@ -81,8 +81,8 @@ export function resetPracticeTasks() {
   const queue = makeTask('practice-task-queue', 'queue', 'QUEUED', 0);
   const printing = makeTask('practice-task-print', 'print', 'PRINTING', 62);
   practiceTasks.items = [
-    { task: queue, events: [{ fromStatus: 'PENDING', toStatus: 'QUEUED', note: '练习订单已确认，等待打印。', actorName: '系统', createdAt: new Date(now - 20 * 60_000).toISOString() }], issues: [], pickup: null },
-    { task: printing, events: [{ fromStatus: 'QUEUED', toStatus: 'PRINTING', note: '练习打印已开始。', actorName: '练习管理员', createdAt: new Date(now - 8 * 60_000).toISOString() }], issues: [], pickup: null },
+    { task: queue, events: [{ fromStatus: 'PENDING', toStatus: 'QUEUED', note: '练习订单已确认，等平台开始做。', actorName: '系统', createdAt: new Date(now - 20 * 60_000).toISOString() }], issues: [], pickup: null },
+    { task: printing, events: [{ fromStatus: 'QUEUED', toStatus: 'PRINTING', note: '练习作品开始做了。', actorName: '练习管理员', createdAt: new Date(now - 8 * 60_000).toISOString() }], issues: [], pickup: null },
   ];
 }
 export function resetPracticeDirectory() {
@@ -209,7 +209,7 @@ async function practiceApi(path: string, method: string, body?: unknown) {
     const input = body as { type?: string; description?: string } | undefined;
     if (!item) throw new ApiErr(404, 'NOT_FOUND', '练习订单不存在。');
     if (!['BAD_PRINT', 'BROKEN', 'WRONG_TEXT', 'OTHER'].includes(input?.type ?? '') || (input?.description?.length ?? 0) > 200) throw new ApiErr(400, 'PRACTICE_INVALID', '请选择问题类型，说明不超过 200 个字。');
-    const createdAt = new Date().toISOString(), label: Record<string, string> = { BAD_PRINT: '打印效果不好', BROKEN: '作品损坏', WRONG_TEXT: '文字不对', OTHER: '其他问题' };
+    const createdAt = new Date().toISOString(), label: Record<string, string> = { BAD_PRINT: '做得效果不好', BROKEN: '作品损坏', WRONG_TEXT: '文字不对', OTHER: '其他问题' };
     item.issues.unshift({ id: practiceId(), type: input!.type, description: input?.description ?? null, status: 'OPEN', reporter: '练习老师', createdAt });
     item.events.unshift({ fromStatus: item.task.status, toStatus: item.task.status, note: `练习老师反馈：${label[input!.type!]}${input?.description ? `，${input.description}` : ''}`, actorName: '练习老师', createdAt });
     return { id: item.issues[0].id, practiceOnly: true };

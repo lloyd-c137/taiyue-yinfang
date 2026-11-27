@@ -12,8 +12,9 @@ import { StudentProfile, useProfile } from '../shared/StudentProfile';
 import { Coach, SlideArt, Welcome } from '../../components/onboarding';
 
 export const TEACHER_TABS = [
-  { to: '/t', icon: 'home', label: '工作台', end: true }, { to: '/t/points', icon: 'coins', label: '登分' },
-  { to: '/t/print', icon: 'cube', label: '帮兑换' }, { to: '/t/handout', icon: 'gift', label: '发成品' }, { to: '/t/students', icon: 'users', label: '学生' },
+  // 发成品不单独占位：做好了会在「今天」最上面提醒，点进去就发
+  { to: '/t', icon: 'home', label: '今天', end: true }, { to: '/t/classroom', icon: 'clock', label: '上课' }, { to: '/t/points', icon: 'coins', label: '登分' },
+  { to: '/t/print', icon: 'cube', label: '兑换' }, { to: '/t/students', icon: 'users', label: '学生' },
 ];
 
 interface Student { id: string; login: string; name: string; py: string; available: number; classes: string | null }
@@ -29,6 +30,8 @@ export function TeacherHome() {
   const active = all.filter((t) => ['print', 'queue', 'wait'].includes(t.friendly)).slice(0, 6);
   const hour = new Date().getHours();
   const nav = useNavigate();
+  const lessons = useQuery({ queryKey: ['teacher-sessions-today', 'live'], queryFn: () => api<{ sessions: LessonSession[] }>('/teacher/sessions/today'), refetchInterval: 60_000 });
+  const nextLesson = (lessons.data?.sessions ?? []).find((s) => s.status !== 'COMPLETED');
   const noClass = !me.classes.some((c) => c.role === 'TEACHER');
   return (
     <div className="ty phone">
@@ -38,7 +41,7 @@ export function TeacherHome() {
         { art: <SlideArt icon="cube" bg="#E0F2FD" fg="#1A8FD6" />, title: '② 帮学生兑换', text: <>学生攒够分来找你：挑把手 → 要不要刻印章 → 确认。<br />提交就<b>马上扣分</b>；还没开始做之前可以取消，分会退回。</> },
         { art: <SlideArt icon="gift" bg="#FFF0D5" fg="#C77A0E" />, title: '③ 发成品', text: <>做好了会提醒你。学生来了，<br />在「发成品」点他的名字，当面交给他。</> },
       ]} />
-      <BrandBar right={<Link to="/t/me" className="pill p-sky" style={{ height: 36, fontSize: 15, textDecoration: 'none' }}>{me.displayName}</Link>} />
+      <BrandBar right={<><Link to="/t/help" className="iconbtn" aria-label="帮助和新手引导"><Icon n="help" s={24} /></Link><Link to="/t/me" className="pill p-sky" style={{ height: 36, fontSize: 15, textDecoration: 'none' }}>{me.displayName}</Link></>} />
       <main className="page" style={{ gap: 14 }} data-tour="teacher-workbench">
         <h1 style={{ fontSize: 26, fontWeight: 900 }}>{me.displayName}老师，{hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好'}</h1>
         {noClass && <div className="card col" style={{ padding: 16, gap: 6, background: '#FFF6D6', borderColor: '#F3D98C' }}><b style={{ fontSize: 18, color: '#8A5D00' }}>你还没有分到班级</b><span style={{ fontSize: 15, fontWeight: 700, color: '#8A5D00' }}>请管理员在「账号和设置 → 账号」里点你的名字，把你加到班里。加好后回到这页就能看到学生。</span></div>}
@@ -48,7 +51,8 @@ export function TeacherHome() {
           <Link to="/t/points" className="btn btn-g" style={{ minHeight: 96, flexDirection: 'column', gap: 6, fontSize: 19 }}><Icon n="coins" s={32} />登分</Link>
           <Link to="/t/print" className="btn btn-b" style={{ minHeight: 96, flexDirection: 'column', gap: 6, fontSize: 19 }}><Icon n="cube" s={32} />帮学生兑换</Link>
         </div>
-        <p className="note" style={{ fontSize: 15 }}>学生不用登录：想兑换模型的同学来找你，你帮他挑、帮他下单，做好后在「发成品」交给他。</p>
+        {nextLesson && <Link to="/t/classroom" className="card row lesson-cta" style={{ padding: '14px 16px', textDecoration: 'none', color: 'inherit' }}><span className="n-time">{new Date(nextLesson.startsAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span><span className="col" style={{ flex: 1, gap: 2 }}><b style={{ fontSize: 17 }}>{nextLesson.className || '个人课'}</b><span className="note">{nextLesson.roster.length} 位学生 · 点进去点名</span></span><Icon n="chev" s={22} /></Link>}
+        <Link to="/t/handout" className="link" style={{ alignSelf: 'flex-start', fontSize: 15 }}><Icon n="gift" s={18} />发成品（做好了的作品在这里交给学生）</Link>
         {oops.map((t) => <Link key={t.id} to={`/t/tasks/${t.id}`} className="card row" style={{ padding: '14px 16px', background: '#FDE3E1', borderColor: '#F4B9B4', color: '#B42A22', textDecoration: 'none' }}><Icon n="alert" s={26} /><b style={{ flex: 1, fontSize: 16 }}>{t.studentName}的{itemName(t)}出了点问题，管理员在处理</b></Link>)}
         <div className="spread"><h2 className="sec">本班在做的</h2><Link to="/t/tasks" className="link">全部 · 搜索</Link></div>
         {tasks.isLoading ? <Loading /> : active.length === 0 ? <p className="note">现在没有在做的</p> : active.map((t) => (
@@ -62,6 +66,8 @@ export function TeacherHome() {
 }
 
 type LessonSession = { id: string; classId: string | null; className: string | null; startsAt: string; endsAt: string; status: string; roster: { studentId: string; studentName: string; status: string }[] };
+const ATTEND_OPTS: [string, string, string][] = [['PRESENT', '到课', 'ok'], ['EXCUSED', '请假', 'mid'], ['ABSENT', '缺课', 'bad'], ['MAKEUP', '补课', 'ok'], ['CANCELLED', '取消', 'mid']];
+
 export function TeacherClassroom() {
   const qc = useQueryClient();
   const practice = inPracticeMode();
@@ -133,10 +139,10 @@ export function TeacherClassroom() {
           <div className="spread"><div><h2 style={{ fontSize: 21, fontWeight: 900 }}>{current.className || '个人课程'}</h2><span className="note">{new Date(current.startsAt).toLocaleString('zh-CN', { hour: '2-digit', minute: '2-digit' })}–{new Date(current.endsAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span></div><span className="pill p-sky">{current.status === 'COMPLETED' ? '已结束' : '课堂'}</span></div>
           {displayedExperiment?.variant === 'COMPACT' && <p className="note" role="status">实验试用：已启用紧凑名单排版。</p>}
           {classroomExperiment.isError && <p className="note" role="status">实验分组暂时无法读取，课堂操作仍可继续。</p>}
-          <button className="btn btn-w" disabled={current.status === 'COMPLETED'} onClick={() => setStatuses(Object.fromEntries(current.roster.map((row) => [row.studentId, 'PRESENT'])))}>全班确认到课</button>
-          {current.roster.map((row) => <div className={`spread lesson-roster-row${displayedExperiment?.variant === 'COMPACT' ? ' compact' : ''}`} key={row.studentId} style={{ minHeight: displayedExperiment?.variant === 'COMPACT' ? 48 : 54, borderBottom: '1px solid #eee' }}><b>{row.studentName}</b><select className="input" aria-label={`${row.studentName}到课状态`} style={{ width: 150, padding: '8px 10px' }} disabled={current.status === 'COMPLETED'} value={statuses[row.studentId] ?? row.status} onChange={(event) => setStatuses((prev) => ({ ...prev, [row.studentId]: event.target.value }))}>
-            <option value="UNCONFIRMED">待确认</option><option value="PRESENT">正常到课</option><option value="EXCUSED">请假</option><option value="ABSENT">缺课</option><option value="MAKEUP">补课到课</option><option value="CANCELLED">取消</option>
-          </select></div>)}
+          {current.status !== 'COMPLETED' && <button className="btn btn-w" onClick={() => setStatuses(Object.fromEntries(current.roster.map((row) => [row.studentId, 'PRESENT'])))}>全部到课</button>}
+          {current.roster.map((row) => { const v = statuses[row.studentId] ?? row.status; const opts = ATTEND_OPTS.filter(([k]) => k !== 'CANCELLED' || v === 'CANCELLED'); return <div className={`spread lesson-roster-row${displayedExperiment?.variant === 'COMPACT' ? ' compact' : ''}`} key={row.studentId} style={{ minHeight: displayedExperiment?.variant === 'COMPACT' ? 48 : 56, borderBottom: '1px solid #F1EEE9', gap: 10 }}><b style={{ fontSize: 17 }}>{row.studentName}</b>
+            <div className="seg" role="radiogroup" aria-label={`${row.studentName}到课状态`}>{opts.map(([k, label, tone]) => <button key={k} type="button" role="radio" aria-checked={v === k} className={`seg-b${v === k ? ` on ${tone}` : ''}`} disabled={current.status === 'COMPLETED'} onClick={() => setStatuses((prev) => ({ ...prev, [row.studentId]: k }))}>{label}</button>)}</div>
+          </div>; })}
           {message && <p className="note" role="status">{message}</p>}
           {current.status !== 'COMPLETED' && <div className="row" style={{ gap: 10 }}><button className="btn btn-b" disabled={save.isPending || close.isPending || !current.roster.some((row) => statuses[row.studentId] && statuses[row.studentId] !== 'UNCONFIRMED')} onClick={() => save.mutate(current)}>保存到课</button><button className="btn btn-g" disabled={close.isPending || statuses && current.roster.some((row) => !statuses[row.studentId] || statuses[row.studentId] === 'UNCONFIRMED')} onClick={() => close.mutate(current)}>{close.isPending ? '正在保存…' : '结束课堂'}</button></div>}
           {current.status === 'COMPLETED' && attendees.length > 0 && <section className="card col" data-tour="teacher-classroom-reward" style={{ gap: 10, padding: 14, background: '#fbfaf7' }}>
@@ -235,7 +241,7 @@ export function TeacherPoints({ embedded = false, practice = false }: { embedded
   const amtOk = Number.isInteger(amt) && amt >= 1 && amt <= 500;
   const label = sel.length === 0 ? '先点学生' : deduct ? `从 ${sel.length} 人各扣 ${amt} 分` : `给 ${sel.length} 人各加 ${amt} 分`;
   return (
-    <div className="ty phone" style={deduct ? { boxShadow: '0 0 0 4px #F4B9B4' } : undefined}>
+    <div className={`ty phone${embedded ? ' phone-embed' : ''}`} style={deduct ? { boxShadow: '0 0 0 4px #F4B9B4' } : undefined}>
       <Topbar title={deduct ? '扣分' : '登分'} right={<span ref={target} className="pill p-gold" style={{ height: 34 }}><Coin s={18} />{embedded ? '' : left != null ? `今天还能发 ${left}` : ''}</span>} />
       <main className="page" style={{ gap: 12 }} data-tour="teacher-points">
         <StudentPicker practice={practice} selected={sel.map((s) => s.id)} onToggle={toggle} onSetMany={setMany} />
@@ -417,7 +423,7 @@ export function TeacherPrint() {
     <div className="ty phone">
       <Topbar title="帮学生兑换" onBack={() => { track('flow_back', { sessionId: flow, props: { fromStep: step } }); if (step) setStep(step - 1); else nav('/t'); }} />
       <main className="page" style={{ gap: 14 }} data-tour="teacher-catalog">
-        {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构兑换</b><p className="note" style={{ margin: 0 }}>学生、作品、印章和积分都是演示数据。提交只模拟积分预留，不创建真实订单、打印任务或经营记录；刷新页面会重置。</p><Link to="/t" className="note">退出练习</Link></section>}
+        {practice && <section className="card col" aria-label="隔离练习环境" style={{ gap: 8, padding: 14, border: '2px solid #3280a8', background: '#eef8fc' }}><b>练习模式 · 虚构兑换</b><p className="note" style={{ margin: 0 }}>学生、作品、印章和积分都是演示数据。提交只模拟积分预留，不创建真实订单或经营记录；刷新页面会重置。</p><Link to="/t" className="note">退出练习</Link></section>}
         <Steps names={['学生', '把手', '底座', '确认']} cur={step} />
         {stu && step > 0 && <div className="card row" style={{ padding: '12px 14px' }}><Avatar name={stu.name} s={44} /><b style={{ flex: 1, fontSize: 17 }}>{stu.name}</b><span className="note">有 {stu.available} 分</span></div>}
         {step === 0 && <StudentPicker practice={practice} single selected={stu ? [stu.id] : []} onToggle={(s) => { setStu(s); setStuId(s.id); setBase(null); setDesign(null); setText(''); }} />}

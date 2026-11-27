@@ -60,7 +60,7 @@ export const FRIENDLY_LABEL: Record<FriendlyStatus, string> = {
 };
 export const ADMIN_STATUS_LABEL: Record<TaskStatus, string> = {
   PENDING_REVIEW: '待审核', QUEUED: '排队中', PREPARING: '准备中', READY: '待开始', STARTING: '启动中',
-  PRINTING: '打印中', PAUSED: '已暂停', COMPLETED: '待交给学生', PICKED_UP: '已交给学生', EXCEPTION: '有问题',
+  PRINTING: '正在做', PAUSED: '已暂停', COMPLETED: '待交给学生', PICKED_UP: '已交给学生', EXCEPTION: '有问题',
   CANCELLED: '已取消', REJECTED: '已驳回', CLOSED: '已结束',
 };
 

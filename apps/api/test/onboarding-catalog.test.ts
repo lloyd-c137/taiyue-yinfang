@@ -26,9 +26,9 @@ describe('role-specific onboarding catalog', () => {
     expect(TEACHER_GUIDE.filter((step) => step.kind === 'action').length).toBeGreaterThan(0);
   });
 
-  it('covers the 26 required administrator tasks on administrator routes', () => {
-    expect(ADMIN_GUIDE).toHaveLength(26);
-    expect(new Set(ADMIN_GUIDE.map((step) => step.id)).size).toBe(26);
+  it('covers the 23 required administrator tasks (no printing steps) on administrator routes', () => {
+    expect(ADMIN_GUIDE).toHaveLength(23);
+    expect(new Set(ADMIN_GUIDE.map((step) => step.id)).size).toBe(23);
     expect(ADMIN_GUIDE.every((step) => step.path.startsWith('/a'))).toBe(true);
   });
 
@@ -76,8 +76,8 @@ describe('role-specific onboarding catalog', () => {
     expect(onboardingStepsForOperation('ADMIN', 'POST', '/points/grants', { studentIds: ['s1'] })).toEqual(['admin-points-rules']);
     expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/models/m1/file', undefined, {})).toEqual(['admin-catalog']);
     expect(onboardingStepsForOperation('ADMIN', 'PUT', '/admin/pricing', {})).toEqual(['admin-pricing']);
-    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/printers', {})).toEqual(['admin-printers']);
-    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/tasks/t1/resolve', {})).toEqual(['admin-print-issue']);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/printers', {})).toEqual([]);
+    expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/tasks/t1/resolve', {})).toEqual([]);
     expect(onboardingStepsForOperation('ADMIN', 'POST', '/tasks/pickups/confirm', {})).toEqual(['admin-delivery']);
     expect(onboardingStepsForOperation('ADMIN', 'POST', '/admin/followups', {})).toEqual(['admin-student-followup']);
     expect(onboardingStepsForOperation('ADMIN', 'GET', '/admin/analytics/export?type=classes')).toEqual(['admin-data-export']);

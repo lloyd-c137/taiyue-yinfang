@@ -16,6 +16,10 @@ export const admin = new Hono<H>();
 // 门店管理员 + 技术员（平台开发者调试：打印机、网关、调度、设置、操作记录）
 admin.use('*', requireAuth(), requireRole('ADMIN', 'TECH'));
 const wu = (c: any) => c.executionCtx.waitUntil.bind(c.executionCtx);
+// 打印调度、打印机、网关只属于技术员（平台 root）；门店管理员看不到也调不到。
+const techOnly = requireRole('TECH');
+for (const path of ['/dispatch', '/dispatch/*', '/printers', '/printers/*', '/gateways', '/gateways/*', '/tasks/:id/priority', '/tasks/:id/reprepare']) admin.use(path, techOnly);
+const PRINT_SETTING_KEYS = ['printMode', 'printStartFrom', 'printStartTo'];
 
 // ---------- 今天（管理员首页）----------
 admin.get('/today', async (c) => {
@@ -24,7 +28,7 @@ admin.get('/today', async (c) => {
   const tz = await storeTz(db, a.storeId);
   const dayStart = new Date(`${storeDate(tz).iso}T00:00:00${tz === 'Asia/Shanghai' || tz === 'Asia/Singapore' ? '+08:00' : 'Z'}`).toISOString();
   const printMode = (await getSettings(db)).printMode;
-  return c.json({
+  const body: any = {
     printMode,
     todo: {
       ready: printMode === 'MANUAL' ? 0 : await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status='READY'", a.storeId),
@@ -47,7 +51,19 @@ admin.get('/today', async (c) => {
       printersTotal: await n('SELECT COUNT(*) AS n FROM printers WHERE store_id=? AND maintenance=0', a.storeId),
     },
     gatewayOnline: await gatewayOnline(db, a.storeId),
-  });
+  };
+  // 今天的课：管理员一眼看到几点哪个班、点完名没有
+  const dayEnd = new Date(Date.parse(dayStart) + 86400_000).toISOString();
+  body.lessons = await all<any>(db, `SELECT s.id,s.starts_at AS startsAt,s.ends_at AS endsAt,s.status,COALESCE(c.name,u.display_name) AS name,
+      (SELECT COUNT(*) FROM lesson_roster r WHERE r.lesson_session_id=s.id AND r.store_id=s.store_id) AS roster,
+      (SELECT COUNT(*) FROM lesson_roster r WHERE r.lesson_session_id=s.id AND r.store_id=s.store_id AND r.attendance_status IN ('PRESENT','MAKEUP')) AS present
+    FROM lesson_sessions s LEFT JOIN classes c ON c.id=s.class_id AND c.store_id=s.store_id LEFT JOIN users u ON u.id=s.student_id AND u.store_id=s.store_id
+    WHERE s.store_id=? AND s.status<>'CANCELLED' AND s.starts_at>=? AND s.starts_at<? ORDER BY s.starts_at LIMIT 50`, a.storeId, dayStart, dayEnd);
+  if (a.role !== 'TECH') { // 门店管理员看不到任何打印/设备信息
+    delete body.printMode; delete body.gatewayOnline; delete body.todo.ready; delete body.todo.bedClear; delete body.todo.newOrders; delete body.todo.printingOrders;
+    delete body.stats.printersBusy; delete body.stats.printersTotal;
+  }
+  return c.json(body);
 });
 
 // ---------- 开店清单：新店第一次用，按真实数据判断每一步做没做 ----------
@@ -297,14 +313,15 @@ admin.post('/gateways/:id/revoke', async (c) => {
 });
 
 // ---------- 设置 ----------
-admin.get('/settings', async (c) => c.json(await getSettings(c.env.DB)));
+const visibleSettings = (role: string, all: Record<string, unknown>) => role === 'TECH' ? all : Object.fromEntries(Object.entries(all).filter(([k]) => !PRINT_SETTING_KEYS.includes(k)));
+admin.get('/settings', async (c) => c.json(visibleSettings(c.get('actor').role, await getSettings(c.env.DB) as any)));
 admin.put('/settings', async (c) => {
   const a = c.get('actor');
   const b = SettingsReq.parse(await c.req.json());
-  const stmts = Object.entries(b).filter(([, v]) => v !== undefined).map(([k, v]) => stmt(c.env.DB, 'INSERT INTO settings (key, value_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at', k, JSON.stringify(v), a.id, now()));
+  const stmts = Object.entries(b).filter(([k, v]) => v !== undefined && (a.role === 'TECH' || !PRINT_SETTING_KEYS.includes(k))).map(([k, v]) => stmt(c.env.DB, 'INSERT INTO settings (key, value_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at', k, JSON.stringify(v), a.id, now()));
   stmts.push(auditStmt(c.env.DB, a.id, 'settings.update', 'settings', null, b));
   await c.env.DB.batch(stmts);
-  return c.json(await getSettings(c.env.DB));
+  return c.json(visibleSettings(a.role, await getSettings(c.env.DB) as any));
 });
 
 // ---------- 数据（A-10）----------

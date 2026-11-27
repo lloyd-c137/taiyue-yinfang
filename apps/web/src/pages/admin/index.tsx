@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useMemo, useState } from 'react';
-import { Link, NavLink, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { COLORS, PRINTER_LABEL, PrinterStatus, TaskStatus, PricingRule, colorById, humanFailure, MODEL_CATEGORIES, GRADE_BANDS, gradeLabel, gradeMatches } from '@taiyue/shared';
 import { api, ApiErr, fileUrl, inPracticeMode } from '../../lib/api';
@@ -10,39 +10,32 @@ import { Model, shortTitle } from '../shared/catalog';
 import { StudentProfile, KIND_LABEL, cleanReason } from '../shared/StudentProfile';
 import { Coach, SlideArt, Welcome, useOnboarding } from '../../components/onboarding';
 
-// 管理员工作台；技术工具由 TECH 角色在同一导航中补充显示。
-const NAV = [
-  { to: '/a', icon: 'home', label: '今天', end: true }, { to: '/a/pickup', icon: 'gift', label: '发成品' }, { to: '/a/students', icon: 'user', label: '学生' },
-  { to: '/a/points', icon: 'coins', label: '积分' }, { to: '/a/catalog', icon: 'cube', label: '模型和价格' }, { to: '/a/data', icon: 'chart', label: '数据' }, { to: '/a/accounts', icon: 'users', label: '账号和设置' },
+// 门店管理员后台。TECH（平台 root）也能进来，顶部会提示并能一键回技术后台。
+const NAV_GROUPS: { title?: string; items: { to: string; icon: string; label: string; end?: boolean }[] }[] = [
+  { items: [{ to: '/a', icon: 'home', label: '今天', end: true }] },
+  { title: '学生和上课', items: [{ to: '/a/students', icon: 'user', label: '学生' }, { to: '/a/schedule', icon: 'clock', label: '排课' }, { to: '/a/courses', icon: 'list', label: '课包' }, { to: '/a/followups', icon: 'alert', label: '跟进' }] },
+  { title: '积分和兑换', items: [{ to: '/a/points', icon: 'coins', label: '积分' }, { to: '/a/pickup', icon: 'gift', label: '发成品' }, { to: '/a/catalog', icon: 'cube', label: '商城' }] },
+  { title: '门店', items: [{ to: '/a/data', icon: 'chart', label: '数据' }, { to: '/a/accounts', icon: 'users', label: '账号和设置' }, { to: '/a/help', icon: 'help', label: '帮助' }] },
 ];
-const TECH_ADMIN_NAV = [
-  { to: '/a/courses', icon: 'coins', label: '课包管理' }, { to: '/a/schedule', icon: 'clock', label: '班级与排课' },
-  { to: '/a/followups', icon: 'alert', label: '学生跟进' }, { to: '/a/experiments', icon: 'chart', label: '产品实验' },
-];
-const TECH_TOOLS_NAV = [
-  ['/tech/orders', 'list', '订单'], ['/tech/print', 'printer', '打印调度'], ['/tech/printers', 'wrench', '打印机和网关'],
-  ['/tech/settings', 'gear', '打印设置'], ['/tech/audit', 'clock', '技术操作记录'], ['/tech/accounts', 'users', '技术员账号'],
-] as const;
 const useToday = (enabled = true) => useQuery({ queryKey: ['today'], queryFn: () => api<any>('/admin/today'), refetchInterval: 30_000, enabled });
 
 export function AdminShell({ children, practice = false }: { children: ReactNode; practice?: boolean }) {
   const me = useMe();
   const t = useToday(!practice);
-  const adminNav: { to: string; icon: string; label: string; end?: boolean }[] = [...NAV, ...(me.role === 'TECH' ? TECH_ADMIN_NAV : [])];
+  const loc = useLocation();
   if (practice) return <div className="ty adminshell"><main className="adminmain" style={{ maxWidth: 1280, width: '100%', margin: '0 auto' }}>{children}</main></div>;
   return (
     <div className="ty adminshell">
       <aside className="side" aria-label="管理后台导航">
         <div className="row" style={{ padding: '4px 8px 18px', gap: 10 }}><Mascot s={40} /><b style={{ fontSize: 20, fontWeight: 900, color: '#D23B32' }}>太悦印坊</b></div>
-        {adminNav.map((n) => (
-          <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav${isActive ? ' on' : ''}`} style={{ fontSize: 17, height: 54 }}>
-            <Icon n={n.icon} s={26} />{n.label}{n.to === '/a/pickup' && t.data?.todo.pickup ? <span className="pill p-bam" style={{ marginLeft: 'auto' }}>{t.data.todo.pickup}</span> : null}
-          </NavLink>
-        ))}
-        {me.role === 'TECH' && <>
-          <div className="lbl" style={{ padding: '12px 10px 4px' }}>技术管理</div>
-          {TECH_TOOLS_NAV.map(([to, icon, label]) => <NavLink key={to} to={to} className={({ isActive }) => `nav${isActive ? ' on' : ''}`} style={{ fontSize: 16, height: 48 }}><Icon n={icon} s={23} />{label}</NavLink>)}
-        </>}
+        {NAV_GROUPS.map((g, gi) => <div key={gi} className="navgroup">
+          {g.title && <div className="lbl navgroup-t">{g.title}</div>}
+          {g.items.map((n) => (
+            <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav${isActive ? ' on' : ''}`}>
+              <Icon n={n.icon} s={24} />{n.label}{n.to === '/a/pickup' && t.data?.todo.pickup ? <span className="pill p-bam" style={{ marginLeft: 'auto' }}>{t.data.todo.pickup}</span> : null}
+            </NavLink>
+          ))}
+        </div>)}
         <ReplayTutorial />
         <div className="row" style={{ marginTop: 8, padding: '12px 8px 0', borderTop: '2px solid #F1EEE9' }}>
           <Avatar name={me.displayName} s={36} /><b style={{ fontSize: 15, flex: 1 }}>{me.displayName}</b>
@@ -50,7 +43,8 @@ export function AdminShell({ children, practice = false }: { children: ReactNode
         </div>
       </aside>
       <div className="adminmain">
-        {children}
+        {me.role === 'TECH' && <div className="rootbar" role="note"><Icon n="wrench" s={20} /><span>你正在以<b>技术员</b>身份管理门店</span><Link to="/tech" className="btn btn-w btn-sm">回技术后台</Link></div>}
+        <div className="page-in" key={loc.pathname}>{children}</div>
       </div>
     </div>
   );
@@ -98,6 +92,11 @@ export function Today() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(520px, 100%), 1fr))', gap: 16 }}>
           {todo.map(([n, txt, b, c, bg, fg, to]) => <div key={txt} className="card todo"><span className="n" style={{ background: bg, color: fg }}>{n}</span><b style={{ flex: 1, fontSize: 20 }}>{txt}</b><button className={`btn ${c} btn-sm`} style={{ minWidth: 120 }} onClick={() => nav(to)}>{b}</button></div>)}
         </div>}
+      <div className="spread" style={{ marginTop: 10 }}><h2 className="sec" style={{ fontSize: 22 }}>今天的课</h2><Link to="/a/schedule" className="link">排课 <Icon n="chev" s={18} /></Link></div>
+      {!d.lessons?.length ? <p className="note" style={{ margin: 0 }}>今天没有课。</p> :
+        <div className="card stagger" style={{ padding: '4px 18px' }}>{d.lessons.map((l: any) => { const t0 = new Date(l.startsAt), started = t0.getTime() <= Date.now(); const st = l.status === 'COMPLETED' ? ['p-gray', `已上完 · 到 ${l.present}/${l.roster}`] : started ? ['p-gold', '正在上'] : ['p-sky', '还没开始']; return <div key={l.id} className="setup-row" style={{ minHeight: 58 }}>
+          <b style={{ width: 64, fontSize: 18, fontVariantNumeric: 'tabular-nums' }}>{t0.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</b>
+          <b style={{ flex: 1, fontSize: 17 }}>{l.name ?? '课堂'}</b><span className="note">{l.roster} 人</span><span className={`pill ${st[0]}`}>{st[1]}</span></div>; })}</div>}
       <h2 className="sec" style={{ fontSize: 22, marginTop: 10 }}>今天的情况</h2>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: 16 }}>
         <div className="card kpi"><span className="lbl">兑换了</span><b>{d.stats.created} 件</b></div><div className="card kpi"><span className="lbl">做好了</span><b>{d.stats.finished} 件</b></div>
@@ -167,6 +166,20 @@ const Kpis = ({ items }: { items: [string, string, string?][] }) => (
 const rangeFrom = (r: string) => new Date(Math.floor(Date.now() / 60_000) * 60_000 - Number(r) * 86400_000).toISOString();
 function useDebounced<T>(v: T, ms = 300) { const [d, setD] = useState(v); useEffect(() => { const t = setTimeout(() => setD(v), ms); return () => clearTimeout(t); }, [v, ms]); return d; }
 
+/** 每天兑换件数：把没有兑换的日子补成 0，柱子有最大宽度，最高那根标出数字 */
+function DailyBars({ daily, days }: { daily: { day: string; n: number }[]; days: number }) {
+  const map = new Map(daily.map((d) => [String(d.day).slice(0, 10), Number(d.n)]));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const list = Array.from({ length: days }, (_, i) => { const t = new Date(Date.now() - (days - 1 - i) * 86400_000); const k = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; return { k, n: map.get(k) ?? 0, label: `${t.getMonth() + 1}/${t.getDate()}` }; });
+  const max = Math.max(1, ...list.map((d) => d.n)), peak = list.findIndex((d) => d.n === max);
+  return <div className="col" style={{ gap: 6 }}>
+    <div className="row" style={{ alignItems: 'flex-end', height: 170, gap: days > 30 ? 1 : 3, borderBottom: '2px solid #E6E3DE', padding: '18px 0 0' }} role="img" aria-label={`每日兑换件数柱状图，最多一天 ${max} 件`}>
+      {list.map((d, i) => <span key={d.k} title={`${d.label}：${d.n} 件`} className="bar" style={{ flex: 1, maxWidth: 28, height: d.n ? `${(d.n / max) * 100}%` : 3, borderRadius: '5px 5px 0 0', background: d.n ? '#1A8FD6' : '#E6E3DE', position: 'relative' }}>{i === peak && d.n > 0 && <b style={{ position: 'absolute', top: -18, left: '50%', transform: 'translateX(-50%)', fontSize: 12, color: '#0B66A0' }}>{d.n}</b>}</span>)}
+    </div>
+    <div className="spread note" style={{ fontSize: 12 }}><span>{list[0].label}</span><span>{list[Math.floor(list.length / 2)].label}</span><span>今天</span></div>
+  </div>;
+}
+
 function Overview() {
   const [range, setRange] = useState('30'), [cls, setCls] = useState(''), [stu, setStu] = useState(''), [pr, setPr] = useState('');
   const classes = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: any[] }>('/classes') });
@@ -174,7 +187,6 @@ function Overview() {
   const from = useMemo(() => rangeFrom(range), [range]);
   const params = new URLSearchParams({ from, ...(cls ? { classId: cls } : {}), ...(stu ? { studentId: stu } : {}), ...(pr ? { printerId: pr } : {}) });
   const q = useQuery({ queryKey: ['report', params.toString()], queryFn: () => api<any>(`/admin/reports/summary?${params}`) });
-  const max = Math.max(1, ...(q.data?.daily ?? []).map((d: any) => d.n));
   return (
     <>
       <div className="card row" style={{ padding: '14px 16px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
@@ -187,8 +199,7 @@ function Overview() {
         <Kpis items={[['兑换', `${q.data.kpi.tasks} 件`], ['做好', `${q.data.kpi.finished} 件`], ['出问题', `${q.data.kpi.problems} 件`], ['发出积分', `${q.data.kpi.granted} 分`], ['用掉积分', `${q.data.kpi.spent} 分`]]} />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 18 }}>
           <section className="card col" style={{ padding: 22 }}><h2 className="sec">每天兑换多少件</h2>
-            {q.data.daily.length === 0 ? <p className="note">这段时间没有数据</p> : <div className="row" style={{ alignItems: 'flex-end', height: 170, gap: 5, borderBottom: '2px solid #E6E3DE' }} role="img" aria-label="每日兑换件数柱状图">
-              {q.data.daily.map((d: any) => <span key={d.day} title={`${d.day}：${d.n} 件`} style={{ flex: 1, height: `${(d.n / max) * 100}%`, minHeight: 4, borderRadius: '6px 6px 0 0', background: '#7CC4EE' }} />)}</div>}</section>
+            {q.data.daily.length === 0 ? <p className="note">这段时间没有数据</p> : <DailyBars daily={q.data.daily} days={Number(range)} />}</section>
           <section className="card col" style={{ padding: 22 }}><h2 className="sec">热门把手</h2>
             {q.data.hot.length === 0 ? <p className="note">还没有</p> : q.data.hot.map((h: any, i: number) => <div key={h.title} className="col" style={{ gap: 6 }}><div className="spread" style={{ fontWeight: 800 }}><span>{i + 1}. {shortTitle(h.title)}</span><span>{h.n}</span></div><div className="bar" style={{ height: 12 }}><i style={{ width: `${(h.n / q.data.hot[0].n) * 100}%`, background: i === 0 ? '#D23B32' : '#F29A1F' }} /></div></div>)}</section>
         </div></>}
@@ -760,7 +771,7 @@ const MODEL_STATUS: Record<string, [string, string]> = {
   NEEDS_FILE: ['p-gold', '缺文件'], VALIDATING: ['p-wis', '正在检查'], READY: ['p-sky', '检查通过，未上架'], LISTED: ['p-bam', '在把手库里'],
   UNLISTED: ['p-gray', '已下架'], INVALID: ['p-red', '没通过检查'], DRAFT: ['p-gray', '草稿'],
 };
-const MODEL_PAGE = 60;
+const MODEL_PAGE = 24;
 
 function ModelsTab() {
   const qc = useQueryClient();
@@ -805,7 +816,7 @@ function ModelsTab() {
             {m.sourceAuthor && <span className="note" style={{ fontSize: 14 }}>作者 {m.sourceAuthor}{m.sourceRating ? ` · ${m.sourceRating.toFixed(2)} 分` : ''}</span>}
             {m.status === 'INVALID' && <span className="err" style={{ fontSize: 14 }}>{m.invalidReason}</span>}
             {m.status === 'VALIDATING' && m.autoList && <span className="note" style={{ fontSize: 14 }}>通过后自动上架</span>}
-            {m.estSeconds ? <span className="note" style={{ fontSize: 14 }}>约 {Math.round(m.estSeconds / 60)} 分钟 · {m.estGrams} 克 · <Coin s={14} />{m.price} 分</span> : null}
+            {m.price ? <span className="note row" style={{ fontSize: 14, gap: 4 }}><Coin s={14} />{m.price} 分</span> : null}
             <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginTop: 'auto' }}>
               {m.sourceUrl && ['NEEDS_FILE', 'INVALID'].includes(m.status) && <a className="btn btn-w btn-sm" href={m.sourceUrl} target="_blank" rel="noopener noreferrer"><Icon n="download" />去 MakerWorld 下载</a>}
               {!practice && m.status !== 'VALIDATING' && m.status !== 'LISTED' && <button className="btn btn-b btn-sm" onClick={() => setUpload(m)}><Icon n="upload" />{m.status === 'NEEDS_FILE' ? '上传文件' : '换文件'}</button>}
@@ -1150,9 +1161,25 @@ function SettingsTab() {
   );
 }
 
+const AUDIT_LABEL: Record<string, string> = {
+  'account.create': '加了账号', 'account.import': '批量导入学生', 'account.reset_password': '重置密码', 'account.update': '改了账号', 'auth.login': '登录', 'auth.password_changed': '改了密码',
+  'class.create': '建了班', 'course_package.created': '开了课包', 'course_package.status_changed': '改了课包状态', 'data.export': '导出数据', 'dispatch.start': '开始自动打印',
+  'enrollment.created': '报名', 'experiment.completed': '结束实验', 'experiment.created': '开始实验', 'experiment.expired': '实验到期', 'font.create': '上传字体',
+  'gateway.create': '加了网关', 'gateway.revoke': '停用网关', 'issue.create': '反馈问题', 'lesson.attendance_corrected': '更正到课', 'lesson.attendance_recorded': '记录到课',
+  'lesson_session.cancelled': '取消课堂', 'lesson_session.completed': '结束课堂', 'lesson_session.created': '安排课堂', 'model.bulk_price': '批量改积分', 'model.create': '加了模型',
+  'model.file': '上传模型文件', 'model.update': '改了模型', 'model.list': '上架模型', 'model.unlist': '下架模型', 'model.validate': '重新检查模型', 'order.fail': '标记订单有问题', 'order.finish': '订单做好了', 'order.start': '开始做订单',
+  'pickup.confirm': '交给学生', 'points.grant': '登分', 'points.reversal': '撤回积分', 'pricing.save': '改了计价规则', 'printer.create': '加了打印机', 'printer.update': '改了打印机',
+  'reconcile.mismatch': '对账发现不一致', 'schedule_rule.created': '加了固定课表', 'schedule_rule.ended': '停了固定课表', 'settings.update': '改了设置', 'setup.admin': '创建管理员', 'setup.tech': '创建技术员',
+  'student.profile_details.update': '改了学生资料', 'task.cancel': '取消兑换', 'task.cancel_request.continue': '拒绝取消申请', 'task.cancel_request.stop': '同意取消申请', 'task.create': '兑换', 'task.priority': '调整顺序',
+  'tech.create': '加了技术员', 'tech.disable': '停用技术员', 'tech.enable': '启用技术员', 'tech.reset': '重置技术员密码',
+  'course_credit.consume': '扣了 1 节课时', 'course_credit.reverse': '退回课时', 'wishlist.added': '加入心愿单', 'wishlist.goal_cleared': '取消目标', 'wishlist.goal_selected': '定了目标', 'wishlist.removed': '移出心愿单',
+};
+const ENTITY_LABEL: Record<string, string> = { student_wishlist: '心愿单', course_credit_ledger: '课时', enrollment: '报名', schedule_rule: '固定课表', user: '账号', student: '学生', class: '班级', task: '兑换', order: '订单', model: '模型', printer: '打印机', gateway: '网关', settings: '设置', lesson_session: '课堂', course_package: '课包', experiment: '实验', font: '字体', pricing: '计价' };
+const auditLabel = (a: string) => AUDIT_LABEL[a] ?? (a.startsWith('task.resolve.') ? '处理问题' : a.startsWith('issue.resolve.') ? '处理反馈' : a.startsWith('printer.') ? '打印机操作' : a.startsWith('model.') ? '模型操作' : a.startsWith('course_credit.') ? '课时变动' : a);
+
 function Audit() {
   const q = useQuery({ queryKey: ['audit'], queryFn: () => api<{ items: any[] }>('/admin/audit') });
-  return <div className="card" data-tour="admin-audit" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>时间</th><th>谁</th><th>做了什么</th><th>对象</th></tr></thead><tbody>{q.data?.items.map((a, i) => <tr key={i}><td className="muted">{timeAgo(a.createdAt)}</td><td>{a.actor ?? '系统'}</td><td>{a.action}</td><td className="muted">{a.entityType} {a.entityId?.slice(-6) ?? ''}</td></tr>)}</tbody></table></div>;
+  return <div className="card" data-tour="admin-audit" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>时间</th><th>谁</th><th>做了什么</th><th>对象</th></tr></thead><tbody>{q.data?.items.map((a, i) => <tr key={i}><td className="muted">{timeAgo(a.createdAt)}</td><td>{a.actor ?? '系统'}</td><td><b>{auditLabel(a.action)}</b></td><td className="muted">{ENTITY_LABEL[a.entityType] ?? a.entityType ?? ''}</td></tr>)}</tbody></table></div>;
 }
 
 export { COLORS, humanFailure, useMemo };
