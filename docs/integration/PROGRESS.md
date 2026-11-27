@@ -39,6 +39,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 - After adding the local account-conversion milestone, reran `pnpm test`, `pnpm typecheck`, `pnpm build`, `pnpm i18n:check`, `pnpm test:v1-upgrade`, `pnpm test:legacy-tech-account-migration`, `pnpm test:legacy-tech-password-worker`, `pnpm test:legacy-tech-upgrade`, Connector tests/check (11 tests), and Gateway tests (38); all passed.
 - Re-ran `bash scripts/test-v2-course-flow.sh` on the integration head; store isolation, unified TECH admin operations and account creation, schedule/credit/event atomicity, course consumption, redemption, exports, profiles, Gateway file scope, and encrypted profile storage all passed against temporary local D1 and Workers.
 - Re-audited the original dirty workspace and selectively adapted its obsolete password-reset copy removal to the unified login page. Removed the dead locale keys; `pnpm i18n:check`, `pnpm typecheck`, `pnpm build`, and a source scan for the old prompts pass.
+- Browser-verified the unified login page with Playwright against local Vite + Wrangler + temporary D1; the role guidance remains, reset prompt is absent, and `/api/v1/auth/me` returns 200. Temporary servers, D1, and browser artifacts were cleaned.
 
 ## In progress
 
