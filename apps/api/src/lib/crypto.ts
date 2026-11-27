@@ -10,7 +10,10 @@ export const b64 = (buf: ArrayBuffer | Uint8Array) => {
 export const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 export const hex = (buf: ArrayBuffer | Uint8Array) => [...(buf instanceof Uint8Array ? buf : new Uint8Array(buf))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
-export const PBKDF2_ITER = 210_000;
+// Cloudflare Workers WebCrypto rejects PBKDF2 iteration counts above 100,000.
+// Keep this within the platform limit so account creation, login fallback, and
+// password resets work in production as well as in local Node runtimes.
+export const PBKDF2_ITER = 100_000;
 
 export async function hashPassword(password: string, saltB64?: string, iter = PBKDF2_ITER) {
   const salt = saltB64 ? unb64(saltB64) : crypto.getRandomValues(new Uint8Array(16));
