@@ -11,7 +11,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 - Branch: `integration/unified-platform`, based on fetched `origin/main` `042ea912da5eea53c000559263a12d3b9a04a5fe`.
 - Latest feature commit: `7f9fa81` (`feat: integrate TECH local slicing jobs`), committed on `integration/unified-platform`.
 - Draft PR: [#15](https://github.com/lloyd-c137/taiyue-yinfang/pull/15), open against `main`.
-- PR #15 remains Draft; this batch adds the signed local slicing lifecycle, migration 0043, TECH landing route, multi-Gateway dispatch correction, bounded 24 MiB output, minimal slice metadata retention, and updated evidence. Commit `7f9fa81` is ready to push after local verification.
+- PR #15 remains Draft; the integration branch now includes the signed local slicing lifecycle, migration 0043, TECH landing route, multi-Gateway dispatch correction, bounded 24 MiB output, minimal slice metadata retention, and an isolated full Connector-to-Worker end-to-end test.
 - PR #15 remains open and Draft; GitHub reports the branch mergeable against `main` as of this update.
 - GitHub reports no check-runs for the current PR head; all listed validation was run locally in isolated fixtures.
 - Worktree: `/private/tmp/taiyue-integration`.
@@ -41,7 +41,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 - Browser-verified the unified login page with Playwright against local Vite + Wrangler + temporary D1; the role guidance remains, reset prompt is absent, and `/api/v1/auth/me` returns 200. Temporary servers, D1, and browser artifacts were cleaned.
 - Implemented the signed local slicing job lifecycle on unified TECH: capability/profile normalization, model and Gateway store checks, job migration, HMAC command dispatch, exact source/output object authorization, streamed upload bounds, hash validation, bounded main-parser verification, timeout-to-UNKNOWN without replay, TECH UI, and same-store download. Added API tests for capability allowlisting, source/output scope, idempotent late results, malformed output cleanup, and successful P2S result verification.
 - Added `0043_tech_local_slicing_jobs.sql` to guarded legacy D1 replay. `pnpm test:legacy-tech-upgrade` passes with the exact fixture, 46 migration ledger rows, both Gateway capability columns, `model_slice_jobs`, and zero FK violations.
-- Browser-verified synthetic TECH login routing to `/tech`, direct `/tech/slicing` rendering, and local API `context` response 200. Screenshots: `output/playwright/tech-local-slicing-desktop.png` and `output/playwright/tech-local-slicing-mobile.png`. No source model/Gateway fixture was connected, so Worker↔Connector file transfer remains NOT_TESTED.
+- Browser-verified synthetic TECH login routing to `/tech`, direct `/tech/slicing` rendering, and local API `context` response 200. Screenshots: `output/playwright/tech-local-slicing-desktop.png` and `output/playwright/tech-local-slicing-mobile.png`. Separately, `pnpm test:tech-local-slicing-e2e` passed the real Node Connector → Worker → R2 → TECH download path using a synthetic STL and installed Bambu Studio; no printer was connected or commanded.
 - Final refinement routes each slice command to its bound Gateway when a store has multiple connected Gateways, while stale-result timeout cleanup works when only another Gateway is online. Gateway connect/disconnect now invalidates slicing context. Completed slice metadata excludes embedded preview images and object names; regression test verifies preview data is not persisted.
 - Reduced slice artifact output to 24 MiB and serialized slice uploads per Worker isolate: the existing output verifier buffers the artifact for SHA-256 and bounded 3MF parsing, and Workers have a 128 MiB per-isolate memory limit. Source models remain separately capped at 90 MiB and are streamed through the API to the Connector.
 - Latest checks after that refinement: API 24 files / 83 tests, `pnpm typecheck`, `pnpm build`, `pnpm i18n:check`, `pnpm test:legacy-tech-upgrade`, `pnpm test:v1-upgrade`, `pnpm test:legacy-tech-account-migration`, and `pnpm test:legacy-tech-password-worker` pass.
@@ -51,17 +51,17 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 - Merge matrix covers all 35 committed legacy-only paths; remaining legacy console UI/API parity review is ongoing.
 - Package the test-only schema bridge into a reviewable target-specific migration bundle after exact backup rehearsal and ledger reconciliation.
 - Review the local account-conversion tool against a protected database copy once explicit owner/store approvals are available.
-- Add an isolated end-to-end API-to-Connector slice transfer fixture (no printer control) and verify failure/retry/late-result behavior.
+- Extend the end-to-end fixture with signed failure, retry/late-result and duplicate-result cases; successful full software flow now passes with no printer control.
 
 ## Not done
 
-- No production bridge migration, real account conversion, cross-store browser denial, end-to-end Gateway slice job, or real-device test. The local account converter and migration are synthetic-tested; production account writes remain unauthorized. Local synthetic slicing passed software validation, but does not establish physical print quality.
-- No remote D1 write or Worker switch in this task. Draft PR is open; production-target schema fingerprinting, migration-ledger reconciliation, and interruption recovery remain incomplete even though the guarded local D1 full-chain fixture passes. Full authenticated browser role coverage, real account conversion, and actual Gateway file transfer remain incomplete.
+- No production bridge migration, real account conversion, cross-store browser denial, end-to-end Gateway failure/retry variants, or real-device test. The local account converter and migration are synthetic-tested; production account writes remain unauthorized. The full synthetic Connector-to-Worker slicing software path passes, but does not establish physical print quality.
+- No remote D1 write or Worker switch in this task. Draft PR is open; production-target schema fingerprinting, migration-ledger reconciliation, and interruption recovery remain incomplete even though the guarded local D1 full-chain fixture passes. Full authenticated browser role coverage, real account conversion, and end-to-end slicing failure/retry variants remain incomplete.
 
 ## Next actions
 
 1. Review the generated bundle against the exact staging schema snapshot and migration lineage; restore a protected D1 backup into an isolated rehearsal database.
 2. Verify the bridge's complete ledger map, recovery after failed application, and Worker compatibility on that restored target.
 3. Obtain explicit owner/store approval mappings, then rehearse the local account converter against a protected database copy and complete authenticated browser/scope checks.
-4. Build an isolated Worker/Connector end-to-end transfer fixture and exercise successful, invalid-output, timeout, and duplicate-result cases.
+4. Extend the passing isolated Worker/Connector end-to-end test to invalid-output, timeout, retry, and duplicate-result paths.
 5. Update Draft PR #15 and the deployment runbook; stop before online data migration or production cutover.
