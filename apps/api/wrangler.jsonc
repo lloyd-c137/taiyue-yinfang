@@ -16,7 +16,7 @@
     "staging": {
       "name": "taiyue-api-staging",
       "vars": { "APP_ENV": "staging", "STORE_ID": "main" },
-      "d1_databases": [{ "binding": "DB", "database_name": "taiyue-staging", "database_id": "REPLACE_WITH_STAGING_D1_ID", "migrations_dir": "../../db/migrations" }],
+      "d1_databases": [{ "binding": "DB", "database_name": "taiyue-staging", "database_id": "2b57b978-d87d-4682-9b8e-2d1e1b0fe332", "migrations_dir": "../../db/migrations" }],
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "taiyue-files-staging" }],
       "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "StoreHub" }] },
       "triggers": { "crons": ["* * * * *", "0 19 * * *"] }
@@ -24,7 +24,7 @@
     "production": {
       "name": "taiyue-api",
       "vars": { "APP_ENV": "production", "STORE_ID": "main" },
-      "d1_databases": [{ "binding": "DB", "database_name": "taiyue-prod", "database_id": "REPLACE_WITH_PROD_D1_ID", "migrations_dir": "../../db/migrations" }],
+      "d1_databases": [{ "binding": "DB", "database_name": "taiyue-prod", "database_id": "80e07298-0b45-4361-99cb-a77d6acbebc7", "migrations_dir": "../../db/migrations" }],
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "taiyue-files" }],
       "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "StoreHub" }] },
       "triggers": { "crons": ["* * * * *", "0 19 * * *"] }

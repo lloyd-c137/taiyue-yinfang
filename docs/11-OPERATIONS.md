@@ -1,5 +1,20 @@
 # 11 · 部署与运维
 
+## 0. 现状（2026-11-27）
+
+| | 正式环境 | 旧 staging（只留作回滚，不再对外） |
+|---|---|---|
+| 域名 | `taiyue.lloydev.site` → Worker `taiyue-api`（`--env production`） | 无（仍有 workers.dev 地址） |
+| D1 | `taiyue-prod` `80e07298-0b45-4361-99cb-a77d6acbebc7`（亚太区），迁移 0001–0041 | `taiyue-staging` `2b57b978-…`，迁移历史来自另一条分支（0002_tech_owner_console … 0012_student_favorites），**和主线文件名对不上，不要对它跑 `migrations apply`** |
+| R2 | `taiyue-files` | `taiyue-files-staging` |
+| Cron | `* * * * *`、`0 19 * * *` 在正式环境 | 已清空（免费套餐全账户最多 5 个 cron） |
+| Secrets | `DATA_KEY`（新生成）；`SETUP_TOKEN` 只在初始化技术员时临时存在，用完删除 | `DATA_KEY` |
+
+- 账号：从旧 staging 搬来 `admin_test`、`teacher_test`（密码不变）。技术员用 `/api/v1/auth/setup-tech` 建第一个，之后在技术后台「技术员账号」里加。
+- 回滚：把 `taiyue.lloydev.site` 的 Workers 自定义域改回 `taiyue-api-staging`（旧库旧代码原样保留）。
+- 以后发版：`pnpm deploy:production`（先 `wrangler d1 export taiyue-prod --remote` 备份，再 `wrangler d1 migrations apply taiyue-prod --remote --env production`）。
+- staging 若要重新启用：新建一个库从 0001 迁移，不要复用 `taiyue-staging`。
+
 ## 1. Cloudflare 资源（每环境一套）
 
 | 资源 | 名称（prod） | 说明 |
