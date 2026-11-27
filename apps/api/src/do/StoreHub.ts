@@ -8,6 +8,7 @@ import { handleGatewayEvent, helloPayload, signCommand, claimPrepare, enqueueStm
 import { loadTask, transition } from '../services/tasks';
 import { startChecks, PrinterRow, gatewayOnline } from '../services/dispatch';
 import { sanitizeSliceProfiles } from '../services/slicing-profiles';
+import { expireStaleSliceJob } from '../services/slicing-timeout';
 
 type Invalidate = { users?: string[]; roles?: string[]; keys: string[] };
 
@@ -143,15 +144,7 @@ export class StoreHub extends DurableObject<Env> {
       }
       const commandGateway = c.type === 'model.slice' ? this.gatewaySocket(c.gateway_id ?? undefined) : gw;
       if (c.type === 'model.slice' && c.status === 'SENT') {
-        const job = await one<any>(this.env.DB, 'SELECT status,updated_at,output_key FROM model_slice_jobs WHERE id=? AND store_id=? AND gateway_id=?', c.id, this.storeId, c.gateway_id);
-        if (job?.status === 'RUNNING' && Date.parse(job.updated_at) < Date.now() - 12 * 60_000) {
-          await this.env.DB.batch([
-            stmt(this.env.DB, "UPDATE model_slice_jobs SET status='UNKNOWN',error_code='SLICE_RESULT_UNKNOWN',completed_at=?,updated_at=? WHERE id=? AND status='RUNNING'", now(), now(), c.id),
-            stmt(this.env.DB, "UPDATE gateway_commands SET status='EXPIRED',error='SLICE_RESULT_UNKNOWN' WHERE id=? AND store_id=? AND status='SENT'", c.id, this.storeId),
-            ...(job.output_key ? [stmt(this.env.DB, 'DELETE FROM files WHERE key=?', job.output_key)] : []),
-          ]);
-          if (job.output_key) await this.env.FILES.delete(job.output_key);
-        }
+        await expireStaleSliceJob(this.env, this.storeId, c);
         // Slicing can take up to ten minutes; never replay a sent local job.
         continue;
       }

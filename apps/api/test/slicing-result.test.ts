@@ -46,12 +46,12 @@ describe('local slice result verification', () => {
     expect(deleted).toEqual([outputKey]);
   });
 
-  it('ignores duplicate or cross-store result events after the job leaves RUNNING', async () => {
+  it.each(['DONE', 'UNKNOWN'])('ignores late or duplicate result events after a job reaches %s', async (status) => {
     const sha = await sha256Hex(validOutput.slice().buffer as ArrayBuffer);
     const { env, batched } = envFor(validOutput, sha);
     const original = env.DB.prepare;
     env.DB.prepare = (sql: string) => ({ bind(...args: unknown[]) { return { sql, args, async first() {
-      if (sql.includes('FROM model_slice_jobs j JOIN gateway_commands')) return { id: jobId, store_id: storeId, gateway_id: gatewayId, status: 'DONE', command_status: 'DONE', command_gateway_id: gatewayId, output_key: outputKey };
+      if (sql.includes('FROM model_slice_jobs j JOIN gateway_commands')) return { id: jobId, store_id: storeId, gateway_id: gatewayId, status, command_status: status === 'DONE' ? 'DONE' : 'EXPIRED', command_gateway_id: gatewayId, output_key: outputKey };
       return original(sql).bind(...args).first();
     } }; } });
     const result = await handleGatewayEvent(env, storeId, gatewayId, { id: 'event-2', type: 'model.slice_result', payload: { jobId, ok: true, outputKey, size: validOutput.byteLength, sha256: sha } });
