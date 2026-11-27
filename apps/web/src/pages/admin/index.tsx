@@ -958,6 +958,7 @@ export function Printers() {
         {detail.telemetry.hms.length > 0 && <div className="err">{detail.telemetry.hms.map((h: any) => h.text ?? h.code).join('；')}</div>}
         <div className="row">{!detail.maintenance && !detail.job && <button className="btn btn-w btn-sm" onClick={() => { act.mutate({ id: detail.id, a: 'maintenance' }); setDetail(null); }}><Icon n="wrench" />设为在修</button>}</div>
         <PrinterDiagnostics printerId={detail.id} />
+        <PrinterFileManager printerId={detail.id} />
       </Modal>}
       {confirm && <Modal label="确认" onClose={() => setConfirm(null)}><h2 style={{ fontSize: 22, fontWeight: 900 }}>{confirm.t}</h2><div className="row"><button className="btn btn-r" style={{ flex: 2 }} onClick={() => act.mutate({ id: confirm.p.id, a: confirm.a })}>确定</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => setConfirm(null)}>算了</button></div></Modal>}
       {token && <Modal label="网关令牌" onClose={() => setToken(null)}><h2 style={{ fontSize: 22, fontWeight: 900 }}>网关令牌（只显示这一次）</h2><code style={{ wordBreak: 'break-all', background: '#F8F6F2', padding: 12, borderRadius: 12 }}>{token}</code><p className="note">写到网关电脑的 /etc/taiyue-gateway/token，然后重启网关服务。</p><button className="btn btn-g" onClick={() => setToken(null)}>记下了</button></Modal>}
@@ -980,6 +981,47 @@ function PrinterDiagnostics({ printerId }: { printerId: string }) {
     {!query.data?.printer?.configured && <span className="note">需要先补齐序列号、局域网地址和访问码。</span>}
     {latest ? <><div className="grid2">{checks.map(([key, label]) => <div className="spread" key={key}><span>{label}</span><b>{latest[key] === 'PASS' ? '通过' : latest[key] === 'FAIL' ? '未通过' : '未检测'}</b></div>)}</div><span className="note">诊断状态：{latest.status}{latest.errorCode ? ` · ${latest.errorCode}` : ''}{latest.completedAt ? ` · ${timeAgo(latest.completedAt)}` : ''}</span></> : <span className="note">尚无诊断记录。检测会验证网络、证书身份、MQTT 遥测和 FTPS 只读连接，不会发送打印命令。</span>}
     {run.isError && <span className="err">{(run.error as Error).message}</span>}
+  </section>;
+}
+
+function PrinterFileManager({ printerId }: { printerId: string }) {
+  const qc = useQueryClient();
+  const [file, setFile] = useState<File | null>(null), [onsiteConfirmed, setOnsiteConfirmed] = useState(false);
+  const queryKey = ['printer-files', printerId];
+  const query = useQuery({ queryKey, queryFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/files`),
+    refetchInterval: (q) => q.state.data?.operations?.some((operation: any) => ['QUEUED', 'RUNNING'].includes(operation.status)) ? 1500 : false });
+  const refresh = () => qc.invalidateQueries({ queryKey });
+  const list = useMutation({ mutationFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/files/list`, { method: 'POST', body: {} }), onSuccess: refresh });
+  const upload = useMutation({ mutationFn: () => {
+    if (!file) throw new Error('请选择切片文件');
+    const form = new FormData(); form.set('file', file); form.set('onsiteConfirmed', onsiteConfirmed ? 'true' : 'false');
+    return api<any>(`/tech/devices/${encodeURIComponent(printerId)}/files/upload`, { method: 'POST', form, idempotencyKey: crypto.randomUUID() });
+  }, onSuccess: () => { setFile(null); setOnsiteConfirmed(false); refresh(); }, onError: refresh });
+  const active = query.data?.operations?.some((operation: any) => ['QUEUED', 'RUNNING', 'UNKNOWN'].includes(operation.status));
+  const latestList = query.data?.operations?.find((operation: any) => operation.kind === 'LIST' && operation.status === 'DONE');
+  const deviceFiles = latestList?.result?.files ?? [];
+  const error = list.error ?? upload.error;
+  return <section className="card col" style={{ padding: 16, gap: 10 }}>
+    <div className="spread"><b>设备文件</b><button className="btn btn-b btn-sm" disabled={list.isPending || !query.data?.canList || active} onClick={() => list.mutate()}>{list.isPending ? '正在读取…' : '读取设备文件'}</button></div>
+    <span className="note">FTPS：{query.data?.ftps?.result === 'PASS' ? '已通过' : query.data?.ftps?.result === 'FAIL' ? '未通过' : '未检测'} · {query.data?.ftps?.checkedAt ? timeAgo(query.data.ftps.checkedAt) : '无检测记录'}</span>
+    {!query.data?.canList && <span className="note">{query.data?.blockedReason ?? '需要网关在线、设备遥测正常，并在 5 分钟内通过 FTPS 只读连接诊断。'}</span>}
+    {active && <span className="note">有文件操作尚未完成或结果待核对，当前不会重复发送。</span>}
+    {deviceFiles.length > 0 ? <div className="col" style={{ gap: 6, maxHeight: 180, overflow: 'auto' }}>{deviceFiles.map((item: any, index: number) => <div className="spread" key={`${item.name}-${index}`}><span style={{ overflowWrap: 'anywhere' }}>{item.name}{item.type === 'directory' ? ' /' : ''}</span><span className="note">{item.size == null ? '' : `${(item.size / 1024 / 1024).toFixed(1)} MB`}</span></div>)}</div> : latestList ? <span className="note">设备文件列表为空。</span> : <span className="note">读取操作会连接设备 FTPS，仅列出文件，不会启动打印。</span>}
+    <div className="col" style={{ borderTop: '1px solid #E8E4DF', paddingTop: 12, gap: 9 }}>
+      <b>上传切片文件</b>
+      <span className="note">只接受不超过 24 MiB 的 P2S .gcode.3mf。服务端会检查切片信息和机型；上传需要设备空闲、近期 FTPS 检查通过，并由现场技术员确认。</span>
+      <input type="file" accept=".gcode.3mf,application/vnd.ms-package.3dmanufacturing-3dmodel+zip" className="input" style={{ height: 'auto', padding: 10 }} onChange={(event) => setFile(event.target.files?.[0] ?? null)} aria-label="选择 P2S 切片文件" />
+      {file && <span className="note">{file.name} · {(file.size / 1024 / 1024).toFixed(2)} MB</span>}
+      <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={onsiteConfirmed} onChange={(event) => setOnsiteConfirmed(event.target.checked)} /><span>我在打印机旁，已确认设备空闲，并授权本次上传。</span></label>
+      {error && <span className="err">{(error as Error).message}</span>}
+      {upload.data?.status && <span className="note">上传任务：{upload.data.status}{upload.data.fileName ? ` · ${upload.data.fileName}` : ''}</span>}
+      <button className="btn btn-g" disabled={!file || file.size > 24 * 1024 * 1024 || !onsiteConfirmed || !query.data?.canUpload || active || upload.isPending}
+        onClick={() => upload.mutate()}>{upload.isPending ? '正在校验并提交…' : '校验并上传到设备'}</button>
+      {query.data?.canList && !query.data?.canUpload && <span className="note">{query.data?.blockedReason ?? '设备当前不空闲，不能上传。'}</span>}
+    </div>
+    {query.data?.operations?.length > 0 && <div className="col" style={{ borderTop: '1px solid #E8E4DF', paddingTop: 10, gap: 5 }}><b>最近操作</b>
+      {query.data.operations.slice(0, 5).map((operation: any) => <span key={operation.id} className="note">{operation.kind === 'LIST' ? '读取列表' : '上传文件'} · {operation.status}{operation.fileName ? ` · ${operation.fileName}` : ''}{operation.errorCode ? ` · ${operation.errorCode}` : ''}</span>)}
+    </div>}
   </section>;
 }
 

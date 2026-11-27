@@ -21,6 +21,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 
 - Fetched latest refs and confirmed branch divergence: main ahead 251, legacy ahead 1, merge base `a5732fe5351f2706e80a380a54395129348e8e9b`.
 - Re-fetched origin on 2026-11-27: divergence remains 251/1; enumerated all 35 committed legacy-only paths and confirmed each has a matrix classification. Legacy worktree remains untouched.
+- Current continuation commit: file-management milestone is being implemented from main's existing FTPS Connector protocol; latest validated base before this milestone was `ac7fc6a90f874ce09d5b06ed886adcefeb2faf7e`.
 - Created isolated integration branch and initial audit documents.
 - Confirmed old independent TECH_OWNER source and new unified TECH source paths.
 - Read-only audit confirmed staging D1 migration-lineage and TECH role CHECK mismatch.
@@ -52,7 +53,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 ## In progress
 
 - Merge matrix covers all 35 committed legacy-only paths; remaining legacy console UI/API parity review is ongoing.
-- The focused parity audit confirms that unified `/tech/printers` uses the shared printer summary/basic controls; FTPS file operations, supervised trial and native device controls still have protocol handling without unified authenticated API/UI; see `DEVICE-INTEGRATION.md`.
+- Unified `/tech/printers` now exposes same-store TECH file listing and guarded upload UI/API. Migration 0044 adds active operation uniqueness; isolated E2E proves ADMIN denial, stale-telemetry denial, and onsite-confirmation denial before any device command. Successful FTPS remains NOT_TESTED. Supervised trial and native device controls still need unified authenticated API/UI; see `DEVICE-INTEGRATION.md`.
 - Package the test-only schema bridge into a reviewable target-specific migration bundle after exact backup rehearsal and ledger reconciliation.
 - Review the local account-conversion tool against a protected database copy once explicit owner/store approvals are available.
 - Direct service tests now cover 12-minute stale-job expiry semantics and late events after DONE/UNKNOWN. Extend the isolated integration fixture to trigger those Durable Object timeout/late-result paths; controlled slicer failure, FAILED/no-download, and successful retry already pass.

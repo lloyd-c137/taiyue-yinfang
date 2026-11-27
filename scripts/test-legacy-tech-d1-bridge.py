@@ -192,6 +192,7 @@ SELECT json_object(
   'diagnostic_log',(SELECT count(*) FROM app_logs WHERE id='log'),
   'slice_jobs_table',(SELECT count(*) FROM sqlite_master WHERE type='table' AND name='model_slice_jobs'),
   'slice_gateway_columns',(SELECT count(*) FROM pragma_table_info('gateways') WHERE name IN ('slicer_available','slice_profiles_json')),
+  'active_file_index',(SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_printer_file_operation_active'),
   'bridge_tables',(SELECT count(*) FROM sqlite_master WHERE type='table' AND name LIKE '_compat_%'),
   'migration_rows',(SELECT count(*) FROM d1_migrations)
 ) AS proof;
@@ -208,13 +209,27 @@ SELECT json_object(
             "wallet": "17:2:4", "ledger": "GRANT:17:fixture grant", "command_store": "main",
             "printer_gateway": "gateway:SERIAL-FIXTURE", "diagnostic_log": 1,
             "slice_jobs_table": 1, "slice_gateway_columns": 2,
-            "bridge_tables": 0, "migration_rows": 46,
+            "bridge_tables": 0, "migration_rows": 47, "active_file_index": 1,
         }
         assert proof == expected, f"temporary local D1 full-chain replay mismatch: expected {expected}, got {proof}"
-        print("PASS temporary Wrangler local D1 replayed guarded main 0012–0043 with locale and legacy business rows preserved, TECH CHECK and local slicing schema enabled, and zero FK errors")
+        print("PASS temporary Wrangler local D1 replayed guarded main 0012–0044 with locale and legacy business rows preserved, TECH CHECK, local slicing and guarded file-operation schema enabled, and zero FK errors")
+
+        operation_columns = "(id,printer_id,gateway_id,actor_id,kind,status,created_at,updated_at)"
+        wrangler("execute", "DB", "--command", f"INSERT INTO printer_file_operations {operation_columns} VALUES ('file-op-1','printer','gateway','synthetic-tech','LIST','QUEUED',datetime('now'),datetime('now'))")
+        duplicate = wrangler_raw("execute", "DB", "--command", f"INSERT INTO printer_file_operations {operation_columns} VALUES ('file-op-2','printer','gateway','synthetic-tech','UPLOAD','RUNNING',datetime('now'),datetime('now'))")
+        assert duplicate.returncode != 0, "migration 0044 allowed two unresolved operations for one printer"
+        wrangler("execute", "DB", "--command", "UPDATE printer_file_operations SET status='FAILED' WHERE id='file-op-1'")
+        wrangler("execute", "DB", "--command", f"INSERT INTO printer_file_operations {operation_columns} VALUES ('file-op-2','printer','gateway','synthetic-tech','UPLOAD','RUNNING',datetime('now'),datetime('now'))")
+        operation_proof = wrangler("execute", "DB", "--command", "SELECT json_object('unresolved',(SELECT COUNT(*) FROM printer_file_operations WHERE printer_id='printer' AND status IN ('QUEUED','RUNNING','UNKNOWN')),'terminal',(SELECT COUNT(*) FROM printer_file_operations WHERE printer_id='printer' AND status='FAILED')) AS proof", "--json")
+        operation_json_start = operation_proof.find("[\n")
+        assert operation_json_start >= 0, f"Wrangler did not return file-operation index proof: {operation_proof[-1000:]}"
+        operation_result = json.loads(operation_proof[operation_json_start:])
+        operation_counts = json.loads(operation_result[0]["results"][0]["proof"])
+        assert operation_counts == {"unresolved": 1, "terminal": 1}, f"active operation constraint proof mismatch: {operation_counts}"
+        print("PASS migration 0044 allows one unresolved file operation, rejects a duplicate, and permits a new operation after FAILED")
 
         # Exercise failed-file atomicity and retry behavior in the disposable D1.
-        recovery_migration = migrations / "0044_recovery_probe.sql"
+        recovery_migration = migrations / "0045_recovery_probe.sql"
         recovery_migration.write_text(
             "CREATE TABLE _recovery_probe(id TEXT PRIMARY KEY);\n"
             "INSERT INTO _missing_recovery_table(id) VALUES ('fail');\n", encoding="utf-8")
@@ -223,14 +238,14 @@ SELECT json_object(
         output = wrangler("execute", "DB", "--command", """
 SELECT json_object(
   'table',(SELECT count(*) FROM sqlite_master WHERE type='table' AND name='_recovery_probe'),
-  'ledger',(SELECT count(*) FROM d1_migrations WHERE name='0044_recovery_probe.sql'),
+  'ledger',(SELECT count(*) FROM d1_migrations WHERE name='0045_recovery_probe.sql'),
   'migration_rows',(SELECT count(*) FROM d1_migrations)
 ) AS proof;
 """, "--json")
         json_start = output.find("[\n")
         assert json_start >= 0, f"Wrangler did not return JSON after failed migration: {output[-1200:]}"
         failed_proof = json.loads(json.loads(output[json_start:])[0]["results"][0]["proof"])
-        assert failed_proof == {"table": 0, "ledger": 0, "migration_rows": 46}, f"failed migration left partial DDL/ledger state: {failed_proof}"
+        assert failed_proof == {"table": 0, "ledger": 0, "migration_rows": 47}, f"failed migration left partial DDL/ledger state: {failed_proof}"
 
         recovery_migration.write_text(
             "CREATE TABLE _recovery_probe(id TEXT PRIMARY KEY);\n"
@@ -239,13 +254,13 @@ SELECT json_object(
         output = wrangler("execute", "DB", "--command", """
 SELECT json_object(
   'row',(SELECT count(*) FROM _recovery_probe WHERE id='recovered'),
-  'ledger',(SELECT count(*) FROM d1_migrations WHERE name='0044_recovery_probe.sql'),
+  'ledger',(SELECT count(*) FROM d1_migrations WHERE name='0045_recovery_probe.sql'),
   'migration_rows',(SELECT count(*) FROM d1_migrations)
 ) AS proof;
 """, "--json")
         json_start = output.find("[\n")
         recovered_proof = json.loads(json.loads(output[json_start:])[0]["results"][0]["proof"])
-        assert recovered_proof == {"row": 1, "ledger": 1, "migration_rows": 47}, f"migration retry did not commit exactly once: {recovered_proof}"
+        assert recovered_proof == {"row": 1, "ledger": 1, "migration_rows": 48}, f"migration retry did not commit exactly once: {recovered_proof}"
         print("PASS temporary Wrangler local D1 rolls back a failed migration file and resumes successfully with one ledger record")
         print("LIMITATION these temporary-fixture checks do not reconcile the exact remote ledger or prove production backup restoration/cutover")
 

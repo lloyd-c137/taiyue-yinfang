@@ -3,7 +3,7 @@
 //  2) 门店网关长连接（指令下发、事件回传）
 //  3) 打印机启动串行化（PrinterLock 职责：同一门店的启动请求排队执行）
 import { DurableObject } from 'cloudflare:workers';
-import { Env, one, all, stmt, now, id, auditStmt, ApiError, conflict, writeDiagnosticLog } from '../lib/core';
+import { Env, one, all, stmt, now, id, auditStmt, ApiError, conflict, isGuardFailure, writeDiagnosticLog } from '../lib/core';
 import { handleGatewayEvent, helloPayload, signCommand, claimPrepare, enqueueStmt, pendingGatewayCommands, commandGatewayTarget } from '../services/gateway';
 import { loadTask, transition } from '../services/tasks';
 import { startChecks, PrinterRow, gatewayOnline } from '../services/dispatch';
@@ -70,7 +70,9 @@ export class StoreHub extends DurableObject<Env> {
         case '/kick': { await this.serial(() => this.pump()); return Response.json({ ok: true }); }
         case '/start': {
           const b = await req.json<{ taskId: string; printerId: string; actorId: string }>();
-          const r = await this.serial(() => this.start(b.taskId, b.printerId, b.actorId));
+          let r;
+          try { r = await this.serial(() => this.start(b.taskId, b.printerId, b.actorId)); }
+          catch (error) { if (isGuardFailure(error)) throw conflict('设备状态刚刚变化，请刷新后再试', 'STALE'); throw error; }
           return Response.json(r);
         }
         case '/status': return Response.json({ gateways: this.ctx.getWebSockets('gw').length, browsers: this.ctx.getWebSockets().length });
@@ -182,6 +184,8 @@ export class StoreHub extends DurableObject<Env> {
     if (t.cancel_requested_at) throw conflict('学生申请了取消，请先处理');
     const p = await one<PrinterRow>(db, 'SELECT * FROM printers WHERE id=? AND store_id=?', printerId, t.store_id);
     if (!p) throw conflict('找不到这台打印机');
+    const activeFileOperation = await one(db, "SELECT id FROM printer_file_operations WHERE printer_id=? AND status IN ('QUEUED','RUNNING','UNKNOWN')", printerId);
+    if (activeFileOperation) throw conflict('打印机正在处理文件操作或等待核对结果，请完成处理后再开始打印', 'P2S_FILE_OPERATION_ACTIVE');
     const online = !!this.gatewaySocket() && (await gatewayOnline(db, t.store_id));
     const { checks, slots } = await startChecks(this.env, t, p, online);
     const failed = checks.filter((c) => !c.ok);
@@ -193,7 +197,7 @@ export class StoreHub extends DurableObject<Env> {
     await transition(db, t, 'start', { type: 'USER', id: actorId }, {
       set: { printer_id: p.id }, note: `在 ${p.name} 开始打印（已确认平台清空）`,
       extra: [
-        stmt(db, "UPDATE printers SET status='RESERVED', current_task_id=?, bed_clear_confirmed_at=?, bed_clear_confirmed_by=?, updated_at=? WHERE id=? AND status='IDLE' AND current_task_id IS NULL AND needs_bed_clear=0 AND maintenance=0", t.id, now(), actorId, now(), p.id),
+        stmt(db, "UPDATE printers SET status='RESERVED', current_task_id=?, bed_clear_confirmed_at=?, bed_clear_confirmed_by=?, updated_at=? WHERE id=? AND status='IDLE' AND current_task_id IS NULL AND needs_bed_clear=0 AND maintenance=0 AND NOT EXISTS (SELECT 1 FROM printer_file_operations WHERE printer_id=? AND status IN ('QUEUED','RUNNING','UNKNOWN'))", t.id, now(), actorId, now(), p.id, p.id),
         stmt(db, 'INSERT INTO guard_fail (x) SELECT 0 WHERE changes() = 0'),
         enqueueStmt(db, 'printer.start', payload, { storeId: this.storeId, taskId: t.id, printerId: p.id, dedupe: `start:${t.id}:${t.revision + 1}` }),
         auditStmt(db, actorId, 'dispatch.start', 'print_task', t.id, { printerId: p.id, bedClearConfirmed: true }),

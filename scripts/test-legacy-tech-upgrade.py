@@ -309,7 +309,7 @@ def main() -> None:
     print("PASS synthetic users, balances/ledger, model/order, sessions, legacy TECH_OWNER/session, Gateway/printer, and diagnostics survive main 0012-0015")
     print("CONFIRMED BLOCKER main 0015 drops preferred_locale values during users rebuild")
     print("CONFIRMED BLOCKER main 0016 duplicates legacy printers.gateway_id")
-    print("PASS guarded isolated replay skips only audited duplicate device schema, restores locale, and applies main 0016-0043")
+    print("PASS guarded isolated replay skips only audited duplicate device schema, restores locale, and applies main 0016-0044")
     print("PASS shared table columns and main indexes match a fresh database upgraded through all main migrations")
     print("PASS guarded replay preserves balances, ledger, model/order, Gateway command ownership, legacy favorites, and auth separation")
     print("PASS no legacy TECH_OWNER was silently promoted in the FK-disabled schema-comparison simulation")

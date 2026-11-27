@@ -4,8 +4,8 @@ Status as of 2026-11-27.
 
 | Check | Result | Evidence / limit |
 |---|---|---|
-| Integration branch typecheck | PASS | Latest `pnpm typecheck` passed after migration 0043 and signed slicing API/UI changes. |
-| Integration branch web build | PASS | Latest `pnpm build` completed; Vite emitted the current SPA bundle. |
+| Integration branch typecheck | PASS | `pnpm typecheck` passed after migration 0044 and TECH printer file-management routes/UI. |
+| Integration branch web build | PASS | `pnpm build` completed after the printer file-management UI change; Vite emitted the current SPA bundle. |
 | Remote health | PASS | Read-only `/api/v1/health` returned `env=staging`. |
 | Remote schema/ledger read | PASS | Rechecked staging read-only with explicit account selection; ledger has the twelve legacy entries, role CHECK excludes TECH, Wrangler reports `changed_db=false` and `rows_written=0`. |
 | Main Worker cutover | NOT_TESTED / ROLLED_BACK | Brief attempted deployment was rolled back to version `f78cdce8-d133-4f8c-9428-e948b962baa5` after schema incompatibility. |
@@ -19,6 +19,10 @@ Status as of 2026-11-27.
 | Obsolete password-reset prompt | PASS (source, browser, build, i18n) | With local Vite, Wrangler Worker, and temporary local D1 running, Playwright loaded the unified login page, showed the remaining role guidance, found no reset prompt, and observed `/api/v1/auth/me` return 200. `pnpm i18n:check`, `pnpm typecheck`, and `pnpm build` pass. The first frontend-only check returned 500 because API was absent; it was repeated successfully with the local API running. |
 | P2S hardware | NOT_TESTED | No real device commands were run. |
 | Read-only printer diagnostics | PASS (isolated synthetic flow) | TECH-only route queues an audited/idempotent probe for a same-store printer and its assigned live Gateway. The isolated Connector test uses an unallowlisted documentation IP, returns `P2S_NOT_CONFIGURED` without network access, verifies ADMIN gets 403, and verifies idempotent replay. Physical diagnostic success remains NOT_TESTED. |
+| TECH printer file API guards | PASS (isolated failure paths) | ADMIN receives 403; a synthetic printer without fresh telemetry cannot list files; upload without onsite confirmation is rejected before parsing, R2 staging, or Gateway dispatch. No real printer command was sent. |
+| Migration 0044 active file-operation constraint | PASS (isolated Wrangler D1) | Guarded full-chain replay through 0044 created the partial unique index and preserved synthetic legacy business rows with zero FK errors. A targeted Wrangler D1 check confirmed one unresolved operation is allowed, a duplicate is rejected, and a later operation is accepted after FAILED. The migration intentionally fails if a target already has multiple QUEUED/RUNNING/UNKNOWN operations per printer; inspect and reconcile before any later authorized apply. |
+| FTPS list/upload success | NOT_TESTED | Success requires fresh device telemetry and a passing FTPS probe. No physical P2S file operation was attempted. |
+| Printer file manager browser layout | PASS (local synthetic TECH) | Playwright rendered the modal at desktop and 390×844, scrolled to the upload controls, and found no console errors/warnings. Evidence: `output/playwright/tech-printer-files-desktop.png`, `output/playwright/tech-printer-files-mobile.png`. |
 
 ## Integration branch checks
 
@@ -35,8 +39,8 @@ Status as of 2026-11-27.
 | Legacy schema reconstruction | PASS | `pnpm test:legacy-tech-upgrade` replays 12 pinned old migration fixtures into in-memory SQLite with synthetic rows. |
 | Populated legacy main 0012 without adaptation | FAIL (expected blocker reproduced) | With FK enforcement on, a synthetic legacy order referencing `models` causes `FOREIGN KEY constraint failed` during the `models` table rebuild/commit. |
 | Ordinary legacy to main replay | FAIL (expected and contained) | Main 0016 conflicts on duplicate `printers.gateway_id`; main 0015 drops the existing `preferred_locale` value. |
-| Guarded SQLite schema comparison | PASS (limited) | A test-only allowlist skips equivalent duplicate DDL, preserves locale, applies main 0016–0043, and compares schema with a fresh main database. Connection-level FK enforcement is disabled for this simulation; it does not resolve populated 0012 and is not D1 migration evidence. |
-| Guarded Wrangler local D1 replay | PASS (isolated) | `scripts/test-legacy-tech-d1-bridge.py` replays guarded main 0012–0043 against pinned legacy lineage and populated synthetic business/device rows; locale and favorites are preserved, ADMIN/TEACHER sessions remain active while main revokes the STUDENT session, slicing schema is present, `pragma_foreign_key_check` is empty, and the D1 migration table has 46 entries. |
+| Guarded SQLite schema comparison | PASS (limited) | A test-only allowlist skips equivalent duplicate DDL, preserves locale, applies main 0016–0044, and compares schema with a fresh main database. Connection-level FK enforcement is disabled for this simulation; it does not resolve populated 0012 and is not D1 migration evidence. |
+| Guarded Wrangler local D1 replay | PASS (isolated) | `scripts/test-legacy-tech-d1-bridge.py` replays guarded main 0012–0044 against pinned legacy lineage and populated synthetic business/device rows; locale and favorites are preserved, ADMIN/TEACHER sessions remain active while main revokes the STUDENT session, slicing and active file-operation schemas are present, `pragma_foreign_key_check` is empty, and the D1 migration table has 47 entries. |
 | Staging schema/ledger fingerprint | PASS (read-only) | 61 app schema SQL definitions exactly match the pinned legacy fixture; 12 legacy ledger names match; Wrangler reports zero rows written. Fingerprint `5697f64243a141fa77e19fa25decf2d9e5ce57026df2492e82b6d2dfc2b4eeb1`. |
 | Bridge bundle generator | PASS | `scripts/prepare-legacy-tech-bridge.py` emits a manifest and 44 migration files only after exact schema/ledger validation; local test rejects both altered schema and altered ledger without creating output. |
 | Local D1 failure/retry | PASS (isolated) | Intentionally failing migration left no table or ledger row; corrected retry committed once and advanced the ledger from 46 to 47. This tests migration-file atomicity on temporary Wrangler local D1, not interruption by process loss or production recovery. |
