@@ -205,13 +205,13 @@ SELECT json_object(
             "promoted_tech_users": 0,
             "wallet": "17:2:4", "ledger": "GRANT:17:fixture grant", "command_store": "main",
             "printer_gateway": "gateway:SERIAL-FIXTURE", "diagnostic_log": 1,
-            "bridge_tables": 0, "migration_rows": 44,
+            "bridge_tables": 0, "migration_rows": 45,
         }
         assert proof == expected, f"temporary local D1 full-chain replay mismatch: expected {expected}, got {proof}"
-        print("PASS temporary Wrangler local D1 replayed guarded main 0012–0041 with locale and legacy business rows preserved, TECH CHECK enabled, and zero FK errors")
+        print("PASS temporary Wrangler local D1 replayed guarded main 0012–0042 with locale and legacy business rows preserved, TECH CHECK enabled, and zero FK errors")
 
         # Exercise failed-file atomicity and retry behavior in the disposable D1.
-        recovery_migration = migrations / "0042_recovery_probe.sql"
+        recovery_migration = migrations / "0043_recovery_probe.sql"
         recovery_migration.write_text(
             "CREATE TABLE _recovery_probe(id TEXT PRIMARY KEY);\n"
             "INSERT INTO _missing_recovery_table(id) VALUES ('fail');\n", encoding="utf-8")
@@ -220,14 +220,14 @@ SELECT json_object(
         output = wrangler("execute", "DB", "--command", """
 SELECT json_object(
   'table',(SELECT count(*) FROM sqlite_master WHERE type='table' AND name='_recovery_probe'),
-  'ledger',(SELECT count(*) FROM d1_migrations WHERE name='0042_recovery_probe.sql'),
+  'ledger',(SELECT count(*) FROM d1_migrations WHERE name='0043_recovery_probe.sql'),
   'migration_rows',(SELECT count(*) FROM d1_migrations)
 ) AS proof;
 """, "--json")
         json_start = output.find("[\n")
         assert json_start >= 0, f"Wrangler did not return JSON after failed migration: {output[-1200:]}"
         failed_proof = json.loads(json.loads(output[json_start:])[0]["results"][0]["proof"])
-        assert failed_proof == {"table": 0, "ledger": 0, "migration_rows": 44}, f"failed migration left partial DDL/ledger state: {failed_proof}"
+        assert failed_proof == {"table": 0, "ledger": 0, "migration_rows": 45}, f"failed migration left partial DDL/ledger state: {failed_proof}"
 
         recovery_migration.write_text(
             "CREATE TABLE _recovery_probe(id TEXT PRIMARY KEY);\n"
@@ -236,13 +236,13 @@ SELECT json_object(
         output = wrangler("execute", "DB", "--command", """
 SELECT json_object(
   'row',(SELECT count(*) FROM _recovery_probe WHERE id='recovered'),
-  'ledger',(SELECT count(*) FROM d1_migrations WHERE name='0042_recovery_probe.sql'),
+  'ledger',(SELECT count(*) FROM d1_migrations WHERE name='0043_recovery_probe.sql'),
   'migration_rows',(SELECT count(*) FROM d1_migrations)
 ) AS proof;
 """, "--json")
         json_start = output.find("[\n")
         recovered_proof = json.loads(json.loads(output[json_start:])[0]["results"][0]["proof"])
-        assert recovered_proof == {"row": 1, "ledger": 1, "migration_rows": 45}, f"migration retry did not commit exactly once: {recovered_proof}"
+        assert recovered_proof == {"row": 1, "ledger": 1, "migration_rows": 46}, f"migration retry did not commit exactly once: {recovered_proof}"
         print("PASS temporary Wrangler local D1 rolls back a failed migration file and resumes successfully with one ledger record")
         print("LIMITATION these temporary-fixture checks do not reconcile the exact remote ledger or prove production backup restoration/cutover")
 

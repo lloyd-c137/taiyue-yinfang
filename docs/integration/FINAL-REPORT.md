@@ -9,8 +9,9 @@ Status: PARTIAL; consolidation goal is not complete.
 | Safe device capability integration | PARTIAL | Bounded 3MF printer-identity fallback ported; 75 API tests pass, including legacy password hash verification. |
 | Local slicing | BLOCKED | No safe authenticated request/command path for public console to local Connector. |
 | Legacy D1 compatibility | PARTIAL | The raw main `0012` fails with populated model references, but a guarded full-chain replay passes against temporary Wrangler local D1 with representative legacy rows and zero FK errors. The test-generated wrapper/allowlist are not a versioned target-specific bridge; exact-target ledger and recovery work remain. |
-| Legacy TECH account conversion | NOT_TESTED | No implicit promotion; store/owner mapping and reset interface are unresolved. |
-| Main automated checks | PASS | `pnpm test`, `pnpm typecheck`, `pnpm build`, `pnpm i18n:check`, V1.2/onboarding/credit migration tests, and Node Connector tests pass. |
+| Legacy TECH account conversion | IMPLEMENTED; PASS on synthetic local SQLite; real conversion NOT_TESTED | Added explicit store/approver mapping migration and read-only-by-default local tool. It preserves main login collisions, carries only the password verifier, forces a password change, transfers no sessions, preserves legacy rows, and records immutable provenance. No real owner/store approvals or real account conversion occurred. |
+| Integration-only account mapping migration `0042` | PASS in isolated current-main and legacy bridge tests | Local Wrangler D1 replay covers the complete 0012–0042 chain; migration remains unapplied remotely. |
+| Main automated checks | PASS | `pnpm test`, `pnpm typecheck`, `pnpm build`, `pnpm i18n:check`, V1.2/onboarding/credit migration tests, Node Connector tests, account-migration tests, and local Worker password-compatibility test pass. |
 | Gateway Python suite | PASS | 38 tests passed in the isolated Python 3.11 uv environment; see `TEST-REPORT.md`. |
 | Browser login / TECH route | PARTIAL | Playwright completed unified TECH login on a synthetic local D1 and loaded the main admin workspace plus `/tech/printers`; other role and cross-store browser flows remain untested. |
 | Real P2S device | NOT_TESTED | No device command issued. |

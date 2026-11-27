@@ -29,9 +29,10 @@ Audit date: 2026-11-27. Latest fetch completed before comparison.
 - Repeated the read-only audit on 2026-11-27 using Wrangler against the explicitly selected `lloyd` account: D1 still reports exactly the twelve legacy migration names, and `users.role` still excludes `TECH`. Wrangler metadata reported `changed_db=false` and `rows_written=0`. Staging `printers.gateway_id`, `gateways.connector_id`, `preferred_locale`, and `student_favorites` are present.
 - Exported only staging `sqlite_master` definitions and migration names, then compared them against all twelve pinned legacy migrations. All 61 application table/index/trigger SQL definitions matched exactly; the three additional SQL objects were D1 system objects (`_cf_KV`, `d1_migrations`, `sqlite_sequence`). The schema fingerprint is `5697f64243a141fa77e19fa25decf2d9e5ce57026df2492e82b6d2dfc2b4eeb1`; no row data was exported. The review-only bundle generated from those exports is at `/tmp/taiyue-staging-bridge-review-2` outside Git.
 - The attempted main Worker deployment was rolled back; no main migrations were applied. Treat the previous legacy `tech_owners` account write as historical, not as unified-account migration.
+- Since this read-only snapshot, the integration branch added migration `0042_legacy_tech_account_mappings.sql` and a local-only synthetic-tested account converter. Neither has been applied to staging or production; the observed remote schema and ledger remain the baseline above.
 
 ## Validation already observed
 
 - Main source typecheck and web build passed in an isolated temporary worktree with a temporary PBKDF2 iteration cap adjustment. This is not a full compatibility or runtime pass.
 - Read-only D1 schema and migration-ledger inspection passed.
-- Full migration, account-conversion, browser, and device tests remain NOT_TESTED.
+- At this read-only baseline capture, full migration, account-conversion, browser, and device tests remained NOT_TESTED. Subsequent isolated account-tool and local D1 tests are recorded in `TEST-REPORT.md`; real account conversion and production migration remain NOT_TESTED.

@@ -12,7 +12,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 - Local slicing adapter/evidence commit: `724b0cc`.
 - Populated-data FK blocker reproduction and report correction: commit `b68c5e6`.
 - Draft PR: [#15](https://github.com/lloyd-c137/taiyue-yinfang/pull/15), open against `main`.
-- PR #15 refreshed with slicing evidence; remains Draft and merge state was CLEAN after pushing `a891295`.
+- PR #15 refreshed with slicing evidence; remains Draft. Branch commits are being extended with guarded account-migration support.
 - Worktree: `/private/tmp/taiyue-integration`.
 - Original dirty worktree, `taiyue-v2` artifact worktree, and model-hub worktree preserved.
 
@@ -26,9 +26,9 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 - Previous temporary Worker update was rolled back; current health is staging and no new unified TECH user was created.
 - Added bounded project-settings printer identity fallback in main 3MF parser and regression coverage; API suite (75 tests) and API typecheck pass.
 - Added `scripts/prepare-legacy-tech-bridge.py`, which requires an exact schema fingerprint and 12-entry legacy ledger before generating a review-only bundle and manifest; it refuses schema/ledger drift and never connects to D1.
-- Added `scripts/test-legacy-tech-upgrade.py` and `scripts/test-legacy-tech-d1-bridge.py` under `pnpm test:legacy-tech-upgrade`. The first reconstructs pinned legacy migrations, confirms the unmodified main `0012` FK failure, and performs an explicitly FK-disabled schema comparison. The second exports only local D1 schema/ledger, uses the bridge generator, applies its guarded full main 0012–0041 chain, and preserves synthetic order/event/issue/favorite, wallet/ledger, TECH_OWNER/session, Gateway/printer, command/log rows, TECH role CHECK, 44 ledger rows, and zero-FK-error invariants. It also verifies schema/ledger drift rejection and failed-file rollback/retry behavior.
+- Added `scripts/test-legacy-tech-upgrade.py` and `scripts/test-legacy-tech-d1-bridge.py` under `pnpm test:legacy-tech-upgrade`. The first reconstructs pinned legacy migrations, confirms the unmodified main `0012` FK failure, and performs an explicitly FK-disabled schema comparison. The second exports only local D1 schema/ledger, uses the bridge generator, applies its guarded full main 0012–0042 chain, and preserves synthetic order/event/issue/favorite, wallet/ledger, TECH_OWNER/session, Gateway/printer, command/log rows, TECH role CHECK, 45 ledger rows, and zero-FK-error invariants. It also verifies schema/ledger drift rejection and failed-file rollback/retry behavior.
 - Repeated read-only staging audit with explicitly selected Cloudflare account; all 61 app schema SQL objects match the pinned legacy fixture exactly, the ledger has the twelve expected names, and Wrangler reports `changed_db=false`, `rows_written=0`. Fingerprint: `5697f64243a141fa77e19fa25decf2d9e5ce57026df2492e82b6d2dfc2b4eeb1`.
-- Confirmed the pinned legacy and main password derivation use the same PBKDF2-SHA256/Base64 fields; added a synthetic verifier regression. Account conversion still requires explicit owner/store authorization and must force a password change on first unified login.
+- Confirmed the pinned legacy and main password derivation use the same PBKDF2-SHA256/Base64 fields; added a synthetic verifier regression. Added migration `0042_legacy_tech_account_mappings.sql` and local-only `scripts/migrate-legacy-tech-accounts.py`: dry-run by default; apply requires explicit same-store ADMIN/TECH approval; main-login collisions preserve the main account; migrated users must change password; legacy sessions are not copied; legacy rows remain. `pnpm test:legacy-tech-account-migration` covers synthetic active, disabled and collision cases. No real account has been converted; no owner-to-store approval mapping was supplied.
 - Full `pnpm test`, `pnpm typecheck`, `pnpm build`, `pnpm i18n:check`, `pnpm test:v1-upgrade`, onboarding/credit migration tests, Connector Node tests, and Gateway Python tests (38) pass. The extended `pnpm test:legacy-tech-upgrade` also passes SQLite schema comparison, generated-bundle preflight, populated Wrangler local D1 full-chain replay, and failed-migration retry.
 - Playwright verified the real local unified login with a synthetic TECH fixture, redirect into the main administrator workspace, and direct loading of the unified `/tech/printers` view with local settings/printer/order APIs returning 200. Temporary D1 and browser artifacts were removed. Teacher/admin role flows, cross-store browser denial, and device commands remain unverified.
 - Re-audited the TECH role contract: `roleCanAccess` deliberately grants TECH every ADMIN-protected route while denying teacher-only and TECH-only routes to other roles. `scripts/test-v2-course-flow.sh` passed its isolated end-to-end suite, including TECH creating ADMIN/TEACHER/STUDENT users, same-store admin operations, cross-store profile denial, TECH order access, and ordinary ADMIN denial on TECH-only orders. Removed stale phone-authenticator setup text from the main TECH account page; the active auth migration has removed that flow.
@@ -37,19 +37,20 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 
 ## In progress
 
-- Complete per-feature merge matrix and P2S capability map.
-- Design a replay-safe compatibility bridge and account conversion after the fixture identifies all conflicts.
+- Merge matrix covers all 35 committed legacy-only paths; capability-by-capability UI/API and signed slice-job integration remain in progress.
+- Package the test-only schema bridge into a reviewable target-specific migration bundle after exact backup rehearsal and ledger reconciliation.
+- Review the local account-conversion tool against a protected database copy once explicit owner/store approvals are available.
 - Design and implement a signed TECH/store-scoped slicing job lifecycle with exact source/output object authorization; the standalone slicer is not yet wired to API job orchestration.
 
 ## Not done
 
-- No production bridge migration, account conversion, authenticated browser flow, remote local-slicer job orchestration, or real-device test. Local synthetic slicing passed software validation, but does not establish physical print quality.
-- No remote D1 write or Worker switch in this task. Draft PR is open; production-target schema fingerprinting, migration-ledger reconciliation, and interruption recovery remain incomplete even though the guarded local D1 full-chain fixture passes. Authenticated browser role coverage, account conversion, and signed remote slicing orchestration remain incomplete.
+- No production bridge migration, real account conversion, authenticated browser role/cross-store flow, remote local-slicer job orchestration, or real-device test. The local account converter and migration are synthetic-tested; production account writes remain unauthorized. Local synthetic slicing passed software validation, but does not establish physical print quality.
+- No remote D1 write or Worker switch in this task. Draft PR is open; production-target schema fingerprinting, migration-ledger reconciliation, and interruption recovery remain incomplete even though the guarded local D1 full-chain fixture passes. Authenticated browser role coverage, real account conversion, and signed remote slicing orchestration remain incomplete.
 
 ## Next actions
 
 1. Review the generated bundle against the exact staging schema snapshot and migration lineage; restore a protected D1 backup into an isolated rehearsal database.
 2. Verify the bridge's complete ledger map, recovery after failed application, and Worker compatibility on that restored target.
-3. Finish account conversion policy and capability matrix, then complete authenticated browser/scope checks.
+3. Obtain explicit owner/store approval mappings, then rehearse the local account converter against a protected database copy and complete authenticated browser/scope checks.
 4. Integrate local slicing through signed, store-scoped job transport and add browser/API authorization coverage.
 5. Update Draft PR #15 and the deployment runbook; stop before online data migration or production cutover.
