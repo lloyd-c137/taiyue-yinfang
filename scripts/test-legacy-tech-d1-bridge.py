@@ -9,10 +9,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import selectors
+import signal
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -262,6 +266,91 @@ SELECT json_object(
         recovered_proof = json.loads(json.loads(output[json_start:])[0]["results"][0]["proof"])
         assert recovered_proof == {"row": 1, "ledger": 1, "migration_rows": 48}, f"migration retry did not commit exactly once: {recovered_proof}"
         print("PASS temporary Wrangler local D1 rolls back a failed migration file and resumes successfully with one ledger record")
+
+        # Kill the complete Wrangler/workerd process group during an intentionally
+        # long migration. This is a disposable local D1, not a production probe.
+        interruption_migration = migrations / "0046_interruption_probe.sql"
+        interruption_migration.write_text(
+            "CREATE TABLE _interruption_probe(id INTEGER PRIMARY KEY, value TEXT);\n"
+            "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<12000000) "
+            "INSERT INTO _interruption_probe(id,value) SELECT x, printf('row-%08d',x) FROM n;\n"
+            "CREATE INDEX _interruption_probe_value ON _interruption_probe(value);\n",
+            encoding="utf-8",
+        )
+        command = [
+            "pnpm", "--filter", "@taiyue/api", "exec", "wrangler", "d1",
+            "migrations", "apply", "DB", "--local", "--persist-to", str(persist),
+            "--config", str(config),
+        ]
+        interrupted = subprocess.Popen(
+            command, cwd=ROOT, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, start_new_session=True, bufsize=1,
+        )
+        assert interrupted.stdout is not None
+        selector = selectors.DefaultSelector()
+        selector.register(interrupted.stdout, selectors.EVENT_READ)
+        interrupt_log: list[str] = []
+        execution_started = False
+        deadline = time.monotonic() + 45
+        try:
+            while time.monotonic() < deadline:
+                if not selector.select(timeout=0.2):
+                    if interrupted.poll() is not None:
+                        break
+                    continue
+                line = interrupted.stdout.readline()
+                if not line:
+                    break
+                if len(interrupt_log) < 24:
+                    interrupt_log.append(line.rstrip())
+                if "Executing on local database DB" in line:
+                    execution_started = True
+                    time.sleep(0.25)
+                    if interrupted.poll() is None:
+                        os.killpg(interrupted.pid, signal.SIGKILL)
+                    break
+        finally:
+            selector.close()
+        if interrupted.poll() is None:
+            os.killpg(interrupted.pid, signal.SIGKILL)
+        interrupted.wait(timeout=15)
+        assert execution_started, f"did not observe migration execution before timeout: {interrupt_log}"
+        assert interrupted.returncode != 0, "process group was not interrupted during migration execution"
+
+        interrupted_state = wrangler("execute", "DB", "--command", """
+SELECT json_object(
+  'table',(SELECT count(*) FROM sqlite_master WHERE type='table' AND name='_interruption_probe'),
+  'ledger',(SELECT count(*) FROM d1_migrations WHERE name='0046_interruption_probe.sql'),
+  'migration_rows',(SELECT count(*) FROM d1_migrations)
+) AS proof;
+""", "--json")
+        json_start = interrupted_state.find("[\n")
+        assert json_start >= 0, f"Wrangler did not return JSON after process termination: {interrupted_state[-1200:]}"
+        interrupted_proof = json.loads(json.loads(interrupted_state[json_start:])[0]["results"][0]["proof"])
+        assert interrupted_proof == {"table": 0, "ledger": 0, "migration_rows": 48}, (
+            f"interrupted local D1 migration left partial state: {interrupted_proof}"
+        )
+
+        interruption_migration.write_text(
+            "CREATE TABLE _interruption_probe(id INTEGER PRIMARY KEY, value TEXT);\n"
+            "INSERT INTO _interruption_probe(id,value) VALUES (1,'recovered');\n",
+            encoding="utf-8",
+        )
+        wrangler("migrations", "apply", "DB")
+        retry_state = wrangler("execute", "DB", "--command", """
+SELECT json_object(
+  'row',(SELECT count(*) FROM _interruption_probe WHERE id=1 AND value='recovered'),
+  'ledger',(SELECT count(*) FROM d1_migrations WHERE name='0046_interruption_probe.sql'),
+  'migration_rows',(SELECT count(*) FROM d1_migrations)
+) AS proof;
+""", "--json")
+        json_start = retry_state.find("[\n")
+        assert json_start >= 0, f"Wrangler did not return JSON after interruption retry: {retry_state[-1200:]}"
+        retry_proof = json.loads(json.loads(retry_state[json_start:])[0]["results"][0]["proof"])
+        assert retry_proof == {"row": 1, "ledger": 1, "migration_rows": 49}, (
+            f"interrupted migration retry did not commit exactly once: {retry_proof}"
+        )
+        print("PASS whole Wrangler/workerd process-group interruption leaves no partial DDL, rows, or ledger entry; corrected retry commits exactly once")
         print("LIMITATION these temporary-fixture checks do not reconcile the exact remote ledger or prove production backup restoration/cutover")
 
 
