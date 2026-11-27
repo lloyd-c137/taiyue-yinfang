@@ -138,6 +138,28 @@ try {
   const filesUrl = `${apiBase}/tech/devices/${encodeURIComponent(printer.id)}/files`;
   const adminFilesAccess = await fetch(filesUrl, { headers: { cookie: `${cookieName}=${adminCookie}` } });
   assert.equal(adminFilesAccess.status, 403, 'ADMIN must not access the TECH-only device file API');
+  const nativeUrl = `${apiBase}/tech/devices/${encodeURIComponent(printer.id)}/native-operations`;
+  const adminNativeAccess = await fetch(nativeUrl, { headers: { cookie: `${cookieName}=${adminCookie}` } });
+  assert.equal(adminNativeAccess.status, 403, 'ADMIN must not access the TECH-only native operation API');
+  const emptyNative = (await request('GET', nativeUrl, { cookie: techCookie })).data;
+  assert.equal(emptyNative.operations.length, 0);
+  const trialPreflight = (await request('POST', `${apiBase}/tech/devices/${encodeURIComponent(printer.id)}/trial-preflight`, { cookie: techCookie, json: { fileName: 'missing.gcode.3mf', plateId: 1 } })).data;
+  assert.equal(trialPreflight.ready, false, 'trial preflight must fail closed for a synthetic printer with no verified file or fresh telemetry');
+  assert.ok(trialPreflight.checks.some((item) => item.id === 'telemetry' && item.ok === false));
+  assert.ok(trialPreflight.checks.some((item) => item.id === 'file' && item.ok === false));
+  const refusedTrial = await fetch(`${apiBase}/tech/devices/${encodeURIComponent(printer.id)}/trial-start`, {
+    method: 'POST', headers: { cookie: `${cookieName}=${techCookie}`, 'x-requested-with': 'taiyue', 'content-type': 'application/json', 'idempotency-key': randomUUID() },
+    body: JSON.stringify({ fileName: 'missing.gcode.3mf', plateId: 1, onsiteConfirmed: false, bedCleared: false, testFileConfirmed: false, reason: '' }),
+  });
+  assert.equal(refusedTrial.status, 422, 'trial start must require onsite confirmations before any gateway command');
+  assert.equal((await refusedTrial.json()).code, 'TRIAL_CONFIRMATION_REQUIRED');
+  const refusedControl = await fetch(`${apiBase}/tech/devices/${encodeURIComponent(printer.id)}/native-operations/not-a-trial/control`, {
+    method: 'POST', headers: { cookie: `${cookieName}=${techCookie}`, 'x-requested-with': 'taiyue', 'content-type': 'application/json', 'idempotency-key': randomUUID() },
+    body: JSON.stringify({ action: 'stop', onsiteConfirmed: false, reason: '' }),
+  });
+  assert.equal(refusedControl.status, 422, 'native control must require onsite authorization before a command');
+  assert.equal((await refusedControl.json()).code, 'NATIVE_CONTROL_CONFIRMATION_REQUIRED');
+  console.log('PASS TECH-only native operation scope and onsite confirmation gates; no native command dispatched');
   const filesStatus = (await request('GET', filesUrl, { cookie: techCookie })).data;
   assert.equal(filesStatus.canList, false, 'file listing must be disabled without fresh telemetry and a passed FTPS probe');
   assert.match(filesStatus.blockedReason, /遥测/);

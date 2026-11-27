@@ -3,7 +3,7 @@ import { Env, Actor, one, all, stmt, id, now, notFound, conflict, unprocessable,
 import { requireAuth, requireRole } from '../lib/auth';
 import { kick, invalidate } from '../lib/hub';
 import { sha256Hex } from '../lib/crypto';
-import { inspectSliced3MF } from '../lib/p2s-3mf';
+import { inspectSliced3MF, resolveAmsMapping } from '../lib/p2s-3mf';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 export const techDevices = new Hono<H>();
@@ -13,6 +13,8 @@ const ONLINE_MS = 30_000;
 const TEST_TTL_MS = 90_000;
 const FTPS_FRESH_MS = 5 * 60_000;
 const MAX_UPLOAD_BYTES = 24 * 1024 * 1024;
+const TRIAL_MAX_SECONDS = 10 * 60;
+const TRIAL_MAX_GRAMS = 10;
 
 techDevices.get('/:id/diagnostics', async (c) => {
   const actor = c.get('actor'), db = c.env.DB, printerId = c.req.param('id');
@@ -187,6 +189,162 @@ techDevices.post('/:id/files/upload', async (c) => {
   return c.json({ id: operationId, status: 'QUEUED', fileName, size: bytes.byteLength, sha256, expiresAt }, 202);
 });
 
+techDevices.get('/:id/native-operations', async (c) => {
+  const actor = c.get('actor'), printerId = c.req.param('id');
+  const printer = await one<any>(c.env.DB, 'SELECT id,activation_level FROM printers WHERE id=? AND store_id=?', printerId, actor.storeId);
+  if (!printer) throw notFound('找不到这台打印机');
+  const operations = await all<any>(c.env.DB, `SELECT id,kind,status,file_name AS fileName,plate_id AS plateId,error_code AS errorCode,
+      created_at AS createdAt,acked_at AS ackedAt,telemetry_confirmed_at AS telemetryConfirmedAt,completed_at AS completedAt
+    FROM printer_native_operations WHERE printer_id=? ORDER BY created_at DESC LIMIT 30`, printerId);
+  return c.json({ activationLevel: printer.activation_level, operations });
+});
+
+techDevices.post('/:id/trial-preflight', async (c) => {
+  const actor = c.get('actor'), printerId = c.req.param('id');
+  const body = await c.req.json<any>().catch(() => ({}));
+  const fileName = typeof body.fileName === 'string' ? body.fileName : '';
+  const plateId = Number(body.plateId);
+  const report = await trialPreflight(c, printerId, actor.storeId, fileName, plateId);
+  return c.json({ ready: report.ready, checks: report.checks, fileName, plateId, amsMapping: report.ready ? report.internal.amsMapping : null });
+});
+
+techDevices.post('/:id/trial-start', async (c) => {
+  const actor = c.get('actor'), db = c.env.DB, printerId = c.req.param('id');
+  const body = await c.req.json<any>().catch(() => ({}));
+  if (body.onsiteConfirmed !== true || body.bedCleared !== true || body.testFileConfirmed !== true) {
+    throw unprocessable('开始试印前必须确认人在设备旁、打印床已清理，并核对试印文件', 'TRIAL_CONFIRMATION_REQUIRED');
+  }
+  const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 160) : '';
+  if (!reason) throw unprocessable('请填写本次监督试印的目的', 'TRIAL_REASON_REQUIRED');
+  const dedupe = c.req.header('idempotency-key');
+  if (!dedupe || !/^[A-Za-z0-9._:-]{8,80}$/.test(dedupe)) throw bad('请求缺少有效的幂等标识', 'IDEMPOTENCY_KEY_REQUIRED');
+  const fileName = typeof body.fileName === 'string' ? body.fileName : '';
+  const plateId = Number(body.plateId);
+  const prior = await one<any>(db, `SELECT n.id,n.status,n.payload_json AS payloadJson FROM printer_native_operations n
+    JOIN printers p ON p.id=n.printer_id WHERE n.dedupe_key=? AND n.printer_id=? AND p.store_id=?`, `trial:${printerId}:${dedupe}`, printerId, actor.storeId);
+  if (prior) {
+    let previous: any = null; try { previous = JSON.parse(prior.payloadJson ?? 'null'); } catch { /* invalid historic payload fails closed */ }
+    if (previous?.fileName !== fileName || previous?.plateId !== plateId || previous?.trialReason !== reason) throw conflict('同一个试印标识不能用于不同的文件、Plate 或目的', 'IDEMPOTENCY_CONFLICT');
+    return c.json({ id: prior.id, status: prior.status, replay: true }, prior.status === 'QUEUED' ? 202 : 200);
+  }
+  const preflight = await trialPreflight(c, printerId, actor.storeId, fileName, plateId);
+  if (!preflight.ready) throw conflict('试印预检未通过，请先处理所有阻塞项', 'TRIAL_PREFLIGHT_FAILED', { checks: preflight.checks });
+  const { printer, gateway, plate, amsMapping, file } = preflight.internal;
+  const timestamp = now(), operationId = id();
+  const useAms = amsMapping.some((slot: number) => slot >= 0 && slot !== 254);
+  const payload = { operationId, printerId, fileName, plateId, gcodePath: plate.gcodePath, bedType: 'auto', amsMapping, useAms, trialReason: reason };
+  const devicePayload = { operationId, printerId, fileName, plateId, gcodePath: plate.gcodePath, bedType: 'auto', amsMapping, useAms };
+  const freshSince = new Date(Date.now() - ONLINE_MS).toISOString(), freshUntil = new Date(Date.now() + 5_000).toISOString();
+  try {
+    const inserted = await db.batch([
+      stmt(db, `INSERT INTO printer_native_operations (id,printer_id,gateway_id,actor_id,dedupe_key,kind,status,file_name,plate_id,ams_mapping_json,payload_json,created_at,updated_at)
+        SELECT ?,p.id,?,?,?,'TRIAL_START','QUEUED',?,?,?,?,?,? FROM printers p JOIN gateways g ON g.id=p.gateway_id AND g.store_id=p.store_id AND g.revoked_at IS NULL
+          WHERE p.id=? AND p.store_id=? AND p.status='IDLE'
+          AND p.current_task_id IS NULL AND p.maintenance=0 AND p.needs_bed_clear=0
+          AND p.driver='LAN' AND p.model='Bambu Lab P2S' AND p.connection_status='CONNECTED'
+          AND p.activation_level IN ('CONNECTED','PRINT_READY') AND p.last_telemetry_at>=? AND p.last_telemetry_at<=?
+          AND g.last_seen_at>=? AND g.last_seen_at<=?
+          AND NOT EXISTS (SELECT 1 FROM printer_file_operations f WHERE f.printer_id=p.id AND f.status IN ('QUEUED','RUNNING','UNKNOWN'))
+          AND NOT EXISTS (SELECT 1 FROM printer_native_operations n WHERE n.printer_id=p.id AND n.status IN ('QUEUED','SENT','ACKED','PRINTING','PAUSED','UNKNOWN'))
+          AND NOT EXISTS (SELECT 1 FROM print_tasks t WHERE t.printer_id=p.id AND t.status IN ('PREPARING','READY','STARTING','PRINTING','PAUSED'))`,
+        operationId, gateway.id, actor.id, `trial:${printerId}:${dedupe}`, fileName, plateId, JSON.stringify(amsMapping), JSON.stringify(payload), timestamp, timestamp,
+        printerId, actor.storeId, freshSince, freshUntil, freshSince, freshUntil),
+      stmt(db, `INSERT INTO gateway_commands (id,store_id,gateway_id,printer_id,type,dedupe_key,payload_json,created_at)
+        SELECT ?,?,?,?,'printer.native.start',?,?,? WHERE EXISTS (SELECT 1 FROM printer_native_operations WHERE id=?)`,
+        operationId, actor.storeId, gateway.id, printerId, `trial:${printerId}:${dedupe}`, JSON.stringify(devicePayload), timestamp, operationId),
+      stmt(db, `INSERT INTO audit_logs (id,actor_id,action,entity_type,entity_id,detail_json,ip,created_at)
+        SELECT ?,?,'printer.trial.start.requested','printer',?,?,?,NULL,? WHERE EXISTS (SELECT 1 FROM printer_native_operations WHERE id=?)`,
+        id(), actor.id, printerId, JSON.stringify({ operationId, fileName, plateId, reason, onsiteConfirmed: true, bedCleared: true, testFileConfirmed: true }), timestamp, operationId),
+    ]);
+    if (Number(inserted[0]?.meta?.changes ?? 0) !== 1) throw conflict('设备状态已变化或另一个设备操作正在处理', 'TRIAL_DEVICE_STATE_CHANGED');
+  } catch (error) {
+    if (/UNIQUE|constraint/i.test(String((error as any)?.message ?? error))) throw conflict('设备已有未完成操作，或试印请求标识已经使用', 'P2S_NATIVE_OPERATION_ACTIVE');
+    throw error;
+  }
+  kick(c.env, actor.storeId, (promise) => c.executionCtx.waitUntil(promise));
+  invalidate(c.env, actor.storeId, { roles: ['ADMIN'], keys: [`printer:${printerId}`, 'printers'] }, (promise) => c.executionCtx.waitUntil(promise));
+  return c.json({ id: operationId, status: 'QUEUED', fileName, plateId, replay: false }, 202);
+});
+
+techDevices.post('/:id/native-operations/:operationId/control', async (c) => {
+  const actor = c.get('actor'), db = c.env.DB, printerId = c.req.param('id'), operationId = c.req.param('operationId');
+  const body = await c.req.json<any>().catch(() => ({}));
+  const action = body.action;
+  if (!['pause', 'resume', 'stop'].includes(action) || body.onsiteConfirmed !== true) throw unprocessable('只允许在设备旁确认后暂停、继续或停止监督试印', 'NATIVE_CONTROL_CONFIRMATION_REQUIRED');
+  const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 160) : '';
+  if (!reason) throw unprocessable('请填写本次设备操作原因', 'NATIVE_CONTROL_REASON_REQUIRED');
+  const dedupe = c.req.header('idempotency-key');
+  if (!dedupe || !/^[A-Za-z0-9._:-]{8,80}$/.test(dedupe)) throw bad('请求缺少有效的幂等标识', 'IDEMPOTENCY_KEY_REQUIRED');
+  const kind = action.toUpperCase();
+  const prior = await one<any>(db, `SELECT n.id,n.status,n.kind FROM printer_native_operations n JOIN printers p ON p.id=n.printer_id
+    WHERE n.dedupe_key=? AND n.printer_id=? AND p.store_id=?`, `native:${printerId}:${dedupe}`, printerId, actor.storeId);
+  if (prior) {
+    if (prior.kind !== kind) throw conflict('同一个设备操作标识不能用于其他操作', 'IDEMPOTENCY_CONFLICT');
+    return c.json({ id: prior.id, status: prior.status, replay: true }, prior.status === 'QUEUED' ? 202 : 200);
+  }
+  const trial = await one<any>(db, `SELECT n.*,p.store_id AS storeId,p.status AS printerStatus,p.maintenance,p.needs_bed_clear,p.current_task_id AS currentTaskId,
+      p.last_telemetry_at AS lastTelemetryAt,p.telemetry_json AS telemetryJson,p.gateway_id AS printerGatewayId,g.last_seen_at AS gatewayLastSeen,g.revoked_at AS gatewayRevoked
+    FROM printer_native_operations n JOIN printers p ON p.id=n.printer_id AND p.store_id=?
+    JOIN gateways g ON g.id=p.gateway_id AND g.store_id=p.store_id WHERE n.id=? AND n.printer_id=? AND n.kind='TRIAL_START'`, actor.storeId, operationId, printerId);
+  if (!trial) throw notFound('找不到这次试印');
+  if (!['PRINTING','PAUSED'].includes(trial.status) || (action === 'pause' && trial.status !== 'PRINTING') || (action === 'resume' && trial.status !== 'PAUSED')) throw conflict('试印当前状态不允许执行此操作', 'TRIAL_STATE_MISMATCH');
+  if (!isRecent(trial.lastTelemetryAt) || !isRecent(trial.gatewayLastSeen) || trial.gatewayRevoked || trial.maintenance || trial.needs_bed_clear || trial.currentTaskId) throw conflict('设备连接或安全状态不满足操作条件', 'P2S_NATIVE_NOT_READY');
+  const repeat = await one(db, `SELECT id FROM printer_native_operations WHERE printer_id=? AND kind=?
+    AND status IN ('QUEUED','SENT','ACKED','COMPLETED','UNKNOWN') AND (status='UNKNOWN' OR created_at>=?)`,
+    printerId, kind, new Date(Date.now() - 2 * 60_000).toISOString());
+  if (repeat) throw conflict(action === 'stop' ? '停止指令正在处理或等待设备遥测确认，请勿重复发送' : '设备控制结果仍在确认中，请等待新的设备遥测后再操作',
+    action === 'stop' ? 'P2S_STOP_ALREADY_REQUESTED' : 'P2S_CONTROL_ALREADY_REQUESTED');
+  const timestamp = now(), commandId = id();
+  const freshSince = new Date(Date.now() - ONLINE_MS).toISOString(), freshUntil = new Date(Date.now() + 5_000).toISOString();
+  const payload = { operationId: commandId, printerId };
+  try {
+    const inserted = await db.batch([
+      stmt(db, `INSERT INTO printer_native_operations (id,printer_id,gateway_id,actor_id,dedupe_key,kind,status,payload_json,created_at,updated_at)
+        SELECT ?,p.id,p.gateway_id,?,? ,?,'QUEUED',?,?,? FROM printers p JOIN gateways g ON g.id=p.gateway_id AND g.store_id=p.store_id AND g.revoked_at IS NULL
+        WHERE p.id=? AND p.store_id=? AND p.status IN ('PRINTING','PAUSED') AND p.maintenance=0 AND p.needs_bed_clear=0 AND p.current_task_id IS NULL
+          AND p.last_telemetry_at>=? AND p.last_telemetry_at<=? AND g.last_seen_at>=? AND g.last_seen_at<=?
+          AND EXISTS (SELECT 1 FROM printer_native_operations t WHERE t.id=? AND t.printer_id=p.id AND t.kind='TRIAL_START' AND t.status IN ('PRINTING','PAUSED'))
+          AND NOT EXISTS (SELECT 1 FROM printer_native_operations n WHERE n.printer_id=p.id AND n.kind<>'TRIAL_START' AND n.status IN ('QUEUED','SENT','ACKED','UNKNOWN'))`,
+        commandId, actor.id, `native:${printerId}:${dedupe}`, kind, JSON.stringify(payload), timestamp, timestamp, printerId, actor.storeId,
+        freshSince, freshUntil, freshSince, freshUntil, operationId),
+      stmt(db, `INSERT INTO gateway_commands (id,store_id,gateway_id,printer_id,type,dedupe_key,payload_json,created_at)
+        SELECT ?,p.store_id,p.gateway_id,p.id,?,?,?,? FROM printers p WHERE p.id=? AND p.store_id=? AND EXISTS (SELECT 1 FROM printer_native_operations WHERE id=?)`,
+        commandId, `printer.native.${action}`, `native:${printerId}:${dedupe}`, JSON.stringify(payload), timestamp, printerId, actor.storeId, commandId),
+      stmt(db, `INSERT INTO audit_logs (id,actor_id,action,entity_type,entity_id,detail_json,ip,created_at)
+        SELECT ?,?,?,'printer',?,?,NULL,? WHERE EXISTS (SELECT 1 FROM printer_native_operations WHERE id=?)`,
+        id(), actor.id, `printer.trial.${action}.requested`, printerId, JSON.stringify({ trialOperationId: operationId, operationId: commandId, reason, onsiteConfirmed: true }), timestamp, commandId),
+    ]);
+    if (Number(inserted[0]?.meta?.changes ?? 0) !== 1) throw conflict('设备状态已变化，未发送控制指令', 'P2S_NATIVE_STATE_CHANGED');
+  } catch (error) {
+    if (/UNIQUE|constraint/i.test(String((error as any)?.message ?? error))) throw conflict('设备操作已在处理，请等待状态更新', 'P2S_NATIVE_OPERATION_ACTIVE');
+    throw error;
+  }
+  kick(c.env, actor.storeId, (promise) => c.executionCtx.waitUntil(promise));
+  invalidate(c.env, actor.storeId, { roles: ['ADMIN'], keys: [`printer:${printerId}`] }, (promise) => c.executionCtx.waitUntil(promise));
+  return c.json({ id: commandId, status: 'QUEUED', action }, 202);
+});
+
+techDevices.post('/:id/trial-acceptance', async (c) => {
+  const actor = c.get('actor'), db = c.env.DB, printerId = c.req.param('id');
+  const body = await c.req.json<any>().catch(() => ({}));
+  if (body.onsiteConfirmed !== true || body.qualityAccepted !== true || body.bedCleared !== true) throw unprocessable('请在现场确认试印成品质量和打印床已清理', 'TRIAL_ACCEPTANCE_CONFIRMATION_REQUIRED');
+  const reason = typeof body.notes === 'string' ? body.notes.trim().slice(0, 300) : '';
+  if (!reason) throw unprocessable('请填写现场验收记录', 'TRIAL_ACCEPTANCE_NOTES_REQUIRED');
+  const operationId = typeof body.operationId === 'string' ? body.operationId : '';
+  const printer = await one<any>(db, 'SELECT id,activation_level,connection_status FROM printers WHERE id=? AND store_id=?', printerId, actor.storeId);
+  if (!printer) throw notFound('找不到这台打印机');
+  if (printer.connection_status !== 'CONNECTED' || !['CONNECTED','PRINT_READY'].includes(printer.activation_level)) throw conflict('请先完成并通过设备连接诊断', 'P2S_CONNECTION_NOT_VERIFIED');
+  const trial = await one<any>(db, `SELECT id,status,telemetry_confirmed_at FROM printer_native_operations WHERE id=? AND printer_id=? AND kind='TRIAL_START'`, operationId, printerId);
+  if (!trial || trial.status !== 'COMPLETED' || !trial.telemetry_confirmed_at) throw conflict('只有收到设备遥测确认完成的监督试印才能验收', 'TRIAL_NOT_COMPLETED');
+  const timestamp = now();
+  await db.batch([
+    stmt(db, "UPDATE printers SET activation_level='PRINT_READY',updated_at=? WHERE id=? AND store_id=? AND activation_level='CONNECTED'", timestamp, printerId, actor.storeId),
+    auditStmt(db, actor.id, 'printer.trial.accepted', 'printer', printerId, { operationId, notes: reason, qualityAccepted: true, bedCleared: true }),
+  ]);
+  invalidate(c.env, actor.storeId, { roles: ['ADMIN'], keys: [`printer:${printerId}`, 'printers', 'dispatch'] }, (promise) => c.executionCtx.waitUntil(promise));
+  return c.json({ activationLevel: 'PRINT_READY', operationId });
+});
+
 function isRecent(value: unknown) {
   const timestamp = typeof value === 'string' ? Date.parse(value) : NaN;
   return Number.isFinite(timestamp) && Date.now() - timestamp >= -5_000 && Date.now() - timestamp <= ONLINE_MS;
@@ -204,6 +362,69 @@ async function requireFileReady(c: any, printerId: string, storeId: string) {
     WHERE printer_id=? ORDER BY started_at DESC LIMIT 1`, printerId);
   if (test?.ftps !== 'PASS' || !isWithin(test?.completedAt, FTPS_FRESH_MS)) throw conflict('请先运行连接诊断，并确认最近 5 分钟内的 FTPS 检查通过', 'P2S_FTPS_NOT_VERIFIED');
   return { printer, gateway: { id: printer.gatewayId } };
+}
+
+async function trialPreflight(c: any, printerId: string, storeId: string, fileName: string, plateId: number) {
+  const db = c.env.DB;
+  const printer = await one<any>(db, `SELECT p.id,p.store_id AS storeId,p.model,p.driver,p.status,p.maintenance,p.needs_bed_clear AS needsBedClear,
+      p.current_task_id AS currentTaskId,p.activation_level AS activationLevel,p.connection_status AS connectionStatus,
+      p.last_telemetry_at AS lastTelemetryAt,p.telemetry_json AS telemetryJson,p.gateway_id AS gatewayId,
+      g.last_seen_at AS gatewayLastSeen,g.revoked_at AS gatewayRevoked
+    FROM printers p LEFT JOIN gateways g ON g.id=p.gateway_id AND g.store_id=p.store_id WHERE p.id=? AND p.store_id=?`, printerId, storeId);
+  if (!printer) throw notFound('找不到这台打印机');
+  const checks: { id: string; ok: boolean; detail: string }[] = [];
+  const check = (id: string, ok: boolean, detail: string) => checks.push({ id, ok, detail });
+  const gateway = !!printer.gatewayId && !printer.gatewayRevoked && isRecent(printer.gatewayLastSeen);
+  let telemetry: any = {};
+  try { telemetry = JSON.parse(printer.telemetryJson ?? '{}'); } catch { telemetry = {}; }
+  const telemetryFresh = isRecent(printer.lastTelemetryAt);
+  const deviceState = String(telemetry.gcodeState ?? '').toUpperCase();
+  const hms = Array.isArray(telemetry.hms) ? telemetry.hms : [];
+  const noDeviceError = !telemetry.errorCode && !hms.some((item: any) => ['fatal','serious'].includes(item?.severity));
+  const idle = ['IDLE','FINISH'].includes(deviceState) && printer.status === 'IDLE' && !printer.currentTaskId && !printer.maintenance && !printer.needsBedClear;
+  check('model', printer.driver === 'LAN' && printer.model === 'Bambu Lab P2S', '只支持登记为局域网直连的 Bambu Lab P2S。');
+  check('connection', printer.connectionStatus === 'CONNECTED' && ['CONNECTED','PRINT_READY'].includes(printer.activationLevel) && gateway,
+    '需要通过连接诊断，并且所属网关在线。');
+  check('telemetry', telemetryFresh && idle && noDeviceError, '需要 30 秒内的空闲遥测，无严重设备错误，且设备没有维护、清床或打印任务。');
+  const [upload, list, activeNative, activeFile, activePrint] = await Promise.all([
+    one<any>(db, `SELECT id,file_name AS fileName,expected_size AS size,expected_sha256 AS sha256,metadata_json AS metadataJson
+      FROM printer_file_operations WHERE printer_id=? AND kind='UPLOAD' AND status='DONE' AND file_name=? ORDER BY completed_at DESC LIMIT 1`, printerId, fileName),
+    one<any>(db, `SELECT result_json AS resultJson,completed_at AS completedAt FROM printer_file_operations
+      WHERE printer_id=? AND kind='LIST' AND status='DONE' ORDER BY completed_at DESC LIMIT 1`, printerId),
+    one(db, "SELECT id FROM printer_native_operations WHERE printer_id=? AND status IN ('QUEUED','SENT','ACKED','PRINTING','PAUSED','UNKNOWN')", printerId),
+    one(db, "SELECT id FROM printer_file_operations WHERE printer_id=? AND status IN ('QUEUED','RUNNING','UNKNOWN')", printerId),
+    one(db, "SELECT id FROM print_tasks WHERE printer_id=? AND status IN ('PREPARING','READY','STARTING','PRINTING','PAUSED') LIMIT 1", printerId),
+  ]);
+  let metadata: any = null; try { metadata = JSON.parse(upload?.metadataJson ?? 'null'); } catch { metadata = null; }
+  let listing: any = null; try { listing = JSON.parse(list?.resultJson ?? 'null'); } catch { listing = null; }
+  const ftpsRecent = list?.completedAt && isWithin(list.completedAt, FTPS_FRESH_MS);
+  const remoteFile = ftpsRecent && listing?.files?.some((item: any) => item?.type === 'file' && item.name === fileName);
+  check('file', !!upload && upload.size > 0 && upload.size <= MAX_UPLOAD_BYTES && /^[a-f0-9]{64}$/i.test(upload.sha256 ?? '') &&
+    metadata?.kind === 'SLICED' && metadata?.printerModelId === 'Bambu Lab P2S', '文件必须是已校验、已上传且保存了 P2S 切片元数据的文件。');
+  check('ftps', !!remoteFile, '最近 5 分钟内的 FTPS 设备文件列表必须能找到该文件。');
+  check('exclusive', !activeNative && !activeFile && !activePrint, '设备不能有其他打印、设备或文件操作。');
+  const plate = Array.isArray(metadata?.plates) ? metadata.plates.find((item: any) => item?.id === plateId) : null;
+  const objects = Array.isArray(plate?.objects) ? plate.objects.filter((item: any) => item && item.skipped !== true) : [];
+  const filaments = Array.isArray(plate?.filaments) ? plate.filaments : [];
+  const usedFilaments = filaments.filter((item: any) => item?.used === true);
+  const expectedFilaments = Number(metadata?.projectFilamentCount);
+  const filamentIds = new Set(filaments.map((item: any) => item?.id));
+  const filamentCoverage = Number.isSafeInteger(expectedFilaments) && expectedFilaments > 0 && expectedFilaments <= 32 && filamentIds.size === expectedFilaments &&
+    Array.from({ length: expectedFilaments }, (_, index) => filamentIds.has(index)).every(Boolean);
+  const weightKnown = usedFilaments.length > 0 && usedFilaments.every((item: any) => Number.isFinite(item.usedGrams) && item.usedGrams > 0);
+  const usedGrams = usedFilaments.reduce((sum: number, item: any) => sum + (Number.isFinite(item.usedGrams) ? item.usedGrams : 0), 0);
+  const nozzle = Number(telemetry.nozzleDiameter);
+  const nozzleCompatible = Array.isArray(metadata?.nozzleDiameters) && Number.isFinite(nozzle) && metadata.nozzleDiameters.some((value: any) => Math.abs(Number(value) - nozzle) < 0.001);
+  const timeOk = Number.isFinite(plate?.estimatedSeconds) && plate.estimatedSeconds > 0 && plate.estimatedSeconds <= TRIAL_MAX_SECONDS;
+  const weightOk = weightKnown && usedGrams <= TRIAL_MAX_GRAMS;
+  const geometryOk = !!plate && Number.isSafeInteger(plate.id) && plate.id >= 1 && objects.length === 1 && Array.isArray(plate.warnings) && plate.warnings.length === 0 && nozzleCompatible && timeOk && weightOk && filamentCoverage &&
+    typeof plate.gcodePath === 'string' && /^Metadata\/plate_\d+\.gcode$/i.test(plate.gcodePath) &&
+    (!plate.bedType || typeof plate.bedType === 'string');
+  check('profile', geometryOk, '选定 Plate 必须有明确的 P2S 喷嘴配置、无解析警告、恰好一个对象，且预计打印不超过 10 分钟、耗材不超过 10 克。');
+  const mappingResult = plate && metadata ? resolveAmsMapping(metadata, plateId, telemetry.ams?.trays ?? [], telemetry.ams?.externalSpool ?? null) : { ok: false, mapping: [], issues: ['PLATE_NOT_FOUND'] };
+  check('filament', mappingResult.ok, mappingResult.ok ? '耗材与颜色已唯一匹配到当前装载的料盘。' : `耗材映射不明确：${mappingResult.issues.join('、')}`);
+  const ready = checks.every((item) => item.ok);
+  return { ready, checks, internal: { printer, gateway: { id: printer.gatewayId }, plate, file: upload, amsMapping: mappingResult.mapping } };
 }
 
 function canList(printer: any, activeFile: boolean) {
@@ -259,6 +480,8 @@ async function readBoundedMultipart(request: Request, maxBytes: number) {
 function safeSlicedMetadata(value: Extract<Awaited<ReturnType<typeof inspectSliced3MF>>, { kind: 'SLICED' }>) {
   return { kind: 'SLICED', printerModelId: value.printerModelId, projectFilamentCount: value.projectFilamentCount,
     nozzleDiameters: value.nozzleDiameters, plates: value.plates.map((plate) => ({ id: plate.id, name: plate.name,
+      gcodePath: plate.gcodePath, bedType: plate.bedType, warnings: plate.warnings.slice(0, 20),
+      objects: plate.objects.slice(0, 200).map((item) => ({ identifyId: item.identifyId, name: item.name.slice(0, 120), skipped: item.skipped })),
       estimatedSeconds: plate.estimatedSeconds, filaments: plate.filaments.map((filament) => ({ id: filament.id, type: filament.type,
         color: filament.color, usedGrams: filament.usedGrams, used: filament.used })) })) };
 }
@@ -270,8 +493,15 @@ function safeOperationResult(value: string | null) {
       if (!item || typeof item.name !== 'string' || !['file', 'directory'].includes(item.type)) return [];
       const metadata = item.printMetadata;
       const safeMetadata = metadata?.kind === 'SLICED' && metadata?.printerModelId === 'Bambu Lab P2S'
-        ? { kind: 'SLICED', printerModelId: metadata.printerModelId, plates: Array.isArray(metadata.plates) ? metadata.plates.slice(0, 200).map((plate: any) => ({
+        ? { kind: 'SLICED', printerModelId: metadata.printerModelId, nozzleDiameters: Array.isArray(metadata.nozzleDiameters) ? metadata.nozzleDiameters.slice(0, 16) : [],
+          projectFilamentCount: Number.isSafeInteger(metadata.projectFilamentCount) ? metadata.projectFilamentCount : null,
+          plates: Array.isArray(metadata.plates) ? metadata.plates.slice(0, 200).map((plate: any) => ({
           id: Number.isSafeInteger(plate.id) ? plate.id : null, name: typeof plate.name === 'string' ? plate.name.slice(0, 120) : null,
+          gcodePath: typeof plate.gcodePath === 'string' && /^Metadata\/plate_\d+\.gcode$/i.test(plate.gcodePath) ? plate.gcodePath : null,
+          bedType: typeof plate.bedType === 'string' ? plate.bedType.slice(0, 80) : null,
+          warnings: Array.isArray(plate.warnings) ? plate.warnings.filter((v: any) => typeof v === 'string').slice(0, 20) : [],
+          objects: Array.isArray(plate.objects) ? plate.objects.slice(0, 200).map((item: any) => ({ identifyId: Number.isSafeInteger(item?.identifyId) ? item.identifyId : null,
+            name: typeof item?.name === 'string' ? item.name.slice(0, 120) : '', skipped: item?.skipped === true })) : [],
           estimatedSeconds: Number.isSafeInteger(plate.estimatedSeconds) ? plate.estimatedSeconds : null,
           filaments: Array.isArray(plate.filaments) ? plate.filaments.slice(0, 32).map((filament: any) => ({ id: Number.isSafeInteger(filament.id) ? filament.id : null,
             type: typeof filament.type === 'string' ? filament.type.slice(0, 40) : null, color: typeof filament.color === 'string' ? filament.color.slice(0, 32) : null,

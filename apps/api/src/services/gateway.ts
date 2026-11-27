@@ -170,7 +170,7 @@ export async function handleGatewayEvent(env: Env, storeId: string, gatewayId: s
         stmt(db, `UPDATE printer_connection_tests SET status=?, network_result=?,tls_result=?,identity_result=?,mqtt_auth_result=?,subscribe_result=?,telemetry_result=?,ftps_result=?,error_code=?,sanitized_details=?,completed_at=?
           WHERE id=? AND status IN ('QUEUED','RUNNING')`, probePass ? 'PASS' : 'FAIL', safe.network, safe.tls, safe.identity, safe.mqttAuth, safe.subscribe, safe.telemetry, safe.ftps,
           typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : null, detail, now(), test.id),
-        stmt(db, `UPDATE printers SET connection_status=?, activation_level=CASE WHEN ?='PASS' THEN activation_level ELSE 'UNVERIFIED' END,
+        stmt(db, `UPDATE printers SET connection_status=?, activation_level=CASE WHEN ?='PASS' THEN CASE WHEN activation_level='PRINT_READY' THEN activation_level ELSE 'CONNECTED' END ELSE 'UNVERIFIED' END,
           last_connection_test_at=?, last_connection_error=?, certificate_fingerprint=?, firmware_version=? WHERE id=? AND gateway_id=?`,
           requiredPass ? 'CONNECTED' : 'FAILED', requiredPass ? 'PASS' : 'FAIL', now(), typeof p.error === 'string' && /^P2S_[A-Z_]+$/.test(p.error) ? p.error : null,
           typeof p.fingerprint === 'string' && /^[A-F0-9:]{64,95}$/i.test(p.fingerprint) ? p.fingerprint : null,

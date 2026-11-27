@@ -1019,10 +1019,60 @@ function PrinterFileManager({ printerId }: { printerId: string }) {
         onClick={() => upload.mutate()}>{upload.isPending ? '正在校验并提交…' : '校验并上传到设备'}</button>
       {query.data?.canList && !query.data?.canUpload && <span className="note">{query.data?.blockedReason ?? '设备当前不空闲，不能上传。'}</span>}
     </div>
+    <PrinterTrialPanel printerId={printerId} files={deviceFiles} />
     {query.data?.operations?.length > 0 && <div className="col" style={{ borderTop: '1px solid #E8E4DF', paddingTop: 10, gap: 5 }}><b>最近操作</b>
       {query.data.operations.slice(0, 5).map((operation: any) => <span key={operation.id} className="note">{operation.kind === 'LIST' ? '读取列表' : '上传文件'} · {operation.status}{operation.fileName ? ` · ${operation.fileName}` : ''}{operation.errorCode ? ` · ${operation.errorCode}` : ''}</span>)}
     </div>}
   </section>;
+}
+
+function PrinterTrialPanel({ printerId, files }: { printerId: string; files: any[] }) {
+  const qc = useQueryClient();
+  const [fileName, setFileName] = useState(''), [plateId, setPlateId] = useState(''), [reason, setReason] = useState('');
+  const [onsite, setOnsite] = useState(false), [bedCleared, setBedCleared] = useState(false), [fileConfirmed, setFileConfirmed] = useState(false);
+  const [controlReason, setControlReason] = useState(''), [controlConfirmed, setControlConfirmed] = useState(false);
+  const [acceptanceNotes, setAcceptanceNotes] = useState(''), [qualityAccepted, setQualityAccepted] = useState(false), [acceptanceConfirmed, setAcceptanceConfirmed] = useState(false), [acceptanceBedCleared, setAcceptanceBedCleared] = useState(false);
+  const queryKey = ['printer-native-operations', printerId];
+  const operationsQuery = useQuery({ queryKey, queryFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/native-operations`), refetchInterval: (q) => q.state.data?.operations?.some((op: any) => ['QUEUED','SENT','ACKED','PRINTING','PAUSED','UNKNOWN'].includes(op.status)) ? 1500 : false });
+  const safeFiles = files.filter((item) => item.type === 'file' && item.name?.toLowerCase().endsWith('.gcode.3mf') && item.printMetadata?.kind === 'SLICED');
+  const selectedFile = safeFiles.find((item) => item.name === fileName);
+  const plates = Array.isArray(selectedFile?.printMetadata?.plates) ? selectedFile.printMetadata.plates : [];
+  const preflight = useQuery({ queryKey: ['printer-trial-preflight', printerId, fileName, plateId], enabled: !!fileName && plateId !== '', queryFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/trial-preflight`, { method: 'POST', body: { fileName, plateId: Number(plateId) } }) });
+  const refresh = () => { qc.invalidateQueries({ queryKey }); qc.invalidateQueries({ queryKey: ['printer-files', printerId] }); };
+  const start = useMutation({ mutationFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/trial-start`, { method: 'POST', body: { fileName, plateId: Number(plateId), reason, onsiteConfirmed: onsite, bedCleared, testFileConfirmed: fileConfirmed }, idempotencyKey: crypto.randomUUID() }), onSuccess: refresh, onError: refresh });
+  const trial = operationsQuery.data?.operations?.find((op: any) => op.kind === 'TRIAL_START' && ['QUEUED','SENT','ACKED','PRINTING','PAUSED','UNKNOWN'].includes(op.status));
+  const completedTrial = operationsQuery.data?.operations?.find((op: any) => op.kind === 'TRIAL_START' && op.status === 'COMPLETED' && op.telemetryConfirmedAt);
+  const control = useMutation({ mutationFn: (action: 'pause'|'resume'|'stop') => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/native-operations/${encodeURIComponent(trial.id)}/control`, { method: 'POST', body: { action, onsiteConfirmed: controlConfirmed, reason: controlReason }, idempotencyKey: crypto.randomUUID() }), onSuccess: () => { setControlConfirmed(false); setControlReason(''); refresh(); }, onError: refresh });
+  const accept = useMutation({ mutationFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/trial-acceptance`, { method: 'POST', body: { operationId: completedTrial.id, onsiteConfirmed: acceptanceConfirmed, qualityAccepted, bedCleared: acceptanceBedCleared, notes: acceptanceNotes } }), onSuccess: () => { setAcceptanceConfirmed(false); setQualityAccepted(false); setAcceptanceBedCleared(false); refresh(); }, onError: refresh });
+  const checks = preflight.data?.checks ?? [];
+  return <div className="col" style={{ borderTop: '1px solid #E8E4DF', paddingTop: 12, gap: 10 }}>
+    <b>监督试印与 PRINT_READY 验收</b>
+    <span className="note">这是现场监督的短时试印流程，最多 10 分钟、10 克；不会创建正式订单或扣积分。仅能使用已校验且最近 FTPS 列表确认存在的文件。</span>
+    <div className="field"><label htmlFor={`trial-file-${printerId}`}>试印文件</label><select id={`trial-file-${printerId}`} className="input" value={fileName} onChange={(event) => { setFileName(event.target.value); setPlateId(''); }}><option value="">选择已验证的 .gcode.3mf 文件</option>{safeFiles.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select></div>
+    {fileName && <div className="field"><label htmlFor={`trial-plate-${printerId}`}>Plate</label><select id={`trial-plate-${printerId}`} className="input" value={plateId} onChange={(event) => setPlateId(event.target.value)}><option value="">选择 Plate</option>{plates.map((plate: any) => <option key={plate.id} value={String(plate.id)}>{plate.name ?? `Plate ${plate.id}`}</option>)}</select></div>}
+    {checks.length > 0 && <div className="col" style={{ gap: 5 }}><b>预检 {preflight.data?.ready ? '通过' : '未通过'}</b>{checks.map((item: any) => <span className="note" key={item.id}>{item.ok ? '✓' : '•'} {item.detail}</span>)}</div>}
+    <div className="field"><label htmlFor={`trial-reason-${printerId}`}>试印目的</label><input id={`trial-reason-${printerId}`} className="input" value={reason} maxLength={160} onChange={(event) => setReason(event.target.value)} placeholder="例如：验证新喷嘴配置" /></div>
+    <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={onsite} onChange={(event) => setOnsite(event.target.checked)} /><span>我在打印机旁并负责全程监督。</span></label>
+    <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={bedCleared} onChange={(event) => setBedCleared(event.target.checked)} /><span>我已清理打印床并确认设备周围安全。</span></label>
+    <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={fileConfirmed} onChange={(event) => setFileConfirmed(event.target.checked)} /><span>我已核对选中的文件和 Plate，授权开始监督试印。</span></label>
+    {(start.error || preflight.error) && <span className="err">{((start.error ?? preflight.error) as Error).message}</span>}
+    <button className="btn btn-g" disabled={!preflight.data?.ready || !reason.trim() || !onsite || !bedCleared || !fileConfirmed || start.isPending || !!trial}
+      onClick={() => start.mutate()}>{start.isPending ? '正在提交…' : trial ? `试印状态：${trial.status}` : '开始监督试印'}</button>
+    {trial && ['PRINTING','PAUSED'].includes(trial.status) && <div className="col" style={{ gap: 8 }}><b>设备控制 · {trial.status}</b>
+      <div className="field"><label htmlFor={`control-reason-${printerId}`}>操作原因</label><input id={`control-reason-${printerId}`} className="input" value={controlReason} maxLength={160} onChange={(event) => setControlReason(event.target.value)} placeholder="填写现场判断" /></div>
+      <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={controlConfirmed} onChange={(event) => setControlConfirmed(event.target.checked)} /><span>我在设备旁并授权本次操作。</span></label>
+      {control.error && <span className="err">{(control.error as Error).message}</span>}
+      <div className="row">{trial.status === 'PRINTING' && <button className="btn btn-w btn-sm" disabled={!controlConfirmed || !controlReason.trim() || control.isPending} onClick={() => control.mutate('pause')}>暂停</button>}{trial.status === 'PAUSED' && <button className="btn btn-w btn-sm" disabled={!controlConfirmed || !controlReason.trim() || control.isPending} onClick={() => control.mutate('resume')}>继续</button>}<button className="btn btn-r btn-sm" disabled={!controlConfirmed || !controlReason.trim() || control.isPending} onClick={() => control.mutate('stop')}>停止试印</button></div>
+    </div>}
+    {completedTrial && operationsQuery.data?.activationLevel === 'CONNECTED' && <div className="col" style={{ gap: 8 }}><b>现场成品验收</b><div className="field"><label htmlFor={`acceptance-notes-${printerId}`}>验收记录</label><input id={`acceptance-notes-${printerId}`} className="input" value={acceptanceNotes} maxLength={300} onChange={(event) => setAcceptanceNotes(event.target.value)} placeholder="记录成品外观和设备状态" /></div>
+      <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={acceptanceConfirmed} onChange={(event) => setAcceptanceConfirmed(event.target.checked)} /><span>我已在现场检查试印成品。</span></label>
+      <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={qualityAccepted} onChange={(event) => setQualityAccepted(event.target.checked)} /><span>成品质量符合试印验收要求。</span></label>
+      <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={acceptanceBedCleared} onChange={(event) => setAcceptanceBedCleared(event.target.checked)} /><span>我已清理打印床。</span></label>
+      {accept.error && <span className="err">{(accept.error as Error).message}</span>}
+      <button className="btn btn-b" disabled={!acceptanceNotes.trim() || !acceptanceConfirmed || !qualityAccepted || !acceptanceBedCleared || accept.isPending} onClick={() => accept.mutate()}>记录验收并设为 PRINT_READY</button>
+    </div>}
+    {operationsQuery.data?.operations?.slice(0, 5).map((op: any) => <span className="note" key={op.id}>试印 / {op.kind} · {op.status}{op.errorCode ? ` · ${op.errorCode}` : ''}</span>)}
+  </div>;
 }
 
 function AddPrinter({ gateways, onClose, onDone }: { gateways: { id: string; name: string }[]; onClose: () => void; onDone: () => void }) {

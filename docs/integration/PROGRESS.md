@@ -22,6 +22,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 - Fetched latest refs and confirmed branch divergence: main ahead 251, legacy ahead 1, merge base `a5732fe5351f2706e80a380a54395129348e8e9b`.
 - Re-fetched origin on 2026-11-27: divergence remains 251/1; enumerated all 35 committed legacy-only paths and confirmed each has a matrix classification. Legacy worktree remains untouched.
 - Current continuation commit `c497dea`: main's FTPS Connector protocol is exposed through the unified TECH/store-scoped file manager, migration 0044 serializes unresolved operations, order starts fail closed while file operations remain unresolved, upload requires onsite acknowledgement and bounded P2S parser verification, and screenshots/test evidence are recorded.
+- Current working continuation: main unified TECH now has a supervised trial workflow and printer-native operation history. It validates fresh assigned Gateway/device telemetry, the exact P2S file and plate against a recent FTPS listing, bounded time/weight, nozzle compatibility, object/warning metadata, and unique loaded-filament AMS mapping. Trial start and pause/resume/stop require onsite confirmation and audit/idempotency; production printing remains in the main order/task state machine. A telemetry-confirmed successful connection probe now sets activation to CONNECTED (preserving PRINT_READY), fixing the previously stuck UNVERIFIED state.
 - Created isolated integration branch and initial audit documents.
 - Confirmed old independent TECH_OWNER source and new unified TECH source paths.
 - Read-only audit confirmed staging D1 migration-lineage and TECH role CHECK mismatch.
@@ -53,14 +54,16 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 ## In progress
 
 - Merge matrix covers all 35 committed legacy-only paths; remaining legacy console UI/API parity review is ongoing.
-- Unified `/tech/printers` now exposes same-store TECH file listing and guarded upload UI/API. Migration 0044 adds active operation uniqueness; isolated E2E proves ADMIN denial, stale-telemetry denial, and onsite-confirmation denial before any device command. Successful FTPS remains NOT_TESTED. Supervised trial and native device controls still need unified authenticated API/UI; see `DEVICE-INTEGRATION.md`.
+- Unified `/tech/printers` exposes same-store TECH diagnostics, file listing/upload, supervised trial preflight, and trial-only native controls. Migration 0044 adds active file-operation uniqueness; isolated E2E proves TECH-only authorization and explicit confirmation gates before a device command. Successful FTPS/trial and true `PRINT_READY` acceptance remain NOT_TESTED. Speed control and real P2S validation remain open.
+- Trial UI/API milestone verification: `pnpm typecheck`, full `pnpm test` (9 shared + 88 API), `pnpm build`, `pnpm i18n:check`, `pnpm test:legacy-tech-upgrade`, `pnpm test:v1-upgrade`, and `pnpm test:tech-local-slicing-e2e` passed. The isolated E2E now calls trial preflight against a synthetic reserved-IP printer and confirms stale telemetry and missing verified file close the gate; start/control confirmations are rejected before command dispatch. The E2E also reruns the Bambu Studio slice-failure/retry/download path. No physical device command was run.
+- Playwright verified unified TECH login and the printer-detail/trial panel at desktop and 390×844 with an isolated local Worker/D1 and synthetic reserved-IP printer. Empty verified-file state keeps trial start disabled; scrolling reaches the trial section on mobile. Console had 0 errors and 0 warnings. Screenshots: `output/playwright/tech-printer-trial-desktop-checks.png`, `output/playwright/tech-printer-trial-mobile-checks.png`. No real device or production data was used.
 - Package the test-only schema bridge into a reviewable target-specific migration bundle after exact backup rehearsal and ledger reconciliation.
 - Review the local account-conversion tool against a protected database copy once explicit owner/store approvals are available.
 - Direct service tests now cover 12-minute stale-job expiry semantics and late events after DONE/UNKNOWN. Extend the isolated integration fixture to trigger those Durable Object timeout/late-result paths; controlled slicer failure, FAILED/no-download, and successful retry already pass.
 
 ## Not done
 
-- No production bridge migration, real account conversion, cross-store browser denial, a real-clock Durable Object timeout/late-result run, or real-device test. The local account converter and migration are synthetic-tested; production account writes remain unauthorized. The full synthetic Connector-to-Worker slicing software path passes, but does not establish physical print quality.
+- No production bridge migration, real account conversion, cross-store browser denial, a real-clock Durable Object timeout/late-result run, successful trial browser/device path, or real-device test. The local account converter and migration are synthetic-tested; production account writes remain unauthorized. The full synthetic Connector-to-Worker slicing software path passes, but does not establish physical print quality.
 - No remote D1 write or Worker switch in this task. Draft PR is open; production-target schema fingerprinting, migration-ledger reconciliation, and interruption recovery remain incomplete even though the guarded local D1 full-chain fixture passes. Full authenticated browser role coverage, real account conversion, and end-to-end Durable Object timeout/late-result variants remain incomplete.
 
 ## Next actions
@@ -69,4 +72,5 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 2. Verify the bridge's complete ledger map, recovery after failed application, and Worker compatibility on that restored target.
 3. Obtain explicit owner/store approval mappings, then rehearse the local account converter against a protected database copy and complete authenticated browser/scope checks.
 4. Extend the passing Worker/Connector fixture with a controllable Durable Object clock or safe test hook for timeout/late-result behavior; unit-level failure, UNKNOWN transition, late-result suppression, and CLI retry are covered.
-5. Update Draft PR #15 and the deployment runbook; stop before online data migration or production cutover.
+5. Exercise a successful trial with a protocol simulator/authorized device, verify AMS behavior and quality acceptance, then keep hardware status separate from the current fail-closed software PASS.
+6. Update Draft PR #15 and the deployment runbook; stop before online data migration or production cutover.
