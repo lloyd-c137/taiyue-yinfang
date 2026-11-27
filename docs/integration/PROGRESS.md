@@ -27,7 +27,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 - Repeated read-only staging audit with explicitly selected Cloudflare account; all 61 app schema SQL objects match the pinned legacy fixture exactly, the ledger has the twelve expected names, and Wrangler reports `changed_db=false`, `rows_written=0`. Fingerprint: `5697f64243a141fa77e19fa25decf2d9e5ce57026df2492e82b6d2dfc2b4eeb1`.
 - Confirmed the pinned legacy and main password derivation use the same PBKDF2-SHA256/Base64 fields; added a synthetic verifier regression. Account conversion still requires explicit owner/store authorization and must force a password change on first unified login.
 - Full `pnpm test`, `pnpm typecheck`, `pnpm build`, `pnpm i18n:check`, `pnpm test:v1-upgrade`, onboarding/credit migration tests, Connector Node tests, and Gateway Python tests (38) pass. The extended `pnpm test:legacy-tech-upgrade` also passes SQLite schema comparison, generated-bundle preflight, populated Wrangler local D1 full-chain replay, and failed-migration retry.
-- Playwright visually loaded the main login screen, but `/api/v1/auth/me` returned 500 because the API was not running; authenticated browser role flows remain unverified.
+- Playwright verified the real local unified login with a synthetic TECH fixture, redirect into the main administrator workspace, and direct loading of the unified `/tech/printers` view with local settings/printer/order APIs returning 200. Temporary D1 and browser artifacts were removed. Teacher/admin role flows, cross-store browser denial, and device commands remain unverified.
 
 ## In progress
 

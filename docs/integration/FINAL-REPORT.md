@@ -12,7 +12,7 @@ Status: PARTIAL; consolidation goal is not complete.
 | Legacy TECH account conversion | NOT_TESTED | No implicit promotion; store/owner mapping and reset interface are unresolved. |
 | Main automated checks | PASS | `pnpm test`, `pnpm typecheck`, `pnpm build`, `pnpm i18n:check`, V1.2/onboarding/credit migration tests, and Node Connector tests pass. |
 | Gateway Python suite | PASS | 38 tests passed in the isolated Python 3.11 uv environment; see `TEST-REPORT.md`. |
-| Browser login UI | PARTIAL | Real login page rendered in Playwright; API requests returned 500 with no local Worker, so authenticated role flow is unverified. |
+| Browser login / TECH route | PARTIAL | Playwright completed unified TECH login on a synthetic local D1 and loaded the main admin workspace plus `/tech/printers`; other role and cross-store browser flows remain untested. |
 | Real P2S device | NOT_TESTED | No device command issued. |
 | Production cutover | NOT_AUTHORIZED | No production D1, account, or Worker changes were performed in this task. |
 

@@ -13,7 +13,7 @@ Status as of 2026-11-27.
 | Legacy TECH password verifier compatibility | PASS | A synthetic PBKDF2-SHA256/Base64 legacy-format hash verifies through main's unified password verifier; wrong-password check fails. No real credential or plaintext is used. |
 | Full automated suite | PASS | `pnpm test`: 1 shared test file / 9 tests and 21 API test files / 75 tests; web package reports no unit-test suite. |
 | Migration compatibility | PARTIAL | Ordinary main 0012 fails with populated model references; a guarded full-chain replay now passes on temporary Wrangler local D1, but the generated test wrapper is not a production bridge and does not reconcile the exact remote ledger. |
-| Browser login / role routing | PARTIAL | Playwright loaded the real main login page and verified Chinese teacher/admin login and student no-login messaging. `/api/v1/auth/me` returned HTTP 500 because no API Worker was running; credential submission, authenticated TECH routing, and account flows were not tested. |
+| Browser login / role routing | PARTIAL | Playwright used an isolated local Wrangler D1 with a synthetic TECH fixture; unified login returned 200, routed to `/a`, and the same session loaded `/tech/printers` with main TECH navigation and printer/Gateway APIs returning 200. The fixture and local state were removed afterward. Teacher/admin credential flows, cross-store browser denial, account mutations, and device commands remain untested. |
 | P2S hardware | NOT_TESTED | No real device commands were run. |
 
 ## Integration branch checks
