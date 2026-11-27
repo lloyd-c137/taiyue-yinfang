@@ -12,6 +12,7 @@ const localStateDir = process.env.TAIYUE_LOCAL_STATE_DIR;
 const repoDir = process.env.TAIYUE_REPO_DIR;
 const apiBase = `${apiOrigin}/api/v1`;
 const cookieName = '__Host-ty_sid';
+const consoleOrigin = 'http://localhost:5174';
 let connector;
 let connectorOutput = '';
 let connectorErrors = '';
@@ -58,6 +59,12 @@ async function login(login, password) {
 
 async function getTechContext(cookie) {
   return (await request('GET', `${apiBase}/tech/slicing/context`, { cookie })).data;
+}
+
+async function localConnectorRequest(host, { origin = consoleOrigin, bootstrap = true } = {}) {
+  const headers = { origin };
+  if (bootstrap) headers['x-taiyue-bootstrap'] = '1';
+  return fetch(`http://${host}:${connectorPort}/health`, { headers });
 }
 
 async function waitForTerminalJob(cookie, jobId, timeoutMs) {
@@ -136,11 +143,40 @@ try {
     cwd: path.resolve(new URL('..', import.meta.url).pathname),
     env: { ...process.env, HOME: connectorHome, TAIYUE_API_URL: apiOrigin,
       BAMBU_STUDIO_CLI: fixtureCli,
-      TAIYUE_LOCAL_CONNECTOR_PORT: String(connectorPort), TAIYUE_CONSOLE_ORIGIN: 'http://localhost:5174' },
+      TAIYUE_LOCAL_CONNECTOR_PORT: String(connectorPort), TAIYUE_CONSOLE_ORIGIN: consoleOrigin },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   connector.stdout.on('data', (chunk) => { connectorOutput = `${connectorOutput}${chunk}`.slice(-2000); });
   connector.stderr.on('data', (chunk) => { connectorErrors = `${connectorErrors}${chunk}`.slice(-2000); });
+
+  const connectorReadyDeadline = Date.now() + 10_000;
+  let localHealth;
+  while (Date.now() < connectorReadyDeadline) {
+    if (connector.exitCode !== null) throw new Error(`Node Connector exited before local API check: ${connectorErrors || connectorOutput}`);
+    try {
+      localHealth = await localConnectorRequest('localhost');
+      if (localHealth.status !== 404) break;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(localHealth?.status, 200, 'the exact console Origin/Host and bootstrap marker should access local health');
+  assert.equal(localHealth.headers.get('access-control-allow-origin'), consoleOrigin);
+  assert.equal((await localHealth.json()).registered, true, 'the isolated credential fixture should be loaded');
+  const wrongOrigin = await localConnectorRequest('localhost', { origin: 'https://attacker.example' });
+  assert.equal(wrongOrigin.status, 403, 'a different web Origin must not access the local Connector');
+  assert.equal((await wrongOrigin.json()).code, 'LOCAL_ORIGIN_REJECTED');
+  const wrongHost = await localConnectorRequest('127.0.0.1');
+  assert.equal(wrongHost.status, 403, 'an alternate Host header must not access the local Connector');
+  assert.equal((await wrongHost.json()).code, 'LOCAL_ORIGIN_REJECTED');
+  const missingBootstrap = await localConnectorRequest('localhost', { bootstrap: false });
+  assert.equal(missingBootstrap.status, 403, 'requests without the bootstrap marker must be rejected');
+  assert.equal((await missingBootstrap.json()).code, 'LOCAL_REQUEST_REJECTED');
+  const hostilePreflight = await fetch(`http://localhost:${connectorPort}/bootstrap`, {
+    method: 'OPTIONS', headers: { origin: 'https://attacker.example', 'access-control-request-method': 'GET', 'access-control-request-headers': 'x-taiyue-bootstrap' },
+  });
+  assert.equal(hostilePreflight.status, 403, 'private-network preflight from a different Origin must be rejected');
+  console.log('PASS local Connector binds behind loopback and rejects hostile Origin, alternate Host, missing bootstrap marker, and hostile preflight');
+
   const techCookie = await login('slice-e2e-tech', 'Local-Only-Slice-Tech-2026');
   let context;
   const deadline = Date.now() + 30_000;
