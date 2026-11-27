@@ -4,7 +4,7 @@ Policy: classifications apply to the legacy delta against `origin/main`; any use
 
 | Legacy path | Status | Decision |
 |---|---|---|
-| `README.md` | KEEP_NEW | Main documentation is canonical; selectively update only if consolidation changes usage. |
+| `README.md` | ADAPT | Updated the Connector guide to describe unified TECH pairing, signed local slicing, gated device workflows, explicit per-operator IP allowlisting and remaining hardware acceptance limits. |
 | `apps/api/src/lib/auth.ts` | KEEP_NEW | Unified sessions and main auth policy win. |
 | `apps/api/src/lib/core.ts` | KEEP_NEW | Preserve main store-scoped primitives and audit behavior. |
 | `apps/api/src/lib/p2s-3mf.ts` | PORT | Bounded `project_settings.config` printer identity fallback implemented; existing parser guards retained. |
@@ -37,7 +37,7 @@ Policy: classifications apply to the legacy delta against `origin/main`; any use
 | `scripts/check-password-login.py` | ADAPT | Useful role-boundary smoke test, but extend for TECH and main login semantics; do not pass credentials in command history. |
 | `scripts/e2e.py` | KEEP_NEW | Main E2E flows take precedence. |
 | `scripts/ui_smoke.py` | KEEP_NEW | Main route assumptions take precedence. |
-| `tools/p2s-connection/dev-lan.mjs` | ADAPT | Review allowlist configuration fallback without hard-coded device IPs. |
+| `tools/p2s-connection/dev-lan.mjs` | ADAPT | Removed the implicit legacy printer IP and changed the UI probe to unified `/tech/printers`. The launcher inherits only operator-provided `TAIYUE_P2S_ALLOWED_IPS`; with none configured, Connector printer access remains closed. |
 | `tools/p2s-connection/node-gateway.mjs` | ADAPT | Keep the signed Gateway transport and avoid the legacy static-header `/slice` endpoint. The bounded local slicing core and unified signed slice-job lifecycle are implemented and tested. Reuse the existing validated MQTT speed command only through the unified TECH supervised-trial operation path; no legacy route or independent print state machine is restored. |
 
 ## Uncommitted legacy workspace changes (not in the commit above)

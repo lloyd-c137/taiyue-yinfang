@@ -23,7 +23,7 @@ if (!await responds('http://localhost:8787/api/v1/health')) start('API', ['--fil
 
 let consoleOrigin;
 for (const candidate of ['http://localhost:5174', 'http://localhost:5173']) {
-  if (await responds(`${candidate}/tech/devices/new`)) { consoleOrigin = candidate; break; }
+  if (await responds(`${candidate}/tech/printers`)) { consoleOrigin = candidate; break; }
 }
 if (!consoleOrigin) {
   consoleOrigin = 'http://localhost:5174';
@@ -35,7 +35,6 @@ if (!await responds('http://localhost:8788/health', connectorHeaders)) {
   start('Node LAN Connector', ['--prefix', 'tools/p2s-connection', 'run', 'gateway-node'], {
     ...process.env,
     TAIYUE_API_URL: process.env.TAIYUE_API_URL || 'http://localhost:8787',
-    TAIYUE_P2S_ALLOWED_IPS: process.env.TAIYUE_P2S_ALLOWED_IPS || '172.10.19.69',
     TAIYUE_CONSOLE_ORIGIN: consoleOrigin,
   });
 }
