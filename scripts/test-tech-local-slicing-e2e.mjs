@@ -13,9 +13,10 @@ let connector;
 let connectorOutput = '';
 let connectorErrors = '';
 
-async function request(method, url, { json, form, cookie } = {}) {
+async function request(method, url, { json, form, cookie, idempotencyKey } = {}) {
   const headers = { 'x-requested-with': 'taiyue' };
   if (cookie) headers.cookie = `${cookieName}=${cookie}`;
+  if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
   let body;
   if (json) { headers['content-type'] = 'application/json'; body = JSON.stringify(json); }
   if (form) body = form;
@@ -128,6 +129,30 @@ try {
   }
   const readyGateway = context.gateways.find((item) => item.id === gateway.id && item.online && item.slicerAvailable);
   assert.ok(readyGateway, `Connector did not publish an online installed-P2S profile; stdout=${connectorOutput}; stderr=${connectorErrors}`);
+
+  const printer = (await request('POST', `${apiBase}/admin/printers`, { cookie: adminCookie, json: {
+    name: '隔离诊断设备', serial: 'NOT-A-REAL-PRINTER', lanIp: '192.0.2.44', accessCode: 'synthetic-only', driver: 'LAN', gatewayId: gateway.id,
+  } })).data;
+  const adminDeviceAccess = await fetch(`${apiBase}/tech/devices/${encodeURIComponent(printer.id)}/diagnostics`, { headers: { cookie: `${cookieName}=${adminCookie}` } });
+  assert.equal(adminDeviceAccess.status, 403, 'ADMIN must not access the TECH-only device diagnostics API');
+  const diagnosticUrl = `${apiBase}/tech/devices/${encodeURIComponent(printer.id)}/diagnostics`;
+  const diagnosticKey = randomUUID();
+  const diagnostic = (await request('POST', diagnosticUrl, { cookie: techCookie, json: {}, idempotencyKey: diagnosticKey })).data;
+  assert.equal(diagnostic.status, 'QUEUED');
+  const diagnosticReplay = (await request('POST', diagnosticUrl, { cookie: techCookie, json: {}, idempotencyKey: diagnosticKey })).data;
+  assert.equal(diagnosticReplay.id, diagnostic.id, 'replayed diagnostic request must return the original operation');
+  let diagnosticResult;
+  const diagnosticDeadline = Date.now() + 10_000;
+  while (Date.now() < diagnosticDeadline) {
+    diagnosticResult = (await request('GET', `${apiBase}/tech/devices/${encodeURIComponent(printer.id)}/diagnostics`, { cookie: techCookie })).data.tests[0];
+    if (diagnosticResult && ['PASS', 'FAIL', 'TIMEOUT'].includes(diagnosticResult.status)) break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  assert.equal(diagnosticResult?.status, 'FAIL', `the synthetic, non-allowlisted printer must fail closed: ${JSON.stringify(diagnosticResult)}`);
+  assert.equal(diagnosticResult?.errorCode, 'P2S_NOT_CONFIGURED');
+  assert.equal(diagnosticResult?.network, 'NOT_TESTED');
+  console.log('PASS unified TECH-only printer diagnostics queue, status, non-allowlisted synthetic target, and ADMIN denial');
+
   const profile = readyGateway.profiles.find((item) => item.id === '0.4' && item.filaments.length);
   assert.ok(profile, 'installed P2S 0.4 mm profile is missing');
 

@@ -957,12 +957,30 @@ export function Printers() {
         <b>料盘</b><div className="row" style={{ flexWrap: 'wrap' }}>{detail.telemetry.ams.map((a: any) => <span key={a.slot} className="col" style={{ alignItems: 'center', gap: 2, fontSize: 13, fontWeight: 800 }}><span style={{ width: 32, height: 32, borderRadius: '50%', background: a.hex, border: '2px solid #E6E3DE' }} />{a.material}</span>)}{!detail.telemetry.ams.length && <span className="note">没有料盘信息</span>}</div>
         {detail.telemetry.hms.length > 0 && <div className="err">{detail.telemetry.hms.map((h: any) => h.text ?? h.code).join('；')}</div>}
         <div className="row">{!detail.maintenance && !detail.job && <button className="btn btn-w btn-sm" onClick={() => { act.mutate({ id: detail.id, a: 'maintenance' }); setDetail(null); }}><Icon n="wrench" />设为在修</button>}</div>
+        <PrinterDiagnostics printerId={detail.id} />
       </Modal>}
       {confirm && <Modal label="确认" onClose={() => setConfirm(null)}><h2 style={{ fontSize: 22, fontWeight: 900 }}>{confirm.t}</h2><div className="row"><button className="btn btn-r" style={{ flex: 2 }} onClick={() => act.mutate({ id: confirm.p.id, a: confirm.a })}>确定</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => setConfirm(null)}>算了</button></div></Modal>}
       {token && <Modal label="网关令牌" onClose={() => setToken(null)}><h2 style={{ fontSize: 22, fontWeight: 900 }}>网关令牌（只显示这一次）</h2><code style={{ wordBreak: 'break-all', background: '#F8F6F2', padding: 12, borderRadius: 12 }}>{token}</code><p className="note">写到网关电脑的 /etc/taiyue-gateway/token，然后重启网关服务。</p><button className="btn btn-g" onClick={() => setToken(null)}>记下了</button></Modal>}
       {toast && <Toast msg={toast.m} ok={toast.ok} onDone={() => setToast(null)} />}
     </>
   );
+}
+
+function PrinterDiagnostics({ printerId }: { printerId: string }) {
+  const qc = useQueryClient();
+  const query = useQuery({ queryKey: ['printer-diagnostics', printerId], queryFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/diagnostics`), refetchInterval: (q) => ['QUEUED', 'RUNNING'].includes(q.state.data?.tests?.[0]?.status) ? 1500 : false });
+  const run = useMutation({ mutationFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/diagnostics`, { method: 'POST', body: {} }), onSuccess: () => qc.invalidateQueries({ queryKey: ['printer-diagnostics', printerId] }) });
+  const latest = query.data?.tests?.[0];
+  const checks = [['network', '网络'], ['tls', 'TLS 证书'], ['identity', '设备身份'], ['mqttAuth', 'MQTT 认证'], ['subscribe', '遥测订阅'], ['telemetry', '实时遥测'], ['ftps', 'FTPS 只读连接']] as const;
+  const busy = ['QUEUED', 'RUNNING'].includes(latest?.status);
+  const canRun = !!query.data?.gateway?.online && !!query.data?.printer?.configured;
+  return <section className="card col" style={{ padding: 16, gap: 10 }}>
+    <div className="spread"><b>连接诊断</b><button className="btn btn-b btn-sm" disabled={run.isPending || busy || !canRun} onClick={() => run.mutate()}>{busy ? '正在检测…' : '运行只读检测'}</button></div>
+    <span className="note">网关：{query.data?.gateway?.online ? '在线' : '未连接'} · 最近设备遥测：{timeAgo(query.data?.printer?.lastTelemetryAt) || '没有'}</span>
+    {!query.data?.printer?.configured && <span className="note">需要先补齐序列号、局域网地址和访问码。</span>}
+    {latest ? <><div className="grid2">{checks.map(([key, label]) => <div className="spread" key={key}><span>{label}</span><b>{latest[key] === 'PASS' ? '通过' : latest[key] === 'FAIL' ? '未通过' : '未检测'}</b></div>)}</div><span className="note">诊断状态：{latest.status}{latest.errorCode ? ` · ${latest.errorCode}` : ''}{latest.completedAt ? ` · ${timeAgo(latest.completedAt)}` : ''}</span></> : <span className="note">尚无诊断记录。检测会验证网络、证书身份、MQTT 遥测和 FTPS 只读连接，不会发送打印命令。</span>}
+    {run.isError && <span className="err">{(run.error as Error).message}</span>}
+  </section>;
 }
 
 function AddPrinter({ gateways, onClose, onDone }: { gateways: { id: string; name: string }[]; onClose: () => void; onDone: () => void }) {

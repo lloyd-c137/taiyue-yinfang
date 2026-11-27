@@ -24,6 +24,14 @@ export const enqueueStmt = (db: D1Database, type: string, payload: unknown, keys
 export const pendingGatewayCommands = (db: D1Database, storeId: string, staleBefore: string) =>
   all<any>(db, "SELECT * FROM gateway_commands WHERE store_id=? AND (status='PENDING' OR (status='SENT' AND sent_at < ?)) ORDER BY created_at LIMIT 20", storeId, staleBefore);
 
+export async function commandGatewayTarget(db: D1Database, command: { type: string; gateway_id?: string | null; printer_id?: string | null }, storeId: string) {
+  if (command.type === 'model.slice') return command.gateway_id ?? null;
+  if (!command.printer_id) return command.gateway_id ?? null;
+  const printer = await one<{ gateway_id: string | null }>(db, 'SELECT gateway_id FROM printers WHERE id=? AND store_id=?', command.printer_id, storeId);
+  if (!printer?.gateway_id || (command.gateway_id && command.gateway_id !== printer.gateway_id)) return null;
+  return printer.gateway_id;
+}
+
 export const acknowledgeGatewayCommandStmt = (db: D1Database, gatewayId: string, commandId: string, storeId: string, ok: boolean, error: string | null) =>
   stmt(db, 'UPDATE gateway_commands SET status=?, acked_at=?, error=? WHERE id=? AND gateway_id=? AND store_id=?',
     ok ? 'ACKED' : 'FAILED', now(), error, commandId, gatewayId, storeId);

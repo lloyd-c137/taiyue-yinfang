@@ -4,7 +4,7 @@
 //  3) 打印机启动串行化（PrinterLock 职责：同一门店的启动请求排队执行）
 import { DurableObject } from 'cloudflare:workers';
 import { Env, one, all, stmt, now, id, auditStmt, ApiError, conflict, writeDiagnosticLog } from '../lib/core';
-import { handleGatewayEvent, helloPayload, signCommand, claimPrepare, enqueueStmt, pendingGatewayCommands } from '../services/gateway';
+import { handleGatewayEvent, helloPayload, signCommand, claimPrepare, enqueueStmt, pendingGatewayCommands, commandGatewayTarget } from '../services/gateway';
 import { loadTask, transition } from '../services/tasks';
 import { startChecks, PrinterRow, gatewayOnline } from '../services/dispatch';
 import { sanitizeSliceProfiles } from '../services/slicing-profiles';
@@ -142,7 +142,10 @@ export class StoreHub extends DurableObject<Env> {
         ]);
         continue;
       }
-      const commandGateway = c.type === 'model.slice' ? this.gatewaySocket(c.gateway_id ?? undefined) : gw;
+      const targetGatewayId = await commandGatewayTarget(this.env.DB, c, this.storeId);
+      const commandGateway = c.type === 'model.slice' || c.printer_id || c.gateway_id
+        ? (targetGatewayId ? this.gatewaySocket(targetGatewayId) : null)
+        : gw;
       if (c.type === 'model.slice' && c.status === 'SENT') {
         await expireStaleSliceJob(this.env, this.storeId, c);
         // Slicing can take up to ten minutes; never replay a sent local job.
