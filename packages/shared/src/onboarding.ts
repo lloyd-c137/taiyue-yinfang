@@ -35,7 +35,7 @@ export const TEACHER_GUIDE: OnboardingStep[] = [
 export const ADMIN_GUIDE: OnboardingStep[] = [
   { id: 'admin-workbench', chapter: '日常管理', title: '使用管理员工作台', detail: '先看今天需要处理的课堂、跟进和待交付事项，再从待办进入对应页面。', path: '/a', kind: 'read', target: 'admin-workbench' },
   { id: 'admin-settings', chapter: '日常管理', title: '检查门店基础设置', detail: '账号与设置页面维护门店规则。修改前确认积分额度、时区和生产参数适用于本门店。', path: '/a/accounts?tab=settings', kind: 'action', target: 'admin-settings' },
-  { id: 'admin-teacher-account', chapter: '学生、老师与班级', title: '创建老师账号', detail: '使用独立账号并按最小需要分配班级；首次登录后由老师设置自己的密码。', path: '/a/accounts?tab=people', kind: 'action', target: 'admin-people' },
+  { id: 'admin-teacher-account', chapter: '学生、老师与班级', title: '创建老师账号', detail: '使用独立账号并按最小需要分配班级；临时密码只显示一次，请妥善交给老师。', path: '/a/accounts?tab=people', kind: 'action', target: 'admin-people' },
   { id: 'admin-student-create', chapter: '学生、老师与班级', title: '创建学生资料', detail: '只记录开展教学所需的信息。学生不登录平台，日常操作由老师协助。', path: '/a/accounts?tab=people', kind: 'action', target: 'admin-people' },
   { id: 'admin-student-import', chapter: '学生、老师与班级', title: '批量导入学生', detail: '先预览列名、必填项和重复项；确认无错误后再导入，并核对新增人数。', path: '/a/accounts?tab=people', kind: 'action', target: 'admin-people' },
   { id: 'admin-classes', chapter: '学生、老师与班级', title: '创建和管理班级', detail: '维护班级、学生成员和负责老师；成员调整保留历史关系。', path: '/a/accounts?tab=classes', kind: 'action', target: 'admin-classes' },

@@ -71,12 +71,12 @@ auth.post('/login', async (c) => {
   upd.push(auditStmt(db, u.id, 'auth.login', 'user', u.id, undefined, c.req.header('cf-connecting-ip')));
   await db.batch(upd);
   await createSession(c as any, u.id);
-  return c.json({ role: u.role, displayName: u.display_name, mustChangePassword: !!u.must_change_password });
+  return c.json({ role: u.role, displayName: u.display_name, mustChangePassword: false });
 });
 
 auth.post('/logout', async (c) => { await endSession(c as any); return c.json({ ok: true }); });
 
-auth.post('/password', requireAuth({ allowMustChange: true }), async (c) => {
+auth.post('/password', requireAuth(), async (c) => {
   const b = ChangePasswordReq.parse(await c.req.json());
   const a = c.get('actor');
   const u = await one<any>(c.env.DB, 'SELECT * FROM users WHERE id=?', a.id);
@@ -104,7 +104,7 @@ auth.get('/me', async (c) => {
   const u = await one<any>(db, 'SELECT login, onboarding_json FROM users WHERE id=?', s.user_id);
   let onboarding: Record<string, string> = {};
   try { onboarding = JSON.parse(u.onboarding_json || '{}'); } catch { /* 坏数据当成没看过 */ }
-  return c.json({ user: { id: s.user_id, login: u.login, role: s.role, displayName: s.display_name, mustChangePassword: !!s.must_change_password,
+  return c.json({ user: { id: s.user_id, login: u.login, role: s.role, displayName: s.display_name, mustChangePassword: false,
     classes, wallet: w ? { balance: w.balance, held: w.held, available: w.balance - w.held } : null, unread: unread?.n ?? 0, onboarding } });
 });
 

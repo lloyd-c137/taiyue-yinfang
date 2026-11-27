@@ -211,7 +211,7 @@ async function createUser(db: D1Database, storeId: string, actorId: string, logi
   const memberRole = role === 'TEACHER' ? 'TEACHER' : 'STUDENT';
   const stmts = [
     stmt(db, `INSERT INTO users (id, store_id, login, display_name, pinyin_initials, role, password_hash, password_salt, password_iter, must_change_password, created_at, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, uid, storeId, login, name, pinyinInitials(name), role, h.hash, h.salt, h.iter, student ? 0 : 1, t, t),
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, uid, storeId, login, name, pinyinInitials(name), role, h.hash, h.salt, h.iter, 0, t, t),
     stmt(db, 'INSERT INTO wallets (user_id, updated_at) VALUES (?,?)', uid, t),
     ...classIds.flatMap((cid) => [
       stmt(db, 'INSERT INTO guard_fail(x) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=? AND status=\'ACTIVE\')', cid, storeId),
@@ -321,7 +321,7 @@ people.post('/admin/accounts/:id/reset-password', requireRole('ADMIN'), async (c
   const pwd = tempPassword(); const h = await hashPassword(pwd);
   const revokedSessions = await all<{ id: string }>(c.env.DB, 'SELECT id FROM sessions WHERE user_id=? AND revoked_at IS NULL', u.id);
   await c.env.DB.batch([
-    stmt(c.env.DB, 'UPDATE users SET password_hash=?, password_salt=?, password_iter=?, must_change_password=1, failed_logins=0, locked_until=NULL, updated_at=? WHERE id=?', h.hash, h.salt, h.iter, now(), u.id),
+    stmt(c.env.DB, 'UPDATE users SET password_hash=?, password_salt=?, password_iter=?, must_change_password=0, failed_logins=0, locked_until=NULL, updated_at=? WHERE id=?', h.hash, h.salt, h.iter, now(), u.id),
     revokeUserSessions(c.env.DB, u.id),
     auditStmt(c.env.DB, a.id, 'account.reset_password', 'user', u.id),
   ]);

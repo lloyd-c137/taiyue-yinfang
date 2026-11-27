@@ -142,11 +142,28 @@ orders.post('/accounts', async (c) => {
   const pwd = tempPassword() + tempPassword().slice(0, 4); const h = await hashPassword(pwd); const uid = id(), t = now();
   await db.batch([
     stmt(db, `INSERT INTO users (id, store_id, login, display_name, pinyin_initials, role, password_hash, password_salt, password_iter, must_change_password, created_at, updated_at)
-      VALUES (?,?,?,?,?,'TECH',?,?,?,1,?,?)`, uid, a.storeId, b.login, b.displayName.trim(), pinyinInitials(b.displayName.trim()), h.hash, h.salt, h.iter, t, t),
+      VALUES (?,?,?,?,?,'TECH',?,?,?,0,?,?)`, uid, a.storeId, b.login, b.displayName.trim(), pinyinInitials(b.displayName.trim()), h.hash, h.salt, h.iter, t, t),
     stmt(db, 'INSERT INTO wallets (user_id, updated_at) VALUES (?, ?)', uid, t),
     auditStmt(db, a.id, 'tech.create', 'user', uid, { login: b.login }),
   ]);
   return c.json({ id: uid, tempPassword: pwd });
+});
+/** 仅 TECH 可创建当前门店的临时测试账号；账号具有所选角色的真实权限。 */
+orders.post('/test-accounts', async (c) => {
+  const a = c.get('actor'); const db = c.env.DB;
+  const body = await c.req.json<{ role?: string }>().catch((): { role?: string } => ({}));
+  const role = body.role;
+  if (role !== 'ADMIN' && role !== 'TEACHER' && role !== 'TECH') throw bad('请选择管理员、老师或技术员角色');
+  const displayName = role === 'ADMIN' ? '测试管理员' : role === 'TEACHER' ? '测试老师' : '测试技术员';
+  const pwd = tempPassword() + tempPassword().slice(0, 4); const h = await hashPassword(pwd); const uid = id(), t = now();
+  const login = `test_${role.toLowerCase()}_${uid.replace(/-/g, '').slice(0, 8)}`;
+  await db.batch([
+    stmt(db, `INSERT INTO users (id, store_id, login, display_name, pinyin_initials, role, password_hash, password_salt, password_iter, must_change_password, created_at, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,0,?,?)`, uid, a.storeId, login, displayName, pinyinInitials(displayName), role, h.hash, h.salt, h.iter, t, t),
+    stmt(db, 'INSERT INTO wallets (user_id, updated_at) VALUES (?, ?)', uid, t),
+    auditStmt(db, a.id, 'tech.test_account.create', 'user', uid, { login, role }),
+  ]);
+  return c.json({ id: uid, login, displayName, role, tempPassword: pwd });
 });
 orders.post('/accounts/:id/:action{disable|enable|reset}', async (c) => {
   const a = c.get('actor'); const db = c.env.DB; const action = c.req.param('action');
@@ -159,7 +176,7 @@ orders.post('/accounts/:id/:action{disable|enable|reset}', async (c) => {
   }
   if (action === 'enable') { await db.batch([stmt(db, "UPDATE users SET status='ACTIVE', updated_at=? WHERE id=?", now(), u.id), auditStmt(db, a.id, 'tech.enable', 'user', u.id)]); return c.json({ ok: true }); }
   const pwd = tempPassword() + tempPassword().slice(0, 4); const h = await hashPassword(pwd);
-  await db.batch([stmt(db, 'UPDATE users SET password_hash=?, password_salt=?, password_iter=?, must_change_password=1, failed_logins=0, locked_until=NULL, totp_secret_enc=NULL, updated_at=? WHERE id=?', h.hash, h.salt, h.iter, now(), u.id),
+  await db.batch([stmt(db, 'UPDATE users SET password_hash=?, password_salt=?, password_iter=?, must_change_password=0, failed_logins=0, locked_until=NULL, totp_secret_enc=NULL, updated_at=? WHERE id=?', h.hash, h.salt, h.iter, now(), u.id),
     revokeUserSessions(db, u.id), auditStmt(db, a.id, 'tech.reset', 'user', u.id)]);
   return c.json({ tempPassword: pwd });
 });

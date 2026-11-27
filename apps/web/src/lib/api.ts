@@ -690,7 +690,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     const code = data?.code ?? 'ERROR';
     const message = i18n.t(code, { ns: 'errors', defaultValue: data?.message ?? '出了点问题，请再试一次' });
     const e = new ApiErr(res.status, code, message, data?.details);
-    if (e.code === 'UNAUTHENTICATED' || e.code === 'MUST_CHANGE_PASSWORD') window.dispatchEvent(new CustomEvent('taiyue:auth', { detail: e.code }));
+    if (e.code === 'UNAUTHENTICATED') window.dispatchEvent(new CustomEvent('taiyue:auth', { detail: e.code }));
     throw e;
   }
   const steps = onboardingStepsForOperation(apiActorRole, method, path, opts.body, data);

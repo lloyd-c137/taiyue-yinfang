@@ -83,11 +83,28 @@ export function TechAccounts() {
   const me = useMe(); const qc = useQueryClient();
   const q = useQuery({ queryKey: ['tech-accounts'], queryFn: () => api<{ items: any[] }>('/tech/accounts') });
   const [add, setAdd] = useState(false), [f, setF] = useState({ login: '', displayName: '' }), [secret, setSecret] = useState<{ login: string; pwd: string } | null>(null), [err, setErr] = useState<string | null>(null);
+  const [testRole, setTestRole] = useState<'ADMIN' | 'TEACHER' | 'TECH'>('TEACHER');
+  const [testSecret, setTestSecret] = useState<{ login: string; name: string; role: string; pwd: string } | null>(null);
   const create = useMutation({ mutationFn: () => api<{ tempPassword: string }>('/tech/accounts', { body: f }), onSuccess: (r) => { setAdd(false); setSecret({ login: f.login, pwd: r.tempPassword }); setF({ login: '', displayName: '' }); qc.invalidateQueries({ queryKey: ['tech-accounts'] }); }, onError: (e: any) => setErr(e.message) });
   const act = useMutation({ mutationFn: (p: { u: any; a: string }) => api<any>(`/tech/accounts/${p.u.id}/${p.a}`, { method: 'POST' }), onSuccess: (r, p) => { if (r.tempPassword) setSecret({ login: p.u.login, pwd: r.tempPassword }); qc.invalidateQueries({ queryKey: ['tech-accounts'] }); }, onError: (e: any) => setErr(e.message) });
+  const createTest = useMutation({ mutationFn: () => api<{ login: string; displayName: string; role: string; tempPassword: string }>('/tech/test-accounts', { method: 'POST', body: { role: testRole } }), onSuccess: (r) => setTestSecret({ login: r.login, name: r.displayName, role: r.role, pwd: r.tempPassword }), onError: (e: any) => setErr(e.message) });
   return (
     <>
-      <div className="spread"><h1 style={{ fontSize: 32, fontWeight: 900 }}>技术员账号</h1><button className="btn btn-g btn-sm" onClick={() => { setErr(null); setAdd(true); }}><Icon n="plus" w={3} />加一个技术员</button></div>
+      <h1 style={{ fontSize: 32, fontWeight: 900 }}>测试账号</h1>
+      <section className="card col" style={{ padding: 20, maxWidth: 760, gap: 14 }}>
+        <b className="big">生成测试账号和临时密码</b>
+        <p className="note" style={{ margin: 0 }}>账号会创建在当前门店，权限与所选角色相同，可访问或修改真实业务数据。请仅用于受控测试，密码只显示一次。</p>
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          <label htmlFor="test-account-role">角色</label>
+          <select id="test-account-role" className="input" value={testRole} onChange={(e) => setTestRole(e.target.value as typeof testRole)} style={{ width: 200 }}>
+            <option value="TEACHER">老师</option><option value="ADMIN">管理员</option><option value="TECH">技术员</option>
+          </select>
+          <button className="btn btn-g btn-sm" disabled={createTest.isPending} onClick={() => { setErr(null); createTest.mutate(); }}>生成账号</button>
+        </div>
+        {err && <p className="err">{err}</p>}
+      </section>
+      <h1 style={{ fontSize: 32, fontWeight: 900, marginTop: 32 }}>技术员账号</h1>
+      <div className="spread"><p className="note">管理当前门店内的技术员账号。</p><button className="btn btn-g btn-sm" onClick={() => { setErr(null); setAdd(true); }}><Icon n="plus" w={3} />加一个技术员</button></div>
       <p className="note">技术员是平台的开发者，用这个后台接订单、调试。技术员是平台 root：能进门店后台做任何事，门店管理员的「账号」里看不到这些账号。</p>
       {!q.data ? <Loading /> : <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>名字</th><th>账号</th><th>状态</th><th>最近登录</th><th /></tr></thead><tbody>
         {q.data.items.map((u) => <tr key={u.id}><td><span className="row"><Avatar name={u.name} s={32} />{u.name}{u.id === me.id ? <span className="note">（我）</span> : null}</span></td><td>{u.login}</td>
@@ -105,8 +122,16 @@ export function TechAccounts() {
       {secret && <Modal label="临时密码" onClose={() => setSecret(null)}>
         <h2 style={{ fontSize: 22, fontWeight: 900 }}>临时密码（只显示这一次）</h2>
         <p>账号 <b>{secret.login}</b> · 临时密码 <code style={{ fontSize: 18, background: '#F8F6F2', padding: '4px 8px', borderRadius: 8 }}>{secret.pwd}</code></p>
-        <p className="note">第一次登录会让他改密码（至少 10 位）。</p>
+        <p className="note">密码只显示这一次，请妥善保存并交给账号使用者。</p>
         <button className="btn btn-g" onClick={() => setSecret(null)}>记下了</button>
+      </Modal>}
+      {testSecret && <Modal label="测试账号临时密码" onClose={() => setTestSecret(null)}>
+        <h2 style={{ fontSize: 22, fontWeight: 900 }}>测试账号已生成</h2>
+        <p>{testSecret.name}（{testSecret.role === 'ADMIN' ? '管理员' : testSecret.role === 'TEACHER' ? '老师' : '技术员'}）</p>
+        <p>账号 <b>{testSecret.login}</b></p>
+        <p>临时密码 <code style={{ fontSize: 18, background: '#F8F6F2', padding: '4px 8px', borderRadius: 8 }}>{testSecret.pwd}</code></p>
+        <p className="note">密码只显示这一次。请妥善保存并交给测试人员。</p>
+        <button className="btn btn-g" onClick={() => setTestSecret(null)}>记下了</button>
       </Modal>}
     </>
   );
