@@ -102,7 +102,7 @@ python3 scripts/ui_smoke.py      # 用 Chrome 走三端主流程，截图在 tes
 | `pnpm --filter @taiyue/shared test` | 状态机、价格、印章版式单测 |
 | `pnpm -r typecheck` | 前端、API、共享包类型检查 |
 | `cd gateway && python3 -m pytest tests` | 印章引擎、白文、缺字、把手卡扣、同盘排版（32 项） |
-| `scripts/e2e.py` | 接口端到端 109 项（自动模式：真实网关 + 模拟 P2S；人工模式：技术员订单全流程、下单即扣分、撤回登分、学生档案、批量调价、身份隔离） |
+| `scripts/e2e.py` | 接口端到端 118 项（自动模式：真实网关 + 模拟 P2S；人工模式：技术员订单全流程、下单即扣分、撤回登分、学生档案、批量调价、身份隔离） |
 | `scripts/ui_smoke.py` | 浏览器端到端 48 项（三个身份的新手教程、登分/撤回、帮兑换、技术员订单、管理员页面不出现「打印」、把手积分表） |
 
 ## 部署到 Cloudflare

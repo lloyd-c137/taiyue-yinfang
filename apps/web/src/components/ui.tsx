@@ -16,19 +16,29 @@ export function Coin({ s = 22 }: { s?: number }) {
   );
 }
 
+/** 吉祥物「印印熊」：一整个圆团身体（Duo 式结构），四色扁平。mood=open 张嘴笑；prop=wave 挥手；prop=box 欢呼 */
 export function Mascot({ s = 120, mood = 'smile', prop, className }: { s?: number; mood?: 'smile' | 'open'; prop?: 'wave' | 'box'; className?: string }) {
-  const h = prop === 'box' ? 140 : 124;
+  const M = '#D98A4E', D = '#BF743A', C = '#FCE6C8', K = '#3B2A22', P = '#F59A93', F = '#A9632D';
+  const cheer = prop === 'box';
+  const arm = (cx: number, cy: number, r: number) => <ellipse cx={cx} cy={cy} rx="13" ry="24" fill={D} transform={`rotate(${r} ${cx} ${cy})`} />;
   return (
-    <svg className={className} style={{ width: s, height: (s * h) / 120, flex: 'none' }} viewBox={`0 0 120 ${h}`} role="img" aria-label="吉祥物小印">
-      <rect x="44" y="4" width="32" height="24" rx="10" fill="#B07A4C" /><rect x="44" y="4" width="32" height="10" rx="5" fill="#C9935F" />
-      <rect x="12" y="26" width="96" height="92" rx="26" fill="#A52A23" /><rect x="12" y="22" width="96" height="90" rx="26" fill="#D23B32" />
-      <ellipse cx="44" cy="62" rx="9" ry="11" fill="#fff" /><ellipse cx="76" cy="62" rx="9" ry="11" fill="#fff" />
-      <circle cx="46" cy="64" r="5" fill="#2A1A18" /><circle cx="78" cy="64" r="5" fill="#2A1A18" />
-      <circle cx="48" cy="61" r="1.8" fill="#fff" /><circle cx="80" cy="61" r="1.8" fill="#fff" />
-      <ellipse cx="32" cy="80" rx="7" ry="4" fill="#F28B82" opacity=".8" /><ellipse cx="88" cy="80" rx="7" ry="4" fill="#F28B82" opacity=".8" />
-      {mood === 'open' ? <path d="M47 80 q13 16 26 0 z" fill="#5A1612" /> : <path d="M48 82 q12 10 24 0" stroke="#5A1612" strokeWidth="4" fill="none" strokeLinecap="round" />}
-      {prop === 'wave' && <><path d="M104 58 q14 -14 8 -30" stroke="#A52A23" strokeWidth="9" fill="none" strokeLinecap="round" /><circle cx="111" cy="27" r="7" fill="#D23B32" /></>}
-      {prop === 'box' && <><rect x="30" y="92" width="60" height="36" rx="6" fill="#F5B90F" stroke="#C99400" strokeWidth="3" /><rect x="55" y="92" width="10" height="36" fill="#D23B32" /></>}
+    <svg className={`mascot${className ? ` ${className}` : ''}`} style={{ width: s, height: s, flex: 'none' }} viewBox="10 22 180 176" role="img" aria-label="吉祥物印印熊">
+      <ellipse cx="100" cy="192" rx="50" ry="6" fill="#000" opacity=".08" />
+      <circle cx="54" cy="48" r="21" fill={M} /><circle cx="146" cy="48" r="21" fill={M} />
+      <circle cx="54" cy="48" r="10" fill={P} /><circle cx="146" cy="48" r="10" fill={P} />
+      <g className="mascot-arm-l">{cheer ? arm(28, 92, -35) : arm(30, 136, 18)}</g>
+      <g className={prop ? 'mascot-arm-r wave' : 'mascot-arm-r'}>{prop ? arm(172, 92, 35) : arm(170, 136, -18)}</g>
+      <ellipse cx="78" cy="184" rx="16" ry="9" fill={F} /><ellipse cx="122" cy="184" rx="16" ry="9" fill={F} />
+      <path d="M100 34 C152 34 172 74 172 118 C172 162 142 184 100 184 C58 184 28 162 28 118 C28 74 48 34 100 34Z" fill={M} />
+      <ellipse cx="100" cy="164" rx="34" ry="18" fill={C} />
+      <ellipse cx="54" cy="124" rx="10" ry="6" fill={P} opacity=".7" /><ellipse cx="146" cy="124" rx="10" ry="6" fill={P} opacity=".7" />
+      {cheer
+        ? <><path d="M58 98 Q74 78 90 98" fill="none" stroke={K} strokeWidth="8" strokeLinecap="round" /><path d="M110 98 Q126 78 142 98" fill="none" stroke={K} strokeWidth="8" strokeLinecap="round" /></>
+        : <g className="mascot-eyes"><circle cx="74" cy="94" r="23" fill="#fff" /><circle cx="126" cy="94" r="23" fill="#fff" />
+          <circle cx="78" cy="98" r="12" fill={K} /><circle cx="122" cy="98" r="12" fill={K} />
+          <circle cx="82" cy="93" r="4.5" fill="#fff" /><circle cx="126" cy="93" r="4.5" fill="#fff" /></g>}
+      <ellipse cx="100" cy="128" rx="17" ry="12" fill={C} /><ellipse cx="100" cy="122" rx="8" ry="5.5" fill={K} />
+      {mood === 'open' || prop ? <path d="M90 130 Q100 146 110 130 Z" fill={K} /> : <path d="M92 131 Q100 138 108 131" fill="none" stroke={K} strokeWidth="3.5" strokeLinecap="round" />}
     </svg>
   );
 }

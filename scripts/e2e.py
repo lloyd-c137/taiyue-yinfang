@@ -66,14 +66,7 @@ adm = U('admin')
 r = adm.r('POST', '/auth/setup', {'token': args.setup_token, 'login': 'admin', 'displayName': '张敏', 'password': 'admin-pass-123'})
 check(r.status_code in (200, 409), '首个管理员创建（或已存在）')
 r = login(adm, 'admin', 'admin-pass-123')
-check(r['mfa'] in ('setup', 'verify'), '管理员必须二次验证')
-check(adm.r('GET', '/admin/today').json()['code'] == 'MFA_REQUIRED', '未完成二次验证不能进后台')
-secret_file = ROOT / '.e2e-admin-totp'
-if r['mfa'] == 'setup':
-    s = adm.ok('GET', '/auth/mfa/setup')['secret']; secret_file.write_text(s)
-secret = secret_file.read_text().strip()
-adm.ok('POST', '/auth/mfa', {'code': totp(secret)})
-check(adm.ok('GET', '/admin/settings')['printMode'] == 'MANUAL', '默认是技术员手动打印（不连打印机）')
+check(not r.get('mfa'), '管理员只用账号密码登录（没有手机验证器）')
 
 print('K 技术员（平台开发者）身份')
 r = U('x').r('POST', '/auth/setup-tech', {'token': 'wrong', 'login': 'dev1', 'displayName': '开发者', 'password': 'tech-pass-1234'})
@@ -81,11 +74,21 @@ check(r.status_code == 403, '没有部署口令不能建技术员')
 r = U('x').r('POST', '/auth/setup-tech', {'token': args.setup_token, 'login': 'dev1', 'displayName': '小周', 'password': 'tech-pass-1234'})
 check(r.status_code in (200, 409), '用部署口令建第一个技术员')
 tk = U('tech'); lr = login(tk, 'dev1', 'tech-pass-1234')
-check(lr['role'] == 'TECH' and lr['mfa'] in ('setup', 'verify'), '技术员登录也要手机验证器')
-tsf = ROOT / '.e2e-tech-totp'
-if lr['mfa'] == 'setup': tsf.write_text(tk.ok('GET', '/auth/mfa/setup')['secret'])
-tk.ok('POST', '/auth/mfa', {'code': totp(tsf.read_text().strip())})
-check(tk.r('GET', '/admin/accounts').status_code == 403, '技术员管不了门店的老师、学生账号')
+check(lr['role'] == 'TECH' and not lr.get('mfa'), '技术员只用账号密码登录')
+check(tk.r('GET', '/admin/accounts').status_code == 200, '技术员是平台 root：门店账号也能管')
+check(adm.r('GET', '/admin/printers').status_code == 403, '门店管理员调不到打印机接口')
+check(adm.r('GET', '/admin/gateways').status_code == 403, '门店管理员调不到网关接口')
+check('printMode' not in adm.ok('GET', '/admin/settings'), '门店管理员的设置里没有打印设置')
+_td = adm.ok('GET', '/admin/today')
+check('printMode' not in _td and 'printersTotal' not in _td['stats'] and isinstance(_td.get('lessons'), list), '管理员「今天」：有今天的课，没有任何打印信息')
+check(tk.r('GET', '/admin/printers').status_code == 200 and 'printMode' in tk.ok('GET', '/admin/settings'), '技术员能看打印机和打印设置')
+check(tk.r('GET', '/admin/printers').status_code == 200, '技术员能管打印机')
+check(adm.r('GET', '/admin/printers').status_code == 403, '门店管理员调不到打印机接口')
+check(adm.r('GET', '/tech/orders?tab=new').status_code == 403, '门店管理员进不了技术后台')
+_today = adm.ok('GET', '/admin/today')
+check('printMode' not in _today and 'gatewayOnline' not in _today and 'printersTotal' not in _today['stats'], '门店管理员的「今天」里没有任何打印/设备信息')
+check('printMode' not in adm.ok('GET', '/admin/settings'), '门店管理员的设置里没有打印方式')
+check(tk.ok('GET', '/admin/settings').get('printMode') in ('MANUAL', 'AUTO'), '技术员能看到打印方式')
 check(not any(x['role'] == 'TECH' for x in adm.ok('GET', '/admin/accounts')['items']), '门店管理员的账号列表里看不到技术员')
 check(adm.r('GET', '/tech/orders').status_code == 403 and adm.r('GET', '/tech/accounts').status_code == 403, '门店管理员进不了技术员后台')
 dev2 = f'dev{int(time.time()) % 100000}'
@@ -108,16 +111,16 @@ s1 = next(a for a in accs if a['login'] == f'S{suffix}1'); s2 = next(a for a in 
 for s in (s1, s2): adm.ok('PATCH', f"/admin/accounts/{s['id']}", {'classIds': [cls]})
 
 print('打印机、网关、字体、把手')
-gw = adm.ok('POST', '/admin/gateways', {'name': 'e2e 网关'})
-p1 = adm.ok('POST', '/admin/printers', {'name': f'P2S-A{suffix}', 'serial': f'SIMA{suffix}', 'lanIp': '10.0.0.11', 'driver': 'SIMULATED', 'gatewayId': gw['id']})['id']
-p2 = adm.ok('POST', '/admin/printers', {'name': f'P2S-B{suffix}', 'serial': f'SIMB{suffix}', 'lanIp': '10.0.0.12', 'driver': 'SIMULATED', 'gatewayId': gw['id']})['id']
+gw = tk.ok('POST', '/admin/gateways', {'name': 'e2e 网关'})
+p1 = tk.ok('POST', '/admin/printers', {'name': f'P2S-A{suffix}', 'serial': f'SIMA{suffix}', 'lanIp': '10.0.0.11', 'driver': 'SIMULATED', 'gatewayId': gw['id']})['id']
+p2 = tk.ok('POST', '/admin/printers', {'name': f'P2S-B{suffix}', 'serial': f'SIMB{suffix}', 'lanIp': '10.0.0.12', 'driver': 'SIMULATED', 'gatewayId': gw['id']})['id']
 font = find_font()
 fid = adm.ok('POST', '/admin/fonts', files={'file': (Path(font).name, open(font, 'rb').read())}, data={'name': '测试宋体', 'styleTag': '宋', 'licenseNote': 'SIL OFL'})['id']
 env = dict(os.environ, TAIYUE_API=args.api, TAIYUE_GATEWAY_TOKEN=gw['token'], TAIYUE_DATA_DIR=str(ROOT / 'gateway/var/e2e'), TAIYUE_SIM_SPEED='400', TAIYUE_SIM_JOB_SECONDS='1200', PYTHONPATH=str(ROOT / 'gateway'))
 gwp = subprocess.Popen([sys.executable, '-m', 'taiyue_gateway', 'run'], env=env, cwd=str(ROOT / 'gateway'), stdout=open('/tmp/taiyue-gateway.log', 'w'), stderr=subprocess.STDOUT)
 try:
-    check(wait(lambda: adm.ok('GET', '/admin/today')['gatewayOnline'], '网关上线'), '门店网关连上云端')
-    wait(lambda: all(p['status'] == 'IDLE' for p in adm.ok('GET', '/admin/printers')['items'] if p['id'] in (p1, p2)), '模拟打印机空闲')
+    check(wait(lambda: tk.ok('GET', '/admin/today')['gatewayOnline'], '网关上线'), '门店网关连上云端')
+    wait(lambda: all(p['status'] == 'IDLE' for p in tk.ok('GET', '/admin/printers')['items'] if p['id'] in (p1, p2)), '模拟打印机空闲')
     check(True, '两台模拟 P2S 上报遥测、状态为空着')
 
     print('M 上传把手（自动装卡扣）')
@@ -178,20 +181,20 @@ try:
     check(proof.status_code == 200 and proof.content[:4] == b'\x89PNG', '老师能看到最终校样')
 
     print('F 调度：一键开始 + 平台确认')
-    adm.ok('PUT', '/admin/settings', {'printStartFrom': '00:00', 'printStartTo': '00:00'})
-    chk = adm.ok('POST', '/admin/dispatch/check', {'taskId': task['id'], 'printerId': p1})
+    tk.ok('PUT', '/admin/settings', {'printStartFrom': '00:00', 'printStartTo': '00:00'})
+    chk = tk.ok('POST', '/admin/dispatch/check', {'taskId': task['id'], 'printerId': p1})
     check(any(c['id'] == 'window' and not c['ok'] for c in chk['checks']), '不在允许打印的时间段，不能开始')
-    adm.ok('PUT', '/admin/settings', {'printStartFrom': '00:00', 'printStartTo': '23:59'})   # 测试随时可跑
-    d = adm.ok('GET', '/admin/dispatch?tab=ready')
+    tk.ok('PUT', '/admin/settings', {'printStartFrom': '00:00', 'printStartTo': '23:59'})   # 测试随时可跑
+    d = tk.ok('GET', '/admin/dispatch?tab=ready')
     item = next(x for x in d['items'] if x['id'] == task['id'])
     sug = item['suggestion']
-    check(sug and sug['ok'] and sug['printerId'] == p1, f"系统自动选了颜色对得上的打印机：{sug['printerName']}")
-    chk = adm.ok('POST', '/admin/dispatch/check', {'taskId': task['id'], 'printerId': p2})
+    check(sug and sug['ok'] and sug['printerId'] == p1, f"系统自动选了颜色对得上的打印机：{sug['printerName']} {sug.get('problem')}")
+    chk = tk.ok('POST', '/admin/dispatch/check', {'taskId': task['id'], 'printerId': p2})
     check(any(c['id'] == 'colors' and not c['ok'] for c in chk['checks']), '另一台没有橙色料 → 料对不上')
-    check(adm.r('POST', '/admin/dispatch/start', {'taskId': task['id'], 'printerId': p2, 'bedClearConfirmed': True}).status_code == 422, '检查不通过就不能开始')
-    check(adm.r('POST', '/admin/dispatch/start', {'taskId': task['id'], 'printerId': p1}).status_code == 400, '没有确认平台清空不能开始')
-    adm.ok('POST', '/admin/dispatch/start', {'taskId': task['id'], 'printerId': p1, 'bedClearConfirmed': True})
-    check(adm.r('POST', '/admin/dispatch/start', {'taskId': task['id'], 'printerId': p1, 'bedClearConfirmed': True}).status_code in (409, 422), '同一单不能开两次')
+    check(tk.r('POST', '/admin/dispatch/start', {'taskId': task['id'], 'printerId': p2, 'bedClearConfirmed': True}).status_code == 422, '检查不通过就不能开始')
+    check(tk.r('POST', '/admin/dispatch/start', {'taskId': task['id'], 'printerId': p1}).status_code == 400, '没有确认平台清空不能开始')
+    tk.ok('POST', '/admin/dispatch/start', {'taskId': task['id'], 'printerId': p1, 'bedClearConfirmed': True})
+    check(tk.r('POST', '/admin/dispatch/start', {'taskId': task['id'], 'printerId': p1, 'bedClearConfirmed': True}).status_code in (409, 422), '同一单不能开两次')
     td = wait(lambda: (lambda d: d if d['task']['status'] in ('PRINTING', 'COMPLETED') else None)(tea.ok('GET', f"/tasks/{task['id']}")), '开始打印', 60)
     check(td['task']['captured'] and tea.ok('GET', f"/wallet?studentId={s1['id']}")['balance'] == 100 - q['total'], '开始打印不会重复扣分')
 
@@ -199,12 +202,12 @@ try:
     td = wait(lambda: (lambda d: d if d['task']['status'] == 'COMPLETED' else None)(tea.ok('GET', f"/tasks/{task['id']}")), '打印完成', 120)
     check(td['pickup'] and 'code' not in td['pickup'], '完成后等着交给学生（不再有取件码）')
     check(any(x['id'] == task['id'] for x in adm.ok('GET', '/tasks?status=COMPLETED')['items']), '出现在「发成品」名单里')
-    pr = next(p for p in adm.ok('GET', '/admin/printers')['items'] if p['id'] == p1)
+    pr = next(p for p in tk.ok('GET', '/admin/printers')['items'] if p['id'] == p1)
     check(pr['needsBedClear'], '打印机进入「等着清理」，清理前不能接新单')
     w = tea.ok('GET', f"/wallet?studentId={s1['id']}"); check(w['balance'] == 100 - q['total'] and w['held'] == 0, '扣分正确，预留清零')
     adm.ok('POST', '/pickups/confirm', {'taskIds': [task['id']]})
     check(tea.ok('GET', f"/tasks/{task['id']}")['task']['status'] == 'PICKED_UP', '交给学生后状态「已交给学生」')
-    adm.ok('POST', f'/admin/printers/{p1}/bed-clear')
+    tk.ok('POST', f'/admin/printers/{p1}/bed-clear')
 
     print('H 取消')
     q2 = tea.ok('POST', '/quotes', {'studentId': s2['id'], 'handleModelId': mid, 'quantity': 1})
@@ -219,13 +222,13 @@ try:
     gwp.terminate(); gwp.wait(10)
     env['TAIYUE_SIM_FAIL_AT'] = '30'
     gwp = subprocess.Popen([sys.executable, '-m', 'taiyue_gateway', 'run'], env=env, cwd=str(ROOT / 'gateway'), stdout=open('/tmp/taiyue-gateway.log', 'a'), stderr=subprocess.STDOUT)
-    wait(lambda: next(p for p in adm.ok('GET', '/admin/printers')['items'] if p['id'] == p1)['status'] == 'IDLE', '网关重连', 60)
+    wait(lambda: next(p for p in tk.ok('GET', '/admin/printers')['items'] if p['id'] == p1)['status'] == 'IDLE', '网关重连', 60)
     time.sleep(2)
-    adm.ok('POST', '/admin/dispatch/start', {'taskId': t3['id'], 'printerId': p1, 'bedClearConfirmed': True})
+    tk.ok('POST', '/admin/dispatch/start', {'taskId': t3['id'], 'printerId': p1, 'bedClearConfirmed': True})
     td = wait(lambda: (lambda d: d if d['task']['status'] == 'EXCEPTION' else None)(adm.ok('GET', f"/tasks/{t3['id']}")), '失败', 120)
     check(td['task']['failureCode'] == 'NOZZLE_CLOG', '打印失败上报为「喷头堵了」')
     tea.ok('POST', f"/tasks/{t3['id']}/issues", {'type': 'BAD_PRINT', 'description': '打到一半停了'})
-    prob = adm.ok('GET', '/admin/dispatch?tab=problem')
+    prob = tk.ok('GET', '/admin/dispatch?tab=problem')
     check(any(x['id'] == t3['id'] for x in prob['items']), '出现在「有问题」')
     adm.ok('POST', f"/tasks/{t3['id']}/resolve".replace('/tasks', '/admin/tasks'), {'action': 'refund'})
     w2 = tea.ok('GET', f"/wallet?studentId={s2['id']}"); check(w2['balance'] == 100 and w2['held'] == 0, '退分到账')
@@ -246,7 +249,7 @@ try:
     rep = adm.ok('GET', '/admin/reports/summary')
     check(rep['kpi']['tasks'] >= 3 and rep['kpi']['granted'] >= 200, '数据看板来自真实数据')
     csv = adm.r('GET', '/admin/reports/export'); check(csv.status_code == 200 and '任务号' in csv.text, '导出表格')
-    adm.ok('POST', f'/admin/printers/{p1}/bed-clear')
+    tk.ok('POST', f'/admin/printers/{p1}/bed-clear')
 
     print('R 数据与埋点')
     fl = 'e2e-flow-1'
@@ -332,13 +335,13 @@ try:
     print('S 撤回登分与学生档案')
     q0 = tea.ok('GET', '/points/quota')['granted']
     w0 = tea.ok('GET', f"/students/{s1['id']}")['student']['available']
-    g = tea.ok('POST', '/points/grants', {'studentIds': [s1['id'], s2['id']], 'direction': 'ADD', 'amount': 9, 'reason': '书写进步'}, key='e2e-undo-1')
+    g = tea.ok('POST', '/points/grants', {'studentIds': [s1['id'], s2['id']], 'direction': 'ADD', 'amount': 9, 'reason': '书写进步'}, key=f'e2e-undo-1-{suffix}')
     check(tea.ok('GET', '/points/quota')['granted'] == q0 + 18, '登分占用老师当天额度')
     u = tea.ok('POST', f"/points/grants/{g['batchId']}/undo")
     check(u['students'] == 2 and tea.ok('GET', f"/students/{s1['id']}")['student']['available'] == w0, '老师点错了能整次撤回，积分回到原样')
     check(tea.ok('GET', '/points/quota')['granted'] == q0, '撤回后当天额度还给老师')
     check(tea.r('POST', f"/points/grants/{g['batchId']}/undo").status_code == 409, '同一次不能撤回两遍')
-    ag = adm.ok('POST', '/points/grants', {'studentIds': [s1['id']], 'direction': 'ADD', 'amount': 3, 'reason': '作品获奖'}, key='e2e-undo-2')
+    ag = adm.ok('POST', '/points/grants', {'studentIds': [s1['id']], 'direction': 'ADD', 'amount': 3, 'reason': '作品获奖'}, key=f'e2e-undo-2-{suffix}')
     pf = tea.ok('GET', f"/students/{s1['id']}")
     row = next(l for l in pf['ledger'] if l['batchId'] == ag['batchId'])
     check(not row['canUndo'] and tea.r('POST', '/points/reversals', {'ledgerId': row['id']}).status_code == 403, '老师不能撤回别人登的分')

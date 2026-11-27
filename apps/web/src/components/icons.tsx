@@ -35,6 +35,7 @@ const P: Record<string, string> = {
   hour: '<path d="M6 3h12M6 21h12M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9"/>',
   thermo: '<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  help: '<circle cx="12" cy="12" r="9.5"/><path d="M9.4 9.3a2.7 2.7 0 0 1 5.2 1c0 1.9-2.6 2.4-2.6 4"/><circle cx="12" cy="17.6" r=".6" fill="currentColor"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   broken: '<path d="M4 4h7l-2 6 4 2-2 8H4z"/><path d="M14 4h6v16h-5l2-7-4-2z"/>',
   type: '<path d="M4 7V5h16v2M9 19h6M12 5v14"/>',
