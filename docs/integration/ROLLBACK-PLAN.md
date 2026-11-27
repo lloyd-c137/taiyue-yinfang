@@ -1,8 +1,20 @@
 # Rollback Plan
 
-Status: verified Worker-only rollback mechanism; database recovery NOT_TESTED.
+Status: Worker-only rollback is verified; exact staging snapshot restore and file-level migration retry passed locally. Production D1 recovery and process-loss recovery remain NOT_TESTED.
 
 - Current Worker is on prior version `f78cdce8-d133-4f8c-9428-e948b962baa5` after rollback from `61561878-492e-4fa5-ad99-6fcd0ce3c5c6`.
 - The rollback was successful and `/api/v1/health` returned `env=staging` afterwards.
 - Wrangler explicitly states Worker rollback does not roll back D1, R2, KV, or Durable Object bindings/data.
-- Therefore, never treat code rollback as database rollback. Any future migration requires an independently verified backup/restore rehearsal and a compatibility plan for both old and new Worker code.
+- The exact 2026-11-27 staging backup was restored to isolated local Wrangler D1 and migrated through main `0044`; integrity and FK checks passed. An intentionally failing `0045` rolled back without a ledger row, and a corrected retry committed once. Temporary copies were deleted. This verifies restore and per-file failure/retry behavior only; it does not simulate process termination mid-transaction.
+- The runtime smoke Worker started against that migrated local copy and accepted a synthetic unified TECH login. No real staging or production account was written, and no Worker deployment occurred.
+
+## Future rollback decision sequence
+
+1. Detect failure and suspend new business/device writes. Preserve the failed Worker logs and D1 migration ledger without dumping personal rows into logs.
+2. Identify the active Worker version and exact D1 migration entries from read-only checks. Decide separately whether the failure is code-only, schema-only, or data-related.
+3. For a code-only defect, route back to the verified compatible Worker. Confirm it supports the current D1 schema; never assume Worker rollback restores schema or data.
+4. For a schema/data defect, do not apply inverse SQL speculatively. Follow the target-specific rehearsed forward-repair or restore procedure, including any writes made after migration.
+5. Restore only from the verified backup using the reviewed D1 recovery procedure. Validate integrity, foreign keys, role constraints, balances, orders, models/R2 references and session validity before reopening writes.
+6. Resume traffic only after owner acceptance of the Worker/D1 pair and a recorded smoke test. Re-test account login and store scoping without touching real devices.
+
+Production backup/restore, application-level data reconciliation, and process-loss/interruption recovery are not yet rehearsed. No production migration or cutover is authorized by this plan.
