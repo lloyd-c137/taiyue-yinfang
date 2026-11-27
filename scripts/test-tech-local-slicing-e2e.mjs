@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile, chmod, rm, realpath, symlink, readFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
 const apiOrigin = process.env.TAIYUE_API_URL;
 const connectorHome = process.env.TAIYUE_CONNECTOR_HOME;
 const connectorPort = Number(process.env.TAIYUE_LOCAL_CONNECTOR_PORT);
+const localStateDir = process.env.TAIYUE_LOCAL_STATE_DIR;
+const repoDir = process.env.TAIYUE_REPO_DIR;
 const apiBase = `${apiOrigin}/api/v1`;
 const cookieName = '__Host-ty_sid';
 let connector;
@@ -69,8 +72,26 @@ async function waitForTerminalJob(cookie, jobId, timeoutMs) {
   return null;
 }
 
+async function waitForInvocationCount(logPath, count, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try { if ((await readFile(logPath, 'utf8')).trim().split('\n').length >= count) return; } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`Bambu Studio wrapper did not reach invocation ${count}`);
+}
+
+async function waitForCompletionCount(logPath, count, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try { if ((await readFile(logPath, 'utf8')).trim().split('\n').filter(Boolean).length >= count) return; } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error(`Bambu Studio wrapper did not finish invocation ${count}`);
+}
+
 try {
-  assert.ok(apiOrigin && connectorHome && connectorPort > 0, 'test runner environment is incomplete');
+  assert.ok(apiOrigin && connectorHome && connectorPort > 0 && localStateDir && repoDir, 'test runner environment is incomplete');
   const adminPassword = 'Local-Only-Slice-Admin-2026';
   await request('POST', `${apiBase}/auth/setup`, { json: {
     token: 'local-slicing-e2e-setup-token', login: 'slice-e2e-admin', displayName: '本地切片验收管理员', password: adminPassword,
@@ -84,12 +105,14 @@ try {
   const fixtureCli = path.join(fixtureApp, 'MacOS', 'BambuStudio');
   const fixtureProfiles = path.join(fixtureApp, 'Resources', 'profiles', 'BBL');
   const failureMarker = path.join(connectorHome, 'force-slicer-failure');
+  const holdMarker = path.join(connectorHome, 'hold-slicer');
   const invocationLog = path.join(connectorHome, 'slicer-invocations.log');
+  const completionLog = path.join(connectorHome, 'slicer-completions.log');
   await mkdir(path.dirname(fixtureCli), { recursive: true, mode: 0o700 });
   await mkdir(path.dirname(fixtureProfiles), { recursive: true, mode: 0o700 });
   await symlink(path.resolve(path.dirname(realCliPath), '../Resources/profiles/BBL'), fixtureProfiles);
   const quoteShell = (value) => `'${value.replaceAll("'", "'\\''")}'`;
-  await writeFile(fixtureCli, `#!/bin/sh\nprintf 'invoked\\n' >> ${quoteShell(invocationLog)}\nif [ -f ${quoteShell(failureMarker)} ]; then exit 23; fi\nexec ${quoteShell(realCliPath)} "$@"\n`, { mode: 0o700 });
+  await writeFile(fixtureCli, `#!/bin/sh\nprintf 'invoked\\n' >> ${quoteShell(invocationLog)}\nif [ -f ${quoteShell(failureMarker)} ]; then exit 23; fi\nwhile [ -f ${quoteShell(holdMarker)} ]; do sleep 0.1; done\n${quoteShell(realCliPath)} "$@"\nstatus=$?\nprintf 'completed\\n' >> ${quoteShell(completionLog)}\nexit "$status"\n`, { mode: 0o700 });
   await chmod(fixtureCli, 0o700);
   await writeFile(failureMarker, 'intentional isolated test failure\n', { mode: 0o600 });
 
@@ -208,13 +231,48 @@ try {
   assert.equal(failedDownload.status, 404, 'failed slicing attempt exposed a downloadable output');
 
   await rm(failureMarker, { force: true });
+  await writeFile(holdMarker, 'hold until stale-job timeout is observed\n', { mode: 0o600 });
+  const { data: staleAttempt } = await request('POST', `${apiBase}/tech/slicing/jobs`, { cookie: techCookie, json: {
+    modelId: model.id, gatewayId: gateway.id, nozzleId: profile.id, filamentId: profile.filaments[0].id,
+  } });
+  await waitForInvocationCount(invocationLog, 2);
+  const backdate = spawnSync('pnpm', ['exec', 'wrangler', 'd1', 'execute', 'DB', '--local', '--persist-to', localStateDir,
+    '--command', `UPDATE model_slice_jobs SET updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-13 minutes') WHERE id='${staleAttempt.id}' AND status='RUNNING'; UPDATE gateway_commands SET sent_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-13 minutes') WHERE id='${staleAttempt.id}' AND status='SENT';`],
+  { cwd: path.join(repoDir, 'apps/api'), encoding: 'utf8' });
+  assert.equal(backdate.status, 0, `could not backdate isolated D1 slice job: ${backdate.stderr}`);
+  const { data: timeoutDiagnostic } = await request('POST', diagnosticUrl, { cookie: techCookie, json: {}, idempotencyKey: randomUUID() });
+  assert.equal(timeoutDiagnostic.status, 'QUEUED');
+  let staleJob;
+  const staleDeadline = Date.now() + 10_000;
+  while (Date.now() < staleDeadline) {
+    staleJob = (await getTechContext(techCookie)).jobs.find((item) => item.id === staleAttempt.id);
+    if (staleJob?.status === 'UNKNOWN') break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(staleJob?.status, 'UNKNOWN', `StoreHub did not expire the stale RUNNING slice job: ${JSON.stringify(staleJob)}`);
+  assert.equal(staleJob.errorCode, 'SLICE_RESULT_UNKNOWN');
+  const commandState = spawnSync('pnpm', ['exec', 'wrangler', 'd1', 'execute', 'DB', '--local', '--persist-to', localStateDir,
+    '--command', `SELECT status FROM gateway_commands WHERE id='${staleAttempt.id}';`],
+  { cwd: path.join(repoDir, 'apps/api'), encoding: 'utf8' });
+  assert.equal(commandState.status, 0, `could not read isolated D1 command status: ${commandState.stderr}`);
+  assert.match(commandState.stdout, /EXPIRED/, 'stale local slice command should expire, never replay');
+  const staleDownload = await fetch(`${apiBase}/tech/slicing/jobs/${encodeURIComponent(staleAttempt.id)}/file`, { headers: { cookie: `${cookieName}=${techCookie}` } });
+  assert.equal(staleDownload.status, 404, 'UNKNOWN slicing attempt exposed output');
+  await rm(holdMarker, { force: true });
+  await waitForCompletionCount(completionLog, 1);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const lateJob = (await getTechContext(techCookie)).jobs.find((item) => item.id === staleAttempt.id);
+  assert.equal(lateJob?.status, 'UNKNOWN', 'late slicer result must not revive an expired job');
+  assert.equal((await readFile(invocationLog, 'utf8')).trim().split('\n').length, 2, 'the expired job must not be replayed');
+  console.log('PASS StoreHub expires a backdated RUNNING slice command in isolated D1; late Connector result cannot revive or expose it');
+
   const { data: job } = await request('POST', `${apiBase}/tech/slicing/jobs`, { cookie: techCookie, json: {
     modelId: model.id, gatewayId: gateway.id, nozzleId: profile.id, filamentId: profile.filaments[0].id,
   } });
   assert.equal(job.status, 'QUEUED');
   const finalJob = await waitForTerminalJob(techCookie, job.id, 180_000);
   assert.equal(finalJob?.status, 'DONE', `slice job failed: ${finalJob?.errorCode ?? 'timeout'}; ${connectorErrors}`);
-  assert.equal((await readFile(invocationLog, 'utf8')).trim().split('\n').length, 2, 'successful retry did not invoke the real Bambu Studio CLI wrapper exactly once');
+  assert.equal((await readFile(invocationLog, 'utf8')).trim().split('\n').length, 3, 'successful retry did not invoke the real Bambu Studio CLI wrapper exactly once');
 
   const download = await fetch(`${apiBase}/tech/slicing/jobs/${encodeURIComponent(job.id)}/file`, { headers: { cookie: `${cookieName}=${techCookie}` } });
   assert.equal(download.status, 200, 'TECH could not download the completed same-store slice artifact');

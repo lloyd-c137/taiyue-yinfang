@@ -47,4 +47,6 @@ cd "$repo_dir"
 TAIYUE_API_URL="http://127.0.0.1:$api_port" \
 TAIYUE_CONNECTOR_HOME="$connector_home" \
 TAIYUE_LOCAL_CONNECTOR_PORT="$connector_port" \
+TAIYUE_LOCAL_STATE_DIR="$state_dir" \
+TAIYUE_REPO_DIR="$repo_dir" \
 node scripts/test-tech-local-slicing-e2e.mjs
