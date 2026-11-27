@@ -19,8 +19,6 @@ Status as of 2026-11-27.
 | Obsolete password-reset prompt | PASS (source, browser, build, i18n) | With local Vite, Wrangler Worker, and temporary local D1 running, Playwright loaded the unified login page, showed the remaining role guidance, found no reset prompt, and observed `/api/v1/auth/me` return 200. `pnpm i18n:check`, `pnpm typecheck`, and `pnpm build` pass. The first frontend-only check returned 500 because API was absent; it was repeated successfully with the local API running. |
 | P2S hardware | NOT_TESTED | No real device commands were run. |
 
-| Real P2S device / physical print quality | NOT_TESTED | The complete software path ran without connecting or issuing commands to a printer. |
-
 ## Integration branch checks
 
 | Check | Result | Evidence / limit |
