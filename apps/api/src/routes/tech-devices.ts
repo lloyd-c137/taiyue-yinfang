@@ -270,7 +270,8 @@ techDevices.post('/:id/native-operations/:operationId/control', async (c) => {
   const actor = c.get('actor'), db = c.env.DB, printerId = c.req.param('id'), operationId = c.req.param('operationId');
   const body = await c.req.json<any>().catch(() => ({}));
   const action = body.action;
-  if (!['pause', 'resume', 'stop'].includes(action) || body.onsiteConfirmed !== true) throw unprocessable('只允许在设备旁确认后暂停、继续或停止监督试印', 'NATIVE_CONTROL_CONFIRMATION_REQUIRED');
+  if (!['pause', 'resume', 'stop', 'speed'].includes(action) || body.onsiteConfirmed !== true) throw unprocessable('只允许在设备旁确认后控制监督试印', 'NATIVE_CONTROL_CONFIRMATION_REQUIRED');
+  if (action === 'speed' && ![1, 2, 3, 4].includes(body.level)) throw unprocessable('请选择有效的打印速度档位', 'NATIVE_SPEED_LEVEL_INVALID');
   const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 160) : '';
   if (!reason) throw unprocessable('请填写本次设备操作原因', 'NATIVE_CONTROL_REASON_REQUIRED');
   const dedupe = c.req.header('idempotency-key');
@@ -287,7 +288,7 @@ techDevices.post('/:id/native-operations/:operationId/control', async (c) => {
     FROM printer_native_operations n JOIN printers p ON p.id=n.printer_id AND p.store_id=?
     JOIN gateways g ON g.id=p.gateway_id AND g.store_id=p.store_id WHERE n.id=? AND n.printer_id=? AND n.kind='TRIAL_START'`, actor.storeId, operationId, printerId);
   if (!trial) throw notFound('找不到这次试印');
-  if (!['PRINTING','PAUSED'].includes(trial.status) || (action === 'pause' && trial.status !== 'PRINTING') || (action === 'resume' && trial.status !== 'PAUSED')) throw conflict('试印当前状态不允许执行此操作', 'TRIAL_STATE_MISMATCH');
+  if (!['PRINTING','PAUSED'].includes(trial.status) || (action === 'pause' && trial.status !== 'PRINTING') || (action === 'resume' && trial.status !== 'PAUSED') || (action === 'speed' && trial.status !== 'PRINTING')) throw conflict('试印当前状态不允许执行此操作', 'TRIAL_STATE_MISMATCH');
   if (!isRecent(trial.lastTelemetryAt) || !isRecent(trial.gatewayLastSeen) || trial.gatewayRevoked || trial.maintenance || trial.needs_bed_clear || trial.currentTaskId) throw conflict('设备连接或安全状态不满足操作条件', 'P2S_NATIVE_NOT_READY');
   const repeat = await one(db, `SELECT id FROM printer_native_operations WHERE printer_id=? AND kind=?
     AND status IN ('QUEUED','SENT','ACKED','COMPLETED','UNKNOWN') AND (status='UNKNOWN' OR created_at>=?)`,
@@ -296,7 +297,7 @@ techDevices.post('/:id/native-operations/:operationId/control', async (c) => {
     action === 'stop' ? 'P2S_STOP_ALREADY_REQUESTED' : 'P2S_CONTROL_ALREADY_REQUESTED');
   const timestamp = now(), commandId = id();
   const freshSince = new Date(Date.now() - ONLINE_MS).toISOString(), freshUntil = new Date(Date.now() + 5_000).toISOString();
-  const payload = { operationId: commandId, printerId };
+  const payload = { operationId: commandId, printerId, ...(action === 'speed' ? { level: body.level } : {}) };
   try {
     const inserted = await db.batch([
       stmt(db, `INSERT INTO printer_native_operations (id,printer_id,gateway_id,actor_id,dedupe_key,kind,status,payload_json,created_at,updated_at)
@@ -312,7 +313,8 @@ techDevices.post('/:id/native-operations/:operationId/control', async (c) => {
         commandId, `printer.native.${action}`, `native:${printerId}:${dedupe}`, JSON.stringify(payload), timestamp, printerId, actor.storeId, commandId),
       stmt(db, `INSERT INTO audit_logs (id,actor_id,action,entity_type,entity_id,detail_json,ip,created_at)
         SELECT ?,?,?,'printer',?,?,NULL,? WHERE EXISTS (SELECT 1 FROM printer_native_operations WHERE id=?)`,
-        id(), actor.id, `printer.trial.${action}.requested`, printerId, JSON.stringify({ trialOperationId: operationId, operationId: commandId, reason, onsiteConfirmed: true }), timestamp, commandId),
+        id(), actor.id, action === 'speed' ? 'printer.speed.requested' : `printer.trial.${action}.requested`, printerId,
+        JSON.stringify({ trialOperationId: operationId, operationId: commandId, reason, onsiteConfirmed: true, ...(action === 'speed' ? { level: body.level } : {}) }), timestamp, commandId),
     ]);
     if (Number(inserted[0]?.meta?.changes ?? 0) !== 1) throw conflict('设备状态已变化，未发送控制指令', 'P2S_NATIVE_STATE_CHANGED');
   } catch (error) {
@@ -321,7 +323,7 @@ techDevices.post('/:id/native-operations/:operationId/control', async (c) => {
   }
   kick(c.env, actor.storeId, (promise) => c.executionCtx.waitUntil(promise));
   invalidate(c.env, actor.storeId, { roles: ['ADMIN'], keys: [`printer:${printerId}`] }, (promise) => c.executionCtx.waitUntil(promise));
-  return c.json({ id: commandId, status: 'QUEUED', action }, 202);
+  return c.json({ id: commandId, status: 'QUEUED', action, ...(action === 'speed' ? { level: body.level } : {}) }, 202);
 });
 
 techDevices.post('/:id/trial-acceptance', async (c) => {

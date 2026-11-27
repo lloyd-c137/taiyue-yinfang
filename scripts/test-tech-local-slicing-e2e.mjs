@@ -182,6 +182,18 @@ try {
   });
   assert.equal(refusedControl.status, 422, 'native control must require onsite authorization before a command');
   assert.equal((await refusedControl.json()).code, 'NATIVE_CONTROL_CONFIRMATION_REQUIRED');
+  const refusedSpeed = await fetch(`${nativeUrl}/not-a-trial/control`, {
+    method: 'POST', headers: { cookie: `${cookieName}=${techCookie}`, 'x-requested-with': 'taiyue', 'content-type': 'application/json', 'idempotency-key': randomUUID() },
+    body: JSON.stringify({ action: 'speed', level: 3, onsiteConfirmed: false, reason: 'isolated gate check' }),
+  });
+  assert.equal(refusedSpeed.status, 422, 'speed control must require onsite authorization before a command');
+  assert.equal((await refusedSpeed.json()).code, 'NATIVE_CONTROL_CONFIRMATION_REQUIRED');
+  const invalidSpeed = await fetch(`${nativeUrl}/not-a-trial/control`, {
+    method: 'POST', headers: { cookie: `${cookieName}=${techCookie}`, 'x-requested-with': 'taiyue', 'content-type': 'application/json', 'idempotency-key': randomUUID() },
+    body: JSON.stringify({ action: 'speed', level: 5, onsiteConfirmed: true, reason: 'isolated validation check' }),
+  });
+  assert.equal(invalidSpeed.status, 422, 'speed control must reject unsupported levels before device lookup');
+  assert.equal((await invalidSpeed.json()).code, 'NATIVE_SPEED_LEVEL_INVALID');
   console.log('PASS TECH-only native operation scope and onsite confirmation gates; no native command dispatched');
   const filesStatus = (await request('GET', filesUrl, { cookie: techCookie })).data;
   assert.equal(filesStatus.canList, false, 'file listing must be disabled without fresh telemetry and a passed FTPS probe');
