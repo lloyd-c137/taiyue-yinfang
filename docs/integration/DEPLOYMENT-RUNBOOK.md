@@ -14,6 +14,8 @@ On 2026-11-27, Wrangler read-only schema and ledger snapshots matched the pinned
 
 The staging snapshot had 1 ADMIN, 1 TEACHER, 4 active ADMIN sessions, 1 active TEACHER session, 1 legacy TECH_OWNER and 2 legacy TECH sessions. It had no class memberships, points, orders or models. Main migration `0012` seeded 491 catalogue entries into the local migrated copy. This is expected target-main data, not preserved legacy data.
 
+The pinned legacy Worker source at `409a1b5c7eb3c09ebd5a0f983e29b8d11b036c7d` was also compiled and run against an isolated D1 upgraded through main `0044`. A synthetic legacy TECH_OWNER authenticated successfully, proving the old auth tables and verifier remain usable. With a second synthetic store present, legacy `/api/v1/tech/devices` returned printers from both stores while `/api/v1/tech/gateways` returned only the configured `main` store. This proves the pinned old Worker is not a safe rollback target after multi-store data is written. The test did not establish that this commit exactly matches the active Cloudflare Worker.
+
 ## Preconditions for any future remote migration
 
 - Obtain a fresh target-specific schema and migration-ledger snapshot; do not assume the staging fingerprint applies to production.
@@ -26,7 +28,7 @@ The staging snapshot had 1 ADMIN, 1 TEACHER, 4 active ADMIN sessions, 1 active T
 - Coordinate maintenance window, pause writes and document the exact point at which writes resume. Keep old and new Worker compatibility explicit across the D1 transition.
 - Validate the Node Connector version and Gateway protocol compatibility before routing device operations. Do not start real printer actions as part of a software health check.
 - Deploy the new Worker only after the database state is verified; confirm `/api/v1/health`, unified ADMIN/TEACHER/TECH login, same-store scope, TECH-only route guards, and non-device business smoke flows.
-- Keep Worker rollback and D1 recovery as separate procedures. A Worker rollback does not revert D1. If new-schema writes have occurred, stop traffic and use the rehearsed restore/forward-repair decision; do not blindly replay or roll back migration files.
+- Keep Worker rollback and D1 recovery as separate procedures. A Worker rollback does not revert D1. Do not roll back to the pinned legacy TECH Worker after multi-store data is present because its printer list is not store-scoped. If new-schema writes have occurred, stop traffic and use the rehearsed restore/forward-repair decision; do not blindly replay or roll back migration files.
 - Resume normal writes only after the owner verifies the database/Worker pair and records the outcome.
 
 ## Read-only bridge preflight

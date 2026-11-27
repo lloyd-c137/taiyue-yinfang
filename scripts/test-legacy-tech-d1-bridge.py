@@ -8,8 +8,11 @@ guarded bundle, and applies it locally. It never points at a remote database.
 from __future__ import annotations
 
 import importlib.util
+import base64
+import hashlib
 import json
 import os
+import socket
 import selectors
 import signal
 import shutil
@@ -17,6 +20,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,6 +95,132 @@ def build_fk_safe_0012() -> str:
         parts.extend(index[0] + ";" for index in indexes)
         parts.append(f"DROP TABLE _compat_{table};")
     return "\n".join(parts)
+
+
+def verify_legacy_worker_against_upgraded_d1(temp: Path, persist: Path, wrangler_config: Path) -> None:
+    """Run pinned legacy Worker source against the migrated disposable D1 copy."""
+    legacy_ref = "409a1b5c7eb3c09ebd5a0f983e29b8d11b036c7d"
+    worker_root = temp / "legacy-worker"
+    worker_root.mkdir(mode=0o700)
+    archive = subprocess.run(
+        ["git", "archive", "--format=tar", legacy_ref], cwd=ROOT,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
+    ).stdout
+    extracted = subprocess.run(["tar", "-xf", "-", "-C", str(worker_root)], input=archive,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if extracted.returncode:
+        raise AssertionError(f"could not extract pinned legacy Worker source: {extracted.stdout[-2000:]}")
+
+    # Recreate only the dependency symlinks needed by Wrangler; keep the exact
+    # legacy shared package source from the pinned archive.
+    api_dir = worker_root / "apps/api"
+    api_node_modules = api_dir / "node_modules"
+    api_node_modules.mkdir()
+    for entry in (ROOT / "apps/api/node_modules").iterdir():
+        if entry.name != "@taiyue":
+            (api_node_modules / entry.name).symlink_to(entry.resolve(), target_is_directory=entry.is_dir())
+    shared_scope = api_node_modules / "@taiyue"
+    shared_scope.mkdir()
+    (shared_scope / "shared").symlink_to(worker_root / "packages/shared", target_is_directory=True)
+    shared_modules = worker_root / "packages/shared/node_modules"
+    shared_modules.mkdir()
+    (shared_modules / "zod").symlink_to((ROOT / "apps/api/node_modules/zod").resolve(), target_is_directory=True)
+    web_dist = worker_root / "apps/web/dist"
+    web_dist.mkdir(parents=True)
+    (web_dist / "index.html").write_text("<!doctype html><title>isolated legacy Worker test</title>\n", encoding="utf-8")
+
+    password = b"Fixture-Legacy-Tech-2026"
+    salt = b"isolated-legacy-tech"
+    digest = hashlib.pbkdf2_hmac("sha256", password, salt, 210_000, dklen=32)
+    b64 = lambda value: base64.b64encode(value).decode("ascii")
+    update = wrangler_config.parent / "legacy-tech-account.sql"
+    update.write_text(
+        "UPDATE tech_owners SET password_hash='" + b64(digest) + "', password_salt='" + b64(salt) +
+        "', password_iter=210000 WHERE id='legacy-tech';\n"
+        "INSERT INTO stores(id,name,timezone) VALUES ('other','Synthetic Other Store','Asia/Shanghai');\n"
+        "INSERT INTO gateways(id,store_id,name,token_hash,sign_key_enc,created_at) "
+        "VALUES ('other-gateway','other','Other Store Gateway','token','encrypted','2026-01-01');\n"
+        "INSERT INTO printers(id,store_id,name,serial,lan_ip,gateway_id,created_at,updated_at) "
+        "VALUES ('other-printer','other','Other Store Synthetic Printer','SERIAL-OTHER','192.0.2.20','other-gateway','2026-01-01','2026-01-01');\n",
+        encoding="utf-8",
+    )
+
+    def wrangler(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([
+            "pnpm", "--filter", "@taiyue/api", "exec", "wrangler", "d1", *args,
+            "--local", "--persist-to", str(persist), "--config", str(wrangler_config),
+        ], cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    seeded = wrangler("execute", "DB", "--file", str(update))
+    assert seeded.returncode == 0, f"could not seed isolated legacy compatibility fixtures: {seeded.stdout[-2000:]}"
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    log_path = temp / "legacy-worker.log"
+    wrangler_binary = ROOT / "apps/api/node_modules/.bin/wrangler"
+    child: subprocess.Popen[str] | None = None
+    with log_path.open("w", encoding="utf-8") as log:
+        try:
+            child = subprocess.Popen([
+                str(wrangler_binary), "dev", "--local", "--port", str(port),
+                "--persist-to", str(persist), "--config", str(api_dir / "wrangler.jsonc"),
+            ], cwd=api_dir, stdout=log, stderr=subprocess.STDOUT)
+            origin = f"http://127.0.0.1:{port}"
+
+            def request(path: str, *, method: str = "GET", body: dict | None = None,
+                        cookie: str | None = None) -> tuple[int, dict, str | None]:
+                headers = {"origin": origin, "x-requested-with": "taiyue", "content-type": "application/json"}
+                if cookie:
+                    headers["cookie"] = cookie
+                data = json.dumps(body).encode() if body is not None else None
+                req = urllib.request.Request(origin + path, data=data, headers=headers, method=method)
+                try:
+                    response = urllib.request.urlopen(req, timeout=2)
+                except urllib.error.HTTPError as error:
+                    return error.code, json.loads(error.read() or b"{}"), error.headers.get("set-cookie")
+                return response.status, json.loads(response.read() or b"{}"), response.headers.get("set-cookie")
+
+            deadline = time.monotonic() + 35
+            health: tuple[int, dict, str | None] | None = None
+            while time.monotonic() < deadline and child.poll() is None:
+                try:
+                    health = request("/api/v1/health")
+                    if health[0] == 200:
+                        break
+                except Exception:
+                    time.sleep(0.2)
+            if not health or health[0] != 200:
+                raise AssertionError(f"pinned legacy Worker did not start: {log_path.read_text()[-3000:]}")
+
+            status, login_body, set_cookie = request("/api/v1/tech/auth/login", method="POST",
+                body={"login": "legacy-tech-fixture", "password": password.decode()})
+            assert status == 200 and login_body.get("user", {}).get("role") == "TECH_OWNER", (
+                f"legacy TECH login failed against upgraded D1 (status={status}, body={login_body})"
+            )
+            assert set_cookie and "__Host-ty_tech_sid=" in set_cookie, "legacy Worker did not establish its historical cookie"
+            session_cookie = set_cookie.split(";", 1)[0]
+            status, me, _ = request("/api/v1/tech/auth/me", cookie=session_cookie)
+            assert status == 200 and me.get("user", {}).get("login") == "legacy-tech-fixture", (
+                f"legacy TECH session failed against upgraded D1: status={status}, body={me}"
+            )
+            status, devices, _ = request("/api/v1/tech/devices", cookie=session_cookie)
+            assert status == 200, f"legacy printer list failed against upgraded D1: status={status}, body={devices}"
+            stores = sorted({item.get("storeId") for item in devices.get("items", [])})
+            assert stores == ["main", "other"], f"expected to detect legacy cross-store exposure, got stores={stores}"
+            status, gateways, _ = request("/api/v1/tech/gateways", cookie=session_cookie)
+            assert status == 200 and all(item.get("store_id") == "main" for item in gateways.get("items", [])), (
+                f"unexpected gateway scope while checking the known legacy printer scope gap: {gateways}"
+            )
+            print("PASS pinned legacy Worker compiles, authenticates a synthetic TECH_OWNER, and serves its legacy printer API on upgraded local D1")
+            print("CONFIRMED INCOMPATIBILITY pinned legacy /tech/devices returns both main and other store printers, while /tech/gateways is store-scoped; old Worker is not a safe rollback target after multi-store writes")
+        finally:
+            if child is not None and child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait(timeout=5)
 
 
 def main() -> None:
@@ -231,6 +362,8 @@ SELECT json_object(
         operation_counts = json.loads(operation_result[0]["results"][0]["proof"])
         assert operation_counts == {"unresolved": 1, "terminal": 1}, f"active operation constraint proof mismatch: {operation_counts}"
         print("PASS migration 0044 allows one unresolved file operation, rejects a duplicate, and permits a new operation after FAILED")
+
+        verify_legacy_worker_against_upgraded_d1(temp, persist, config)
 
         # Exercise failed-file atomicity and retry behavior in the disposable D1.
         recovery_migration = migrations / "0045_recovery_probe.sql"
