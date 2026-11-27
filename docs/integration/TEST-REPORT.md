@@ -14,6 +14,8 @@ Status as of 2026-11-27.
 | Full automated suite | PASS | `pnpm test`: 1 shared test file / 9 tests and 21 API test files / 75 tests; web package reports no unit-test suite. |
 | Migration compatibility | PARTIAL | Ordinary main 0012 fails with populated model references; a guarded full-chain replay now passes on temporary Wrangler local D1, but the generated test wrapper is not a production bridge and does not reconcile the exact remote ledger. |
 | Browser login / role routing | PARTIAL | Playwright used an isolated local Wrangler D1 with a synthetic TECH fixture; unified login returned 200, routed to `/a`, and the same session loaded `/tech/printers` with main TECH navigation and printer/Gateway APIs returning 200. The fixture and local state were removed afterward. Teacher/admin credential flows, cross-store browser denial, account mutations, and device commands remain untested. |
+| TECH admin operation parity | PASS (isolated API integration) | `scripts/test-v2-course-flow.sh` confirms TECH creates ADMIN, TEACHER, and STUDENT accounts, performs same-store admin operations, is denied cross-store profile access, retains TECH orders, and ordinary ADMIN is denied on TECH-only orders. |
+| TECH account authentication guidance | PASS (build/source review) | Removed outdated phone-authenticator setup language from the unified TECH account page; it now accurately describes unified password login and first-login password change. No separate verifier or second factor is present in the active auth flow. |
 | P2S hardware | NOT_TESTED | No real device commands were run. |
 
 ## Integration branch checks
@@ -23,6 +25,7 @@ Status as of 2026-11-27.
 | API tests | PASS | `pnpm test`: 21 API files, 75 tests passed, including parser and legacy password verifier regression tests. |
 | Typecheck | PASS | `pnpm typecheck` passed for shared, web and API workspaces. |
 | Web build | PASS | `pnpm build` completed; Vite emitted the main SPA bundle. |
+| V2 course / TECH integration | PASS | `bash scripts/test-v2-course-flow.sh` completed the isolated D1 and two-Worker flow; TECH account creation and role boundaries passed. |
 | i18n | PASS | `pnpm i18n:check`: zh-CN/en-US keys and placeholders match across six namespaces. |
 | V1.2 upgrade | PASS | `pnpm test:v1-upgrade` preserved synthetic V1.2 facts and foreign keys; no fabricated course history. |
 | Onboarding migration | PASS | `python3 scripts/test-onboarding-migration.py` preserves v1 completion and accepts REVIEWED. |
