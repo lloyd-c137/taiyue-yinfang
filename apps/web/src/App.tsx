@@ -22,11 +22,10 @@ export function App() {
   const loc = useLocation();
   const isTechPath = loc.pathname.startsWith('/tech');
   const isPracticePath = loc.pathname.startsWith('/practice/');
-  useEffect(() => { if (!isTechPath && !isPracticePath && me && !me.mustChangePassword) return connectRealtime(); }, [me?.id, me?.mustChangePassword, isTechPath, isPracticePath]);
+  useEffect(() => { if (!isTechPath && !isPracticePath && me) return connectRealtime(); }, [me?.id, isTechPath, isPracticePath]);
   useEffect(() => { window.scrollTo(0, 0); }, [loc.pathname]);
   if (loading) return <div className="ty phone"><Loading /></div>;
   if (!me) return <Login />;
-  if (me.mustChangePassword) return <ChangePassword />;
   // 学生不登录（后端也会拒绝）。TECH 是平台 root：落在自己的技术后台，也能进门店后台。
   const home = me.role === 'TEACHER' ? '/t' : me.role === 'TECH' ? '/tech' : '/a';
   const canAdmin = me.role === 'ADMIN' || me.role === 'TECH';
@@ -49,7 +48,7 @@ export function App() {
         <Route path="/t/students/:id" element={<TeacherStudent />} />
         <Route path="/t/tasks/:id" element={<TaskDetail />} />
         <Route path="/t/me" element={<Account home="/t" />} />
-        <Route path="/t/me/password" element={<ChangePassword first={false} onDone={() => history.back()} />} />
+        <Route path="/t/me/password" element={<ChangePassword onDone={() => history.back()} />} />
       </>}
       {canAdmin && <>
         <Route path="/a" element={<AdminShell><Today /></AdminShell>} />
@@ -86,7 +85,7 @@ export function App() {
         <Route path="/tech/accounts" element={<TechShell><TechAccounts /></TechShell>} />
         <Route path="/tech/experiments" element={<TechShell><Experiments /></TechShell>} />
         <Route path="/tech/me" element={<Account home="/tech" />} />
-        <Route path="/tech/me/password" element={<ChangePassword first={false} onDone={() => history.back()} />} />
+        <Route path="/tech/me/password" element={<ChangePassword onDone={() => history.back()} />} />
       </>}
       <Route path="*" element={<Navigate to={home} replace />} />
     </Routes>{!isPracticePath && <OnboardingGuide me={me} />}</>

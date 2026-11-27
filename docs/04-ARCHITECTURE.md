@@ -103,7 +103,7 @@ taiyue-yinfang/
 | POST `/auth/login` | 公开 | 账号+密码；管理员返回 `mfa_required`（T-01/S-01/A-01） |
 | POST `/auth/mfa` | 公开(半登录) | TOTP 验证 |
 | POST `/auth/logout` | 全部 | |
-| POST `/auth/password` | 全部 | 改密（首次登录强制） |
+| POST `/auth/password` | 已登录用户 | 用户主动修改密码；首次登录不强制 |
 | GET `/me` | 全部 | 用户、角色、班级、未读通知数 |
 | GET `/notifications` · POST `/notifications/read` | 全部 | |
 

@@ -516,14 +516,14 @@ session, _ = ok('POST', '/admin/sessions', {
     'endsAt': (now - timedelta(hours=1)).isoformat(), 'source': 'EXTRA',
 }, admin)
 teacher_data, teacher_token = ok('POST', '/auth/login', {'login': teacher['login'], 'password': teacher['tempPassword']})
-check(teacher_data['mustChangePassword'] is True, 'teacher first login requires a password change')
+check(teacher_data['mustChangePassword'] is False, 'teacher can use the account without a forced password change')
 teacher_cancel_status, _, _, _ = call('POST', f"/admin/sessions/{one_off['id']}/cancel", {}, teacher_token)
 check(teacher_cancel_status == 403, 'teacher cannot cancel administrator-managed one-off lessons')
 ok('POST', '/auth/password', {
     'oldPassword': teacher['tempPassword'], 'newPassword': f'Local-Teacher-{suffix}-2026',
 }, teacher_token)
 me, _ = ok('GET', '/auth/me', token=teacher_token)
-check(me['user']['mustChangePassword'] is False, 'teacher password change completes in the active session')
+check(me['user']['mustChangePassword'] is False, 'optional password change leaves account usable in the active session')
 d1(f"INSERT INTO lesson_roster(lesson_session_id,store_id,student_id,snapshot_class_id,snapshot_student_name) VALUES('{session['id']}','{secondary_store}','{secondary_student['id']}','{secondary_class['id']}','隔离门店学生')")
 today_sessions, _ = ok('GET', '/teacher/sessions/today', token=teacher_token)
 today_session = next((item for item in today_sessions['sessions'] if item['id'] == session['id']), None)

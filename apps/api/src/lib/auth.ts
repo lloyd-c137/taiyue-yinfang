@@ -57,13 +57,12 @@ export async function loadSession(env: Env, token: string | undefined) {
   return s;
 }
 
-/** 认证：要求有效会话；首次登录先改密码（白名单路径除外）。 */
-export function requireAuth(opts: { allowMustChange?: boolean } = {}): MiddlewareHandler<{ Bindings: Env; Variables: { actor: Actor; requestId: string } }> {
+/** 认证：要求有效会话。首次登录不再强制用户修改密码。 */
+export function requireAuth(): MiddlewareHandler<{ Bindings: Env; Variables: { actor: Actor; requestId: string } }> {
   return async (c, next) => {
     const s = await loadSession(c.env, getCookie(c, COOKIE));
     if (!s) throw new ApiError(401, 'UNAUTHENTICATED', '请先登录');
-    if (s.must_change_password && !opts.allowMustChange) throw new ApiError(403, 'MUST_CHANGE_PASSWORD', '第一次登录，请先改一个新密码');
-    c.set('actor', { id: s.user_id, role: s.role, displayName: s.display_name, storeId: s.store_id, mustChangePassword: !!s.must_change_password, sessionId: s.id });
+    c.set('actor', { id: s.user_id, role: s.role, displayName: s.display_name, storeId: s.store_id, mustChangePassword: false, sessionId: s.id });
     await next();
   };
 }

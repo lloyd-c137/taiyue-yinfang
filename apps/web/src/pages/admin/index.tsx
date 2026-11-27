@@ -110,7 +110,7 @@ export function Today() {
 // ---- 开店清单：按真实数据打勾，每一步都能直接点过去做 ----
 const SETUP_META: Record<string, [string, string, string, string, string?]> = {
   classes: ['users', '建一个班', '比如「周六篆刻班」。老师和学生都按班来管', '/a/accounts?tab=classes'],
-  teachers: ['user', '加老师，并分到班里', '老师用账号登录，第一次登录会让他自己改密码', '/a/accounts?tab=people'],
+  teachers: ['user', '加老师，并分到班里', '老师用账号和创建时生成的密码登录；需要时可自行修改密码', '/a/accounts?tab=people'],
   students: ['users', '加学生', '学生不用登录。可以从 Excel 复制名单，一次导入', '/a/accounts?tab=people'],
   handles: ['cube', '让把手库至少有 1 个把手', '去 MakerWorld 下载模型 → 上传文件，检查通过会自动上架', '/a/catalog?tab=models'],
   fonts: ['type', '上传刻印章用的字体', '没有字体也能兑换把手，只是不能刻印章底座', '/a/catalog?tab=fonts', '可以晚点做'],
@@ -1032,7 +1032,7 @@ function People() {
       {profile && <TeacherProfile teacher={profile} onClose={() => setProfile(null)} />}
       {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
       {secret && <Modal label="临时密码" onClose={() => setSecret(null)}>
-        <h2 style={{ fontSize: 22, fontWeight: 900 }}>{secret.title}</h2><p className="note">临时密码只显示这一次。第一次登录会让他们自己改一个新密码。（学生不用登录，没有密码）</p>
+        <h2 style={{ fontSize: 22, fontWeight: 900 }}>{secret.title}</h2><p className="note">密码只显示这一次，请妥善保存并交给对应用户。（学生不用登录，没有密码）</p>
         <div className="card" style={{ overflowX: 'auto', maxHeight: 320 }}><table className="tbl"><thead><tr><th>名字</th><th>账号</th><th>临时密码</th></tr></thead><tbody>{secret.rows.map((r) => <tr key={r.login}><td>{r.name}</td><td>{r.login}</td><td><code style={{ fontSize: 17 }}>{r.pwd}</code></td></tr>)}</tbody></table></div>
         <div className="row"><button className="btn btn-w" onClick={() => { const csv = '名字,账号,临时密码\n' + secret.rows.map((r) => `${r.name},${r.login},${r.pwd}`).join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = '临时密码.csv'; a.click(); }}><Icon n="download" />下载表格</button><button className="btn btn-g" style={{ flex: 1 }} onClick={() => setSecret(null)}>记下了</button></div>
       </Modal>}

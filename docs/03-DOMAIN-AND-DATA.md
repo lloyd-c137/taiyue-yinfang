@@ -16,7 +16,7 @@
 | 表 | 关键字段 | 约束 |
 |---|---|---|
 | `stores` | id, name, timezone, pickup_location, pickup_hours | 首期 1 条 |
-| `users` | id, store_id, login(学号/工号), display_name, pinyin_initials, avatar_r2_key, role(`STUDENT`/`TEACHER`/`ADMIN`), status(`ACTIVE`/`DISABLED`), password_hash, password_salt, password_iter, must_change_password, totp_secret_enc, failed_logins, locked_until, created_at, updated_at | `UNIQUE(store_id, login)` |
+| `users` | id, store_id, login(学号/工号), display_name, pinyin_initials, avatar_r2_key, role(`STUDENT`/`TEACHER`/`ADMIN`), status(`ACTIVE`/`DISABLED`), password_hash, password_salt, password_iter, `must_change_password`（旧字段保留兼容，不再参与认证）, totp_secret_enc, failed_logins, locked_until, created_at, updated_at | `UNIQUE(store_id, login)` |
 | `admin_permissions` | user_id, perm | 细分管理员权限（如 `dispatch`、`pricing`、`accounts`），首期管理员全权 |
 | `classes` | id, store_id, name, status | |
 | `class_members` | class_id, user_id, member_role(`STUDENT`/`TEACHER`) | `PRIMARY KEY(class_id,user_id,member_role)` |

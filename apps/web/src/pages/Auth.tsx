@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, ApiErr } from '../lib/api';
-import { useAuth, logout } from '../lib/auth';
+import { useAuth } from '../lib/auth';
 import { Feedback, Icon, Mascot } from '../components/ui';
 
 function useShake(): [string, () => void] {
@@ -46,7 +46,7 @@ export function Login() {
   );
 }
 
-export function ChangePassword({ first = true, onDone }: { first?: boolean; onDone?: () => void }) {
+export function ChangePassword({ onDone }: { onDone?: () => void }) {
   const { refresh, me } = useAuth();
   const [oldP, setOld] = useState(''), [p1, setP1] = useState(''), [p2, setP2] = useState('');
   const [err, setErr] = useState<string | null>(null), [ok, setOk] = useState(false);
@@ -62,14 +62,13 @@ export function ChangePassword({ first = true, onDone }: { first?: boolean; onDo
     <div className="ty phone">
       <main className="page" style={{ alignItems: 'center', paddingTop: 40 }}>
         <Mascot s={96} mood="open" />
-        <h1 style={{ fontSize: 26, fontWeight: 900, textAlign: 'center' }}>{first ? '第一次登录，换个新密码' : '改密码'}</h1>
+        <h1 style={{ fontSize: 26, fontWeight: 900, textAlign: 'center' }}>修改密码</h1>
         <p className="note" style={{ textAlign: 'center' }}>新密码至少 {min} 位，只有你自己知道</p>
         <form onSubmit={submit} className="col" style={{ width: '100%', gap: 14 }}>
-          <div className="field"><label htmlFor="o">{first ? '老师给你的临时密码' : '原来的密码'}</label><input id="o" className="input" type="password" autoComplete="current-password" value={oldP} onChange={(e) => setOld(e.target.value)} /></div>
+          <div className="field"><label htmlFor="o">原来的密码</label><input id="o" className="input" type="password" autoComplete="current-password" value={oldP} onChange={(e) => setOld(e.target.value)} /></div>
           <div className="field"><label htmlFor="n1">新密码</label><input id="n1" className="input" type="password" autoComplete="new-password" value={p1} onChange={(e) => setP1(e.target.value)} /></div>
           <div className="field"><label htmlFor="n2">再输一次新密码</label><input id="n2" className="input" type="password" autoComplete="new-password" value={p2} onChange={(e) => setP2(e.target.value)} /></div>
           <button className="btn btn-g" disabled={!oldP || !p1 || !p2}>换好了</button>
-          {first && <button type="button" className="link" style={{ alignSelf: 'center', color: '#6E6E6E' }} onClick={logout}>换个账号</button>}
         </form>
       </main>
       {err && <Feedback ok={false} title="没改成功" sub={err} button="知道了" onClose={() => setErr(null)} />}
