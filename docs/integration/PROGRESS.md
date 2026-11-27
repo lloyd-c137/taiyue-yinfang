@@ -9,7 +9,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 ## Git
 
 - Branch: `integration/unified-platform`, based on fetched `origin/main` `042ea912da5eea53c000559263a12d3b9a04a5fe`.
-- Current commit: `c497dea` (`feat(tech): add guarded printer file management`), pending push to PR #15. Core slicing implementation commit: `7f9fa81`.
+- Current commit: `69d0315f4f6593f76920c397bd612d6a76353725`, pushed to PR #15. File-management implementation commit: `c497dea`; Core slicing implementation commit: `7f9fa81`.
 - Draft PR: [#15](https://github.com/lloyd-c137/taiyue-yinfang/pull/15), open against `main`.
 - PR #15 remains Draft; the integration branch now includes the signed local slicing lifecycle, migration 0043, TECH landing route, multi-Gateway dispatch correction, bounded 24 MiB output, minimal slice metadata retention, and an isolated full Connector-to-Worker end-to-end test.
 - PR #15 remains open and Draft; GitHub reports the branch mergeable against `main` as of this update.
