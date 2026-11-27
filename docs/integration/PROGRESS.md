@@ -9,9 +9,9 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 ## Git
 
 - Branch: `integration/unified-platform`, based on fetched `origin/main` `042ea912da5eea53c000559263a12d3b9a04a5fe`.
-- Latest feature commits are listed by `git log` after the final verification batch; changes in this worktree are pending commit/push.
+- Latest feature commit: `7f9fa81` (`feat: integrate TECH local slicing jobs`), committed on `integration/unified-platform`.
 - Draft PR: [#15](https://github.com/lloyd-c137/taiyue-yinfang/pull/15), open against `main`.
-- PR #15 remains Draft; this batch completes the signed local slicing lifecycle, migration 0043, TECH landing route, multi-Gateway dispatch correction, minimal slice metadata retention, and updated evidence (to be pushed after final checks).
+- PR #15 remains Draft; this batch adds the signed local slicing lifecycle, migration 0043, TECH landing route, multi-Gateway dispatch correction, bounded 24 MiB output, minimal slice metadata retention, and updated evidence. Commit `7f9fa81` is ready to push after local verification.
 - PR #15 remains open and Draft; GitHub reports the branch mergeable against `main` as of this update.
 - GitHub reports no check-runs for the current PR head; all listed validation was run locally in isolated fixtures.
 - Worktree: `/private/tmp/taiyue-integration`.
