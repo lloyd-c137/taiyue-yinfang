@@ -20,4 +20,5 @@ gateway/var/
 .e2e-admin-totp
 .e2e-tech-totp
 .e2e-accounts.json
+backups/
 test-results/

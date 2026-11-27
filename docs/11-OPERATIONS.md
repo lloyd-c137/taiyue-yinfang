@@ -6,13 +6,15 @@
 |---|---|---|
 | 域名 | `taiyue.lloydev.site` → Worker `taiyue-api`（`--env production`） | 无（仍有 workers.dev 地址） |
 | D1 | `taiyue-prod` `80e07298-0b45-4361-99cb-a77d6acbebc7`（亚太区），迁移 0001–0041 | `taiyue-staging` `2b57b978-…`，迁移历史来自另一条分支（0002_tech_owner_console … 0012_student_favorites），**和主线文件名对不上，不要对它跑 `migrations apply`** |
-| R2 | `taiyue-files` | `taiyue-files-staging` |
+| R2 | 当前 `taiyue-files`（ENAM，0 个对象）；目标 `taiyue-prod-files`（APAC，待切换验证） | `taiyue-files-staging` |
 | Cron | `* * * * *`、`0 19 * * *` 在正式环境 | 已清空（免费套餐全账户最多 5 个 cron） |
 | Secrets | `DATA_KEY`（新生成）；`SETUP_TOKEN` 只在初始化技术员时临时存在，用完删除 | `DATA_KEY` |
 
 - 账号：从旧 staging 搬来 `admin_test`、`teacher_test`（密码不变）。技术员用 `/api/v1/auth/setup-tech` 建第一个，之后在技术后台「技术员账号」里加。
 - 回滚：把 `taiyue.lloydev.site` 的 Workers 自定义域改回 `taiyue-api-staging`（旧库旧代码原样保留）。
-- 以后发版：`pnpm deploy:production`（先 `wrangler d1 export taiyue-prod --remote` 备份，再 `wrangler d1 migrations apply taiyue-prod --remote --env production`）。
+- R2 正式桶切换：执行 `wrangler r2 bucket create taiyue-prod-files --location apac`，再用 `wrangler r2 bucket info taiyue-prod-files` 确认 location 为 APAC。部署后向新桶写入临时测试对象、读回并校验内容、删除测试对象。旧 `taiyue-files`（ENAM）只在确认对象数为 0 后删除。R2 区域仅在首次创建时指定，删除重建不能改变区域。
+- 以后发版：`pnpm deploy:production`。脚本要求 `CLOUDFLARE_ACCOUNT_ID` 与 `CLOUDFLARE_API_TOKEN`，先导出 `backups/prod-<UTC 时间>.sql`，检查远端迁移名均存在于本地，再应用迁移、构建、部署并轮询健康接口直到 `env=production`。`backups/` 已加入 `.gitignore`，备份不得提交。
+- `pnpm deploy:staging` 当前会拒绝执行：现存 `taiyue-staging` 迁移历史来自旧分支，不能用于主线；只有新建从 `0001` 开始的 staging D1、配置新绑定后，才能启用 staging 部署。
 - staging 若要重新启用：新建一个库从 0001 迁移，不要复用 `taiyue-staging`。
 
 ## 1. Cloudflare 资源（每环境一套）
@@ -21,7 +23,7 @@
 |---|---|---|
 | Worker | `taiyue-api` | API + 静态资源 + DO + Queue 消费者 + Cron |
 | D1 | `taiyue-prod` | 需 Workers Paid 套餐（单库 10 GB 上限、30 天时间点恢复） |
-| R2 | `taiyue-files` | 前缀：`models/` `covers/` `fonts/` `designs/` `stl/` `sliced/` `proofs/` `issues/` `exports/` `backups/` `gateway-releases/` |
+| R2 | `taiyue-prod-files`（APAC，切换后） | 前缀：`models/` `covers/` `fonts/` `designs/` `stl/` `sliced/` `proofs/` `issues/` `exports/` `backups/` `gateway-releases/` |
 | Durable Objects | `StoreHub`、`PrinterLock` | SQLite 存储后端 |
 | Queue | `taiyue-jobs` | 失败重试 3 次后进死信队列 `taiyue-jobs-dlq` |
 | Cron | `* * * * *`、`0 19 * * *`（门店 03:00） | 巡检 / 对账与备份 |
