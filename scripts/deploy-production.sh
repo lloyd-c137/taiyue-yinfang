@@ -14,16 +14,27 @@ wrangler() { pnpm --filter @taiyue/api exec wrangler "$@"; }
 wrangler whoami
 
 mkdir -p "$ROOT/backups"
-backup="$ROOT/backups/prod-$(date -u +%Y%m%dT%H%M%SZ).sql"
-if [[ -e "$backup" ]]; then
-  echo "备份文件已存在，停止以免覆盖：$backup" >&2
+chmod 700 "$ROOT/backups"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+backup=""
+for attempt in {1..3}; do
+  candidate="$ROOT/backups/prod-$stamp-$attempt.sql"
+  if [[ -e "$candidate" ]]; then
+    echo "备份文件已存在，停止以免覆盖：$candidate" >&2
+    exit 1
+  fi
+  if wrangler d1 export taiyue-prod --remote --env production --output "$candidate" --skip-confirmation >/dev/null 2>&1 && [[ -s "$candidate" ]]; then
+    backup="$candidate"
+    break
+  fi
+  echo "D1 备份下载第 $attempt/3 次失败。" >&2
+  sleep 2
+done
+if [[ -z "$backup" ]]; then
+  echo "D1 备份导出失败，停止生产发布。" >&2
   exit 1
 fi
-wrangler d1 export taiyue-prod --remote --env production --output "$backup"
-if [[ ! -s "$backup" ]]; then
-  echo "D1 导出没有生成有效备份，停止部署。" >&2
-  exit 1
-fi
+chmod 600 "$backup"
 echo "D1 备份已写入 $backup"
 
 remote_migrations="$(wrangler d1 execute taiyue-prod --remote --env production --command 'SELECT name FROM d1_migrations ORDER BY name' --json)"
