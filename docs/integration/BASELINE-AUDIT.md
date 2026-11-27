@@ -1,6 +1,6 @@
 # Baseline Audit
 
-Audit date: 2026-11-26. Latest fetch completed before comparison.
+Audit date: 2026-11-27. Latest fetch completed before comparison.
 
 ## Git baseline
 
@@ -26,6 +26,8 @@ Audit date: 2026-11-26. Latest fetch completed before comparison.
 - The active Worker was rolled back to version `f78cdce8-d133-4f8c-9428-e948b962baa5` after a brief incompatible main deployment. Worker rollback does not change D1.
 - Remote `d1_migrations` contains the legacy chain `0001_init.sql` through `0012_student_favorites.sql`; the current main chain reports `0012_teacher_only_makerworld.sql` through `0041_classroom_experiments.sql` pending.
 - Remote `users.role` CHECK currently allows only `STUDENT`, `TEACHER`, `ADMIN`; old `tech_owners` and `tech_sessions` also exist. A TECH insert was rejected by this CHECK and no unified TECH user row was created.
+- Repeated the read-only audit on 2026-11-27 using Wrangler against the explicitly selected `lloyd` account: D1 still reports exactly the twelve legacy migration names, and `users.role` still excludes `TECH`. Wrangler metadata reported `changed_db=false` and `rows_written=0`. Staging `printers.gateway_id`, `gateways.connector_id`, `preferred_locale`, and `student_favorites` are present.
+- Exported only staging `sqlite_master` definitions and migration names, then compared them against all twelve pinned legacy migrations. All 61 application table/index/trigger SQL definitions matched exactly; the three additional SQL objects were D1 system objects (`_cf_KV`, `d1_migrations`, `sqlite_sequence`). The schema fingerprint is `5697f64243a141fa77e19fa25decf2d9e5ce57026df2492e82b6d2dfc2b4eeb1`; no row data was exported. The review-only bundle generated from those exports is at `/tmp/taiyue-staging-bridge-review-2` outside Git.
 - The attempted main Worker deployment was rolled back; no main migrations were applied. Treat the previous legacy `tech_owners` account write as historical, not as unified-account migration.
 
 ## Validation already observed

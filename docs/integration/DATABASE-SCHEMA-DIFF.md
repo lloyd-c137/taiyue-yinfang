@@ -1,6 +1,6 @@
 # Database Schema Diff
 
-Audit source: read-only Cloudflare D1 schema and migration ledger on 2026-11-26. Target domain resolves to staging, not production.
+Audit source: read-only Cloudflare D1 schema and migration ledger on 2026-11-27. Target domain resolves to staging, not production.
 
 | Area | Remote staging schema | Main target | Result |
 |---|---|---|---|
