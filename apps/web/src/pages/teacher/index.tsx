@@ -12,7 +12,7 @@ import { StudentProfile, useProfile } from '../shared/StudentProfile';
 import { Coach, SlideArt, Welcome } from '../../components/onboarding';
 
 export const TEACHER_TABS = [
-  { to: '/t', icon: 'home', label: '工作台', end: true }, { to: '/t/points', icon: 'coins', label: '登分' },
+  { to: '/t', icon: 'home', label: '工作台', end: true }, { to: '/t/classroom', icon: 'clock', label: '课堂' }, { to: '/t/points', icon: 'coins', label: '登分' },
   { to: '/t/print', icon: 'cube', label: '帮兑换' }, { to: '/t/handout', icon: 'gift', label: '发成品' }, { to: '/t/students', icon: 'users', label: '学生' },
 ];
 
