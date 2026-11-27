@@ -12,7 +12,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 - Local slicing adapter/evidence commit: `724b0cc`.
 - Populated-data FK blocker reproduction and report correction: commit `b68c5e6`.
 - Draft PR: [#15](https://github.com/lloyd-c137/taiyue-yinfang/pull/15), open against `main`.
-- PR #15 refreshed with slicing evidence; remains Draft, head `724b0cc5fe60f540d0f9f203ac0e3e89ce53ac6b`, merge state CLEAN.
+- PR #15 refreshed with slicing evidence; remains Draft and merge state was CLEAN after pushing `a891295`.
 - Worktree: `/private/tmp/taiyue-integration`.
 - Original dirty worktree, `taiyue-v2` artifact worktree, and model-hub worktree preserved.
 
