@@ -9,10 +9,12 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 ## Git
 
 - Branch: `integration/unified-platform`, based on fetched `origin/main` `042ea912da5eea53c000559263a12d3b9a04a5fe`.
+- Latest feature commit: `7197fcc` (`feat: add guarded legacy tech account migration`), pushed to `origin/integration/unified-platform`.
 - Local slicing adapter/evidence commit: `724b0cc`.
 - Populated-data FK blocker reproduction and report correction: commit `b68c5e6`.
 - Draft PR: [#15](https://github.com/lloyd-c137/taiyue-yinfang/pull/15), open against `main`.
 - PR #15 refreshed with slicing evidence; remains Draft. Branch commits are being extended with guarded account-migration support.
+- PR #15 remains open and Draft; GitHub reports the branch mergeable against `main` as of this update.
 - Worktree: `/private/tmp/taiyue-integration`.
 - Original dirty worktree, `taiyue-v2` artifact worktree, and model-hub worktree preserved.
 
@@ -34,6 +36,8 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 - Re-audited the TECH role contract: `roleCanAccess` deliberately grants TECH every ADMIN-protected route while denying teacher-only and TECH-only routes to other roles. `scripts/test-v2-course-flow.sh` passed its isolated end-to-end suite, including TECH creating ADMIN/TEACHER/STUDENT users, same-store admin operations, cross-store profile denial, TECH order access, and ordinary ADMIN denial on TECH-only orders. Removed stale phone-authenticator setup text from the main TECH account page; the active auth migration has removed that flow.
 - Adapted local Bambu Studio slicing into a standalone Node Connector module, without restoring the browser-callable legacy `/slice` endpoint. Read installed P2S profiles and exercised the installed Bambu Studio CLI. After an unsliced export was rejected by the main parser, added the required `--slice 0` flag. Actual synthetic STL and 3MF CLI runs now both pass main `inspectSliced3MF`, identify P2S/0.4 mm, and report one plate. Added bounded source ZIP preflight, private temp isolation, 90 MiB limits, argv-only invocation, single-job concurrency, timeout, output ZIP checks, and SHA-256. Seven focused adapter tests pass.
 - Re-tested legacy PBKDF2 compatibility in local Wrangler `workerd`, using the current main `crypto.ts` verifier and synthetic 210,000-iteration credentials: correct password accepted, wrong password rejected. The Node-only test is no longer the sole runtime evidence; production account verification remains NOT_TESTED.
+- After adding the local account-conversion milestone, reran `pnpm test`, `pnpm typecheck`, `pnpm build`, `pnpm i18n:check`, `pnpm test:v1-upgrade`, `pnpm test:legacy-tech-account-migration`, `pnpm test:legacy-tech-password-worker`, `pnpm test:legacy-tech-upgrade`, Connector tests/check (11 tests), and Gateway tests (38); all passed.
+- Re-ran `bash scripts/test-v2-course-flow.sh` on the integration head; store isolation, unified TECH admin operations and account creation, schedule/credit/event atomicity, course consumption, redemption, exports, profiles, Gateway file scope, and encrypted profile storage all passed against temporary local D1 and Workers.
 
 ## In progress
 
