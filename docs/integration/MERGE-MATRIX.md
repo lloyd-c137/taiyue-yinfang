@@ -38,7 +38,7 @@ Policy: classifications apply to the legacy delta against `origin/main`; any use
 | `scripts/e2e.py` | KEEP_NEW | Main E2E flows take precedence. |
 | `scripts/ui_smoke.py` | KEEP_NEW | Main route assumptions take precedence. |
 | `tools/p2s-connection/dev-lan.mjs` | ADAPT | Review allowlist configuration fallback without hard-coded device IPs. |
-| `tools/p2s-connection/node-gateway.mjs` | BLOCKED | Local slicing is absent from main; legacy static header is not user auth, and public console cannot use its localhost-only origin contract. Needs a new authenticated Connector command design. |
+| `tools/p2s-connection/node-gateway.mjs` | ADAPT | Keep the signed Gateway transport and avoid the legacy static-header `/slice` endpoint. The bounded local slicing core is now in `slicer.mjs` and passed synthetic STL/3MF CLI validation. API job creation, signed command dispatch, and exact R2 job authorization remain unimplemented. |
 
 ## Uncommitted legacy workspace changes (not in the commit above)
 

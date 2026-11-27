@@ -19,6 +19,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 ## Completed
 
 - Fetched latest refs and confirmed branch divergence: main ahead 251, legacy ahead 1, merge base `a5732fe5351f2706e80a380a54395129348e8e9b`.
+- Re-fetched origin on 2026-11-27: divergence remains 251/1; enumerated all 35 committed legacy-only paths and confirmed each has a matrix classification. Legacy worktree remains untouched.
 - Created isolated integration branch and initial audit documents.
 - Confirmed old independent TECH_OWNER source and new unified TECH source paths.
 - Read-only audit confirmed staging D1 migration-lineage and TECH role CHECK mismatch.
