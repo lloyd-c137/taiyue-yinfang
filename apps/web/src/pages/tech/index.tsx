@@ -18,6 +18,7 @@ export function TechShell({ children }: { children: ReactNode }) {
   const counts = c.data?.counts ?? {};
   const items: [string, string, string, number?][] = [
     ['/tech', 'list', '订单', (counts.new ?? 0) + (counts.problem ?? 0)],
+    ['/tech/slicing', 'printer', '本地切片'],
     ...(auto ? [['/tech/print', 'printer', '自动打印调度'] as [string, string, string]] : []),
     ['/tech/printers', 'wrench', '打印机和网关'], ['/tech/settings', 'gear', '打印设置'], ['/tech/audit', 'clock', '操作记录'], ['/tech/accounts', 'users', '技术员账号'],
   ];
@@ -88,7 +89,7 @@ export function TechAccounts() {
   return (
     <>
       <div className="spread"><h1 style={{ fontSize: 32, fontWeight: 900 }}>技术员账号</h1><button className="btn btn-g btn-sm" onClick={() => { setErr(null); setAdd(true); }}><Icon n="plus" w={3} />加一个技术员</button></div>
-      <p className="note">技术员是平台的开发者，用这个后台接订单、调试。门店管理员的「账号」里看不到这些账号。登录要密码 + 手机验证器。</p>
+      <p className="note">技术员使用统一账号登录，可以进入管理员工作台管理门店业务，也可以在这里管理技术员账号和设备。</p>
       {!q.data ? <Loading /> : <div className="card" style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>名字</th><th>账号</th><th>状态</th><th>最近登录</th><th /></tr></thead><tbody>
         {q.data.items.map((u) => <tr key={u.id}><td><span className="row"><Avatar name={u.name} s={32} />{u.name}{u.id === me.id ? <span className="note">（我）</span> : null}</span></td><td>{u.login}</td>
           <td>{u.status === 'ACTIVE' ? <span className="pill p-bam">在用</span> : <span className="pill p-gray">已停用</span>}</td><td className="muted">{u.lastLoginAt ? timeAgo(u.lastLoginAt) : u.mustChange ? '还没登录过' : '—'}</td>
@@ -105,7 +106,7 @@ export function TechAccounts() {
       {secret && <Modal label="临时密码" onClose={() => setSecret(null)}>
         <h2 style={{ fontSize: 22, fontWeight: 900 }}>临时密码（只显示这一次）</h2>
         <p>账号 <b>{secret.login}</b> · 临时密码 <code style={{ fontSize: 18, background: '#F8F6F2', padding: '4px 8px', borderRadius: 8 }}>{secret.pwd}</code></p>
-        <p className="note">第一次登录会让他改密码（至少 10 位），再绑定手机验证器。</p>
+        <p className="note">第一次登录会先修改密码（至少 10 位），之后使用新密码登录。</p>
         <button className="btn btn-g" onClick={() => setSecret(null)}>记下了</button>
       </Modal>}
     </>

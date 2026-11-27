@@ -37,6 +37,13 @@ export async function assertCanReadFile(db: D1Database, actor: Actor, file: File
     return;
   }
 
+  if (file.kind === 'model_slice') {
+    const job = await one(db, "SELECT id FROM model_slice_jobs WHERE output_key=? AND store_id=? AND status='DONE'", file.key, actor.storeId);
+    if (!job) throw notFound();
+    if (!isAdminRole(actor.role)) throw forbidden();
+    return;
+  }
+
   if (file.kind === 'model_source' || file.kind === 'handle_stl') {
     const model = await one(db, file.kind === 'model_source'
       ? 'SELECT id FROM models WHERE source_key=?'
@@ -68,6 +75,13 @@ export async function assertGatewayCanReadFile(db: D1Database, gateway: GatewayI
   const font = /^fonts\/[A-Za-z0-9_-]{1,80}\.(?:ttf|otf|ttc|woff2?)$/i.test(key);
   if (font && await one(db, 'SELECT id FROM fonts WHERE file_key=?', key)) return;
 
+  const sliceSource = await one(db, `SELECT j.id FROM model_slice_jobs j
+    JOIN gateway_commands c ON c.id=j.id AND c.store_id=j.store_id AND c.gateway_id=j.gateway_id
+    JOIN models m ON m.id=j.model_id JOIN users owner ON owner.id=m.created_by AND owner.store_id=j.store_id
+    WHERE j.source_key=? AND j.store_id=? AND j.gateway_id=? AND j.status='RUNNING'
+      AND c.type='model.slice' AND c.status='SENT'`, key, gateway.store_id, gateway.id);
+  if (sliceSource) return;
+
   const modelValidation = /^models\/(?:[0-9A-Z]{26}|mw-[0-9]{1,12})\/source(?:-v[1-9][0-9]*)?\.(?:stl|3mf)$/i.test(key);
   if (modelValidation && await one(db, `SELECT m.id FROM models m JOIN gateway_commands c ON c.model_id=m.id
     WHERE m.source_key=? AND m.status='VALIDATING' AND c.store_id=? AND c.type='model.validate' AND c.status IN ('PENDING','SENT','ACKED')`, key, gateway.store_id)) return;
@@ -89,6 +103,15 @@ export async function assertGatewayCanReadFile(db: D1Database, gateway: GatewayI
 
 /** Gateway uploads may only target an existing model or task in its store. */
 export async function assertGatewayCanWriteFile(db: D1Database, gateway: GatewayIdentity, key: string) {
+  const slicedModel = /^model-slice-jobs\/([0-9A-Z]{26})\/output\.gcode\.3mf$/.exec(key);
+  if (slicedModel) {
+    const job = await one(db, `SELECT j.id FROM model_slice_jobs j
+      JOIN gateway_commands c ON c.id=j.id AND c.store_id=j.store_id AND c.gateway_id=j.gateway_id
+      WHERE j.id=? AND j.output_key=? AND j.store_id=? AND j.gateway_id=? AND j.status='RUNNING'
+        AND c.type='model.slice' AND c.status='SENT'`, slicedModel[1], key, gateway.store_id, gateway.id);
+    if (!job) throw forbidden();
+    return;
+  }
   const model = /^models\/([0-9A-Z]{26}|mw-[0-9]{1,12})\/handle\.stl$/.exec(key);
   if (model) {
     const validation = await one(db, `SELECT m.id FROM models m JOIN gateway_commands c ON c.model_id=m.id

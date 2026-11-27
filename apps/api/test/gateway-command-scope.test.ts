@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acknowledgeGatewayCommandStmt, pendingGatewayCommands, revokeGatewayStmt } from '../src/services/gateway';
+import { acknowledgeGatewayCommandStmt, commandGatewayTarget, pendingGatewayCommands, revokeGatewayStmt } from '../src/services/gateway';
 
 describe('gateway command acknowledgement scope', () => {
   it('binds an acknowledgement to the authenticated gateway identity', () => {
@@ -34,5 +34,25 @@ describe('gateway command acknowledgement scope', () => {
     } } as any;
     const statement = revokeGatewayStmt(db, 'gateway-1', 'store-1') as any;
     expect(statement.sql).toContain('store_id=?');
+  });
+});
+
+describe('Gateway command target selection', () => {
+  const db = (gatewayId: string | null, storeId = 'store-1') => ({ prepare(sql: string) {
+    expect(sql).toContain('WHERE id=? AND store_id=?');
+    return { bind(...args: unknown[]) { expect(args).toEqual(['printer-1', 'store-1']); return { first: async () => storeId === args[1] ? { gateway_id: gatewayId } : null }; } };
+  } }) as any;
+
+  it('routes printer commands only to the assigned same-store gateway', async () => {
+    await expect(commandGatewayTarget(db('gateway-2'), { type: 'printer.probe', printer_id: 'printer-1' }, 'store-1')).resolves.toBe('gateway-2');
+    await expect(commandGatewayTarget(db('gateway-2'), { type: 'printer.probe', printer_id: 'printer-1', gateway_id: 'gateway-2' }, 'store-1')).resolves.toBe('gateway-2');
+    await expect(commandGatewayTarget(db('gateway-2'), { type: 'printer.probe', printer_id: 'printer-1', gateway_id: 'gateway-1' }, 'store-1')).resolves.toBeNull();
+    await expect(commandGatewayTarget(db(null), { type: 'printer.probe', printer_id: 'printer-1' }, 'store-1')).resolves.toBeNull();
+  });
+
+  it('requires an explicit target for slices and preserves store-wide commands', async () => {
+    await expect(commandGatewayTarget(db(null), { type: 'model.slice' }, 'store-1')).resolves.toBeNull();
+    await expect(commandGatewayTarget(db(null), { type: 'model.slice', gateway_id: 'gateway-2' }, 'store-1')).resolves.toBe('gateway-2');
+    await expect(commandGatewayTarget(db(null), { type: 'task.prepare' }, 'store-1')).resolves.toBeNull();
   });
 });

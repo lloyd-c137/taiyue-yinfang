@@ -957,12 +957,124 @@ export function Printers() {
         <b>料盘</b><div className="row" style={{ flexWrap: 'wrap' }}>{detail.telemetry.ams.map((a: any) => <span key={a.slot} className="col" style={{ alignItems: 'center', gap: 2, fontSize: 13, fontWeight: 800 }}><span style={{ width: 32, height: 32, borderRadius: '50%', background: a.hex, border: '2px solid #E6E3DE' }} />{a.material}</span>)}{!detail.telemetry.ams.length && <span className="note">没有料盘信息</span>}</div>
         {detail.telemetry.hms.length > 0 && <div className="err">{detail.telemetry.hms.map((h: any) => h.text ?? h.code).join('；')}</div>}
         <div className="row">{!detail.maintenance && !detail.job && <button className="btn btn-w btn-sm" onClick={() => { act.mutate({ id: detail.id, a: 'maintenance' }); setDetail(null); }}><Icon n="wrench" />设为在修</button>}</div>
+        <PrinterDiagnostics printerId={detail.id} />
+        <PrinterFileManager printerId={detail.id} />
       </Modal>}
       {confirm && <Modal label="确认" onClose={() => setConfirm(null)}><h2 style={{ fontSize: 22, fontWeight: 900 }}>{confirm.t}</h2><div className="row"><button className="btn btn-r" style={{ flex: 2 }} onClick={() => act.mutate({ id: confirm.p.id, a: confirm.a })}>确定</button><button className="btn btn-w" style={{ flex: 1 }} onClick={() => setConfirm(null)}>算了</button></div></Modal>}
       {token && <Modal label="网关令牌" onClose={() => setToken(null)}><h2 style={{ fontSize: 22, fontWeight: 900 }}>网关令牌（只显示这一次）</h2><code style={{ wordBreak: 'break-all', background: '#F8F6F2', padding: 12, borderRadius: 12 }}>{token}</code><p className="note">写到网关电脑的 /etc/taiyue-gateway/token，然后重启网关服务。</p><button className="btn btn-g" onClick={() => setToken(null)}>记下了</button></Modal>}
       {toast && <Toast msg={toast.m} ok={toast.ok} onDone={() => setToast(null)} />}
     </>
   );
+}
+
+function PrinterDiagnostics({ printerId }: { printerId: string }) {
+  const qc = useQueryClient();
+  const query = useQuery({ queryKey: ['printer-diagnostics', printerId], queryFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/diagnostics`), refetchInterval: (q) => ['QUEUED', 'RUNNING'].includes(q.state.data?.tests?.[0]?.status) ? 1500 : false });
+  const run = useMutation({ mutationFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/diagnostics`, { method: 'POST', body: {} }), onSuccess: () => qc.invalidateQueries({ queryKey: ['printer-diagnostics', printerId] }) });
+  const latest = query.data?.tests?.[0];
+  const checks = [['network', '网络'], ['tls', 'TLS 证书'], ['identity', '设备身份'], ['mqttAuth', 'MQTT 认证'], ['subscribe', '遥测订阅'], ['telemetry', '实时遥测'], ['ftps', 'FTPS 只读连接']] as const;
+  const busy = ['QUEUED', 'RUNNING'].includes(latest?.status);
+  const canRun = !!query.data?.gateway?.online && !!query.data?.printer?.configured;
+  return <section className="card col" style={{ padding: 16, gap: 10 }}>
+    <div className="spread"><b>连接诊断</b><button className="btn btn-b btn-sm" disabled={run.isPending || busy || !canRun} onClick={() => run.mutate()}>{busy ? '正在检测…' : '运行只读检测'}</button></div>
+    <span className="note">网关：{query.data?.gateway?.online ? '在线' : '未连接'} · 最近设备遥测：{timeAgo(query.data?.printer?.lastTelemetryAt) || '没有'}</span>
+    {!query.data?.printer?.configured && <span className="note">需要先补齐序列号、局域网地址和访问码。</span>}
+    {latest ? <><div className="grid2">{checks.map(([key, label]) => <div className="spread" key={key}><span>{label}</span><b>{latest[key] === 'PASS' ? '通过' : latest[key] === 'FAIL' ? '未通过' : '未检测'}</b></div>)}</div><span className="note">诊断状态：{latest.status}{latest.errorCode ? ` · ${latest.errorCode}` : ''}{latest.completedAt ? ` · ${timeAgo(latest.completedAt)}` : ''}</span></> : <span className="note">尚无诊断记录。检测会验证网络、证书身份、MQTT 遥测和 FTPS 只读连接，不会发送打印命令。</span>}
+    {run.isError && <span className="err">{(run.error as Error).message}</span>}
+  </section>;
+}
+
+function PrinterFileManager({ printerId }: { printerId: string }) {
+  const qc = useQueryClient();
+  const [file, setFile] = useState<File | null>(null), [onsiteConfirmed, setOnsiteConfirmed] = useState(false);
+  const queryKey = ['printer-files', printerId];
+  const query = useQuery({ queryKey, queryFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/files`),
+    refetchInterval: (q) => q.state.data?.operations?.some((operation: any) => ['QUEUED', 'RUNNING'].includes(operation.status)) ? 1500 : false });
+  const refresh = () => qc.invalidateQueries({ queryKey });
+  const list = useMutation({ mutationFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/files/list`, { method: 'POST', body: {} }), onSuccess: refresh });
+  const upload = useMutation({ mutationFn: () => {
+    if (!file) throw new Error('请选择切片文件');
+    const form = new FormData(); form.set('file', file); form.set('onsiteConfirmed', onsiteConfirmed ? 'true' : 'false');
+    return api<any>(`/tech/devices/${encodeURIComponent(printerId)}/files/upload`, { method: 'POST', form, idempotencyKey: crypto.randomUUID() });
+  }, onSuccess: () => { setFile(null); setOnsiteConfirmed(false); refresh(); }, onError: refresh });
+  const active = query.data?.operations?.some((operation: any) => ['QUEUED', 'RUNNING', 'UNKNOWN'].includes(operation.status));
+  const latestList = query.data?.operations?.find((operation: any) => operation.kind === 'LIST' && operation.status === 'DONE');
+  const deviceFiles = latestList?.result?.files ?? [];
+  const error = list.error ?? upload.error;
+  return <section className="card col" style={{ padding: 16, gap: 10 }}>
+    <div className="spread"><b>设备文件</b><button className="btn btn-b btn-sm" disabled={list.isPending || !query.data?.canList || active} onClick={() => list.mutate()}>{list.isPending ? '正在读取…' : '读取设备文件'}</button></div>
+    <span className="note">FTPS：{query.data?.ftps?.result === 'PASS' ? '已通过' : query.data?.ftps?.result === 'FAIL' ? '未通过' : '未检测'} · {query.data?.ftps?.checkedAt ? timeAgo(query.data.ftps.checkedAt) : '无检测记录'}</span>
+    {!query.data?.canList && <span className="note">{query.data?.blockedReason ?? '需要网关在线、设备遥测正常，并在 5 分钟内通过 FTPS 只读连接诊断。'}</span>}
+    {active && <span className="note">有文件操作尚未完成或结果待核对，当前不会重复发送。</span>}
+    {deviceFiles.length > 0 ? <div className="col" style={{ gap: 6, maxHeight: 180, overflow: 'auto' }}>{deviceFiles.map((item: any, index: number) => <div className="spread" key={`${item.name}-${index}`}><span style={{ overflowWrap: 'anywhere' }}>{item.name}{item.type === 'directory' ? ' /' : ''}</span><span className="note">{item.size == null ? '' : `${(item.size / 1024 / 1024).toFixed(1)} MB`}</span></div>)}</div> : latestList ? <span className="note">设备文件列表为空。</span> : <span className="note">读取操作会连接设备 FTPS，仅列出文件，不会启动打印。</span>}
+    <div className="col" style={{ borderTop: '1px solid #E8E4DF', paddingTop: 12, gap: 9 }}>
+      <b>上传切片文件</b>
+      <span className="note">只接受不超过 24 MiB 的 P2S .gcode.3mf。服务端会检查切片信息和机型；上传需要设备空闲、近期 FTPS 检查通过，并由现场技术员确认。</span>
+      <input type="file" accept=".gcode.3mf,application/vnd.ms-package.3dmanufacturing-3dmodel+zip" className="input" style={{ height: 'auto', padding: 10 }} onChange={(event) => setFile(event.target.files?.[0] ?? null)} aria-label="选择 P2S 切片文件" />
+      {file && <span className="note">{file.name} · {(file.size / 1024 / 1024).toFixed(2)} MB</span>}
+      <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={onsiteConfirmed} onChange={(event) => setOnsiteConfirmed(event.target.checked)} /><span>我在打印机旁，已确认设备空闲，并授权本次上传。</span></label>
+      {error && <span className="err">{(error as Error).message}</span>}
+      {upload.data?.status && <span className="note">上传任务：{upload.data.status}{upload.data.fileName ? ` · ${upload.data.fileName}` : ''}</span>}
+      <button className="btn btn-g" disabled={!file || file.size > 24 * 1024 * 1024 || !onsiteConfirmed || !query.data?.canUpload || active || upload.isPending}
+        onClick={() => upload.mutate()}>{upload.isPending ? '正在校验并提交…' : '校验并上传到设备'}</button>
+      {query.data?.canList && !query.data?.canUpload && <span className="note">{query.data?.blockedReason ?? '设备当前不空闲，不能上传。'}</span>}
+    </div>
+    <PrinterTrialPanel printerId={printerId} files={deviceFiles} />
+    {query.data?.operations?.length > 0 && <div className="col" style={{ borderTop: '1px solid #E8E4DF', paddingTop: 10, gap: 5 }}><b>最近操作</b>
+      {query.data.operations.slice(0, 5).map((operation: any) => <span key={operation.id} className="note">{operation.kind === 'LIST' ? '读取列表' : '上传文件'} · {operation.status}{operation.fileName ? ` · ${operation.fileName}` : ''}{operation.errorCode ? ` · ${operation.errorCode}` : ''}</span>)}
+    </div>}
+  </section>;
+}
+
+function PrinterTrialPanel({ printerId, files }: { printerId: string; files: any[] }) {
+  const qc = useQueryClient();
+  const [fileName, setFileName] = useState(''), [plateId, setPlateId] = useState(''), [reason, setReason] = useState('');
+  const [onsite, setOnsite] = useState(false), [bedCleared, setBedCleared] = useState(false), [fileConfirmed, setFileConfirmed] = useState(false);
+  const [controlReason, setControlReason] = useState(''), [controlConfirmed, setControlConfirmed] = useState(false), [speedLevel, setSpeedLevel] = useState(2);
+  const [acceptanceNotes, setAcceptanceNotes] = useState(''), [qualityAccepted, setQualityAccepted] = useState(false), [acceptanceConfirmed, setAcceptanceConfirmed] = useState(false), [acceptanceBedCleared, setAcceptanceBedCleared] = useState(false);
+  const queryKey = ['printer-native-operations', printerId];
+  const operationsQuery = useQuery({ queryKey, queryFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/native-operations`), refetchInterval: (q) => q.state.data?.operations?.some((op: any) => ['QUEUED','SENT','ACKED','PRINTING','PAUSED','UNKNOWN'].includes(op.status)) ? 1500 : false });
+  const safeFiles = files.filter((item) => item.type === 'file' && item.name?.toLowerCase().endsWith('.gcode.3mf') && item.printMetadata?.kind === 'SLICED');
+  const selectedFile = safeFiles.find((item) => item.name === fileName);
+  const plates = Array.isArray(selectedFile?.printMetadata?.plates) ? selectedFile.printMetadata.plates : [];
+  const preflight = useQuery({ queryKey: ['printer-trial-preflight', printerId, fileName, plateId], enabled: !!fileName && plateId !== '', queryFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/trial-preflight`, { method: 'POST', body: { fileName, plateId: Number(plateId) } }) });
+  const refresh = () => { qc.invalidateQueries({ queryKey }); qc.invalidateQueries({ queryKey: ['printer-files', printerId] }); };
+  const start = useMutation({ mutationFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/trial-start`, { method: 'POST', body: { fileName, plateId: Number(plateId), reason, onsiteConfirmed: onsite, bedCleared, testFileConfirmed: fileConfirmed }, idempotencyKey: crypto.randomUUID() }), onSuccess: refresh, onError: refresh });
+  const trial = operationsQuery.data?.operations?.find((op: any) => op.kind === 'TRIAL_START' && ['QUEUED','SENT','ACKED','PRINTING','PAUSED','UNKNOWN'].includes(op.status));
+  const completedTrial = operationsQuery.data?.operations?.find((op: any) => op.kind === 'TRIAL_START' && op.status === 'COMPLETED' && op.telemetryConfirmedAt);
+  const control = useMutation({ mutationFn: (action: 'pause'|'resume'|'stop'|'speed') => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/native-operations/${encodeURIComponent(trial.id)}/control`, { method: 'POST', body: { action, ...(action === 'speed' ? { level: speedLevel } : {}), onsiteConfirmed: controlConfirmed, reason: controlReason }, idempotencyKey: crypto.randomUUID() }), onSuccess: () => { setControlConfirmed(false); setControlReason(''); refresh(); }, onError: refresh });
+  const accept = useMutation({ mutationFn: () => api<any>(`/tech/devices/${encodeURIComponent(printerId)}/trial-acceptance`, { method: 'POST', body: { operationId: completedTrial.id, onsiteConfirmed: acceptanceConfirmed, qualityAccepted, bedCleared: acceptanceBedCleared, notes: acceptanceNotes } }), onSuccess: () => { setAcceptanceConfirmed(false); setQualityAccepted(false); setAcceptanceBedCleared(false); refresh(); }, onError: refresh });
+  const checks = preflight.data?.checks ?? [];
+  return <div className="col" style={{ borderTop: '1px solid #E8E4DF', paddingTop: 12, gap: 10 }}>
+    <b>监督试印与 PRINT_READY 验收</b>
+    <span className="note">这是现场监督的短时试印流程，最多 10 分钟、10 克；不会创建正式订单或扣积分。仅能使用已校验且最近 FTPS 列表确认存在的文件。</span>
+    <div className="field"><label htmlFor={`trial-file-${printerId}`}>试印文件</label><select id={`trial-file-${printerId}`} className="input" value={fileName} onChange={(event) => { setFileName(event.target.value); setPlateId(''); }}><option value="">选择已验证的 .gcode.3mf 文件</option>{safeFiles.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select></div>
+    {fileName && <div className="field"><label htmlFor={`trial-plate-${printerId}`}>Plate</label><select id={`trial-plate-${printerId}`} className="input" value={plateId} onChange={(event) => setPlateId(event.target.value)}><option value="">选择 Plate</option>{plates.map((plate: any) => <option key={plate.id} value={String(plate.id)}>{plate.name ?? `Plate ${plate.id}`}</option>)}</select></div>}
+    {checks.length > 0 && <div className="col" style={{ gap: 5 }}><b>预检 {preflight.data?.ready ? '通过' : '未通过'}</b>{checks.map((item: any) => <span className="note" key={item.id}>{item.ok ? '✓' : '•'} {item.detail}</span>)}</div>}
+    <div className="field"><label htmlFor={`trial-reason-${printerId}`}>试印目的</label><input id={`trial-reason-${printerId}`} className="input" value={reason} maxLength={160} onChange={(event) => setReason(event.target.value)} placeholder="例如：验证新喷嘴配置" /></div>
+    <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={onsite} onChange={(event) => setOnsite(event.target.checked)} /><span>我在打印机旁并负责全程监督。</span></label>
+    <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={bedCleared} onChange={(event) => setBedCleared(event.target.checked)} /><span>我已清理打印床并确认设备周围安全。</span></label>
+    <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={fileConfirmed} onChange={(event) => setFileConfirmed(event.target.checked)} /><span>我已核对选中的文件和 Plate，授权开始监督试印。</span></label>
+    {(start.error || preflight.error) && <span className="err">{((start.error ?? preflight.error) as Error).message}</span>}
+    <button className="btn btn-g" disabled={!preflight.data?.ready || !reason.trim() || !onsite || !bedCleared || !fileConfirmed || start.isPending || !!trial}
+      onClick={() => start.mutate()}>{start.isPending ? '正在提交…' : trial ? `试印状态：${trial.status}` : '开始监督试印'}</button>
+    {trial && ['PRINTING','PAUSED'].includes(trial.status) && <div className="col" style={{ gap: 8 }}><b>设备控制 · {trial.status}</b>
+      <div className="field"><label htmlFor={`control-reason-${printerId}`}>操作原因</label><input id={`control-reason-${printerId}`} className="input" value={controlReason} maxLength={160} onChange={(event) => setControlReason(event.target.value)} placeholder="填写现场判断" /></div>
+      <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={controlConfirmed} onChange={(event) => setControlConfirmed(event.target.checked)} /><span>我在设备旁并授权本次操作。</span></label>
+      {control.error && <span className="err">{(control.error as Error).message}</span>}
+      {trial.status === 'PRINTING' && <div className="row" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}><div className="field" style={{ flex: '1 1 180px' }}><label htmlFor={`trial-speed-${printerId}`}>打印速度</label><select id={`trial-speed-${printerId}`} className="input" value={speedLevel} onChange={(event) => setSpeedLevel(Number(event.target.value))}><option value={1}>静音</option><option value={2}>标准</option><option value={3}>运动</option><option value={4}>狂暴</option></select></div><button className="btn btn-w btn-sm" disabled={!controlConfirmed || !controlReason.trim() || control.isPending} onClick={() => control.mutate('speed')}>应用速度档位</button></div>}
+      <span className="note">速度调整只作用于这次监督试印，需要现场确认；正式订单不通过此入口控制。</span>
+      <div className="row" style={{ flexWrap: 'wrap' }}>{trial.status === 'PRINTING' && <button className="btn btn-w btn-sm" disabled={!controlConfirmed || !controlReason.trim() || control.isPending} onClick={() => control.mutate('pause')}>暂停</button>}{trial.status === 'PAUSED' && <button className="btn btn-w btn-sm" disabled={!controlConfirmed || !controlReason.trim() || control.isPending} onClick={() => control.mutate('resume')}>继续</button>}<button className="btn btn-r btn-sm" disabled={!controlConfirmed || !controlReason.trim() || control.isPending} onClick={() => control.mutate('stop')}>停止试印</button></div>
+    </div>}
+    {completedTrial && operationsQuery.data?.activationLevel === 'CONNECTED' && <div className="col" style={{ gap: 8 }}><b>现场成品验收</b><div className="field"><label htmlFor={`acceptance-notes-${printerId}`}>验收记录</label><input id={`acceptance-notes-${printerId}`} className="input" value={acceptanceNotes} maxLength={300} onChange={(event) => setAcceptanceNotes(event.target.value)} placeholder="记录成品外观和设备状态" /></div>
+      <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={acceptanceConfirmed} onChange={(event) => setAcceptanceConfirmed(event.target.checked)} /><span>我已在现场检查试印成品。</span></label>
+      <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={qualityAccepted} onChange={(event) => setQualityAccepted(event.target.checked)} /><span>成品质量符合试印验收要求。</span></label>
+      <label className="row" style={{ alignItems: 'flex-start', gap: 8 }}><input type="checkbox" checked={acceptanceBedCleared} onChange={(event) => setAcceptanceBedCleared(event.target.checked)} /><span>我已清理打印床。</span></label>
+      {accept.error && <span className="err">{(accept.error as Error).message}</span>}
+      <button className="btn btn-b" disabled={!acceptanceNotes.trim() || !acceptanceConfirmed || !qualityAccepted || !acceptanceBedCleared || accept.isPending} onClick={() => accept.mutate()}>记录验收并设为 PRINT_READY</button>
+    </div>}
+    {operationsQuery.data?.operations?.slice(0, 5).map((op: any) => <span className="note" key={op.id}>试印 / {({ TRIAL_START: '开始', PAUSE: '暂停', RESUME: '继续', STOP: '停止', SPEED: '速度调整' } as Record<string, string>)[op.kind] ?? op.kind} · {op.status}{op.errorCode ? ` · ${op.errorCode}` : ''}</span>)}
+  </div>;
 }
 
 function AddPrinter({ gateways, onClose, onDone }: { gateways: { id: string; name: string }[]; onClose: () => void; onDone: () => void }) {

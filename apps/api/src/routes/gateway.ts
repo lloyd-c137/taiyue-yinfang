@@ -8,6 +8,7 @@ import { assertGatewayCanReadFile, assertGatewayCanWriteFile } from '../services
 
 type H = { Bindings: Env };
 export const gateway = new Hono<H>();
+let activeSliceUploads = 0;
 
 async function gw(c: any) {
   const auth = c.req.header('authorization') ?? '';
@@ -40,14 +41,36 @@ gateway.put('/files/*', async (c) => {
   const g = await gw(c);
   const key = decodeURIComponent(c.req.path.replace(/^.*?\/gateway\/files\//, ''));
   await assertGatewayCanWriteFile(c.env.DB, g, key);
-  const buf = await c.req.arrayBuffer();
-  if (buf.byteLength > 200 * 1024 * 1024) throw new ApiError(413, 'TOO_LARGE', 'too large');
-  const ct = c.req.header('content-type') ?? 'application/octet-stream';
-  const kind = key.endsWith('.png') ? 'proof' : key.endsWith('.3mf') ? 'sliced' : key.includes('handle') ? 'handle_stl' : 'base_stl';
-  const sha = await sha256Hex(buf);
-  await c.env.FILES.put(key, buf, { httpMetadata: { contentType: ct } });
-  await c.env.DB.prepare('INSERT OR REPLACE INTO files (key, kind, content_type, size, sha256, created_by, created_at) VALUES (?,?,?,?,?,?,?)').bind(key, kind, ct, buf.byteLength, sha, `gateway:${g.id}`, now()).run();
-  return c.json({ key, sha256: sha });
+  // This Worker buffers once for SHA-256 and again for bounded 3MF inspection; keep the slice artifact well below the 128 MiB isolate cap.
+  const sliceUpload = /^model-slice-jobs\/[0-9A-Z]{26}\/output\.gcode\.3mf$/.test(key);
+  const maxBytes = sliceUpload ? 24 * 1024 * 1024 : 200 * 1024 * 1024;
+  if (sliceUpload && activeSliceUploads >= 1) throw new ApiError(429, 'SLICE_UPLOAD_BUSY', 'slice upload is busy');
+  if (sliceUpload) activeSliceUploads++;
+  try {
+    const announced = Number(c.req.header('content-length'));
+    if (!Number.isSafeInteger(announced) || announced < 1 || announced > maxBytes || !c.req.raw.body) throw new ApiError(413, 'TOO_LARGE', 'too large');
+    const reader = c.req.raw.body.getReader(), chunks: Uint8Array[] = [];
+    let received = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        received += value.byteLength;
+        if (received > maxBytes || received > announced) throw new ApiError(413, 'TOO_LARGE', 'too large');
+        chunks.push(value);
+      }
+    } finally { reader.releaseLock(); }
+    if (received !== announced) throw new ApiError(400, 'BODY_LENGTH_MISMATCH', 'invalid body length');
+    const buf = new Uint8Array(received);
+    let offset = 0;
+    for (const chunk of chunks) { buf.set(chunk, offset); offset += chunk.byteLength; }
+    const ct = c.req.header('content-type') ?? 'application/octet-stream';
+    const kind = key.startsWith('model-slice-jobs/') ? 'model_slice' : key.endsWith('.png') ? 'proof' : key.endsWith('.3mf') ? 'sliced' : key.includes('handle') ? 'handle_stl' : 'base_stl';
+    const sha = await sha256Hex(buf.buffer as ArrayBuffer);
+    await c.env.FILES.put(key, buf, { httpMetadata: { contentType: ct } });
+    await c.env.DB.prepare('INSERT OR REPLACE INTO files (key, kind, content_type, size, sha256, created_by, created_at) VALUES (?,?,?,?,?,?,?)').bind(key, kind, ct, buf.byteLength, sha, `gateway:${g.id}`, now()).run();
+    return c.json({ key, size: buf.byteLength, sha256: sha });
+  } finally { if (sliceUpload) activeSliceUploads--; }
 });
 
 /** 浏览器实时通道 */

@@ -3,10 +3,12 @@
 //  2) 门店网关长连接（指令下发、事件回传）
 //  3) 打印机启动串行化（PrinterLock 职责：同一门店的启动请求排队执行）
 import { DurableObject } from 'cloudflare:workers';
-import { Env, one, all, stmt, now, id, auditStmt, ApiError, conflict, writeDiagnosticLog } from '../lib/core';
-import { handleGatewayEvent, helloPayload, signCommand, claimPrepare, enqueueStmt, pendingGatewayCommands } from '../services/gateway';
+import { Env, one, all, stmt, now, id, auditStmt, ApiError, conflict, isGuardFailure, writeDiagnosticLog } from '../lib/core';
+import { handleGatewayEvent, helloPayload, signCommand, claimPrepare, enqueueStmt, pendingGatewayCommands, commandGatewayTarget } from '../services/gateway';
 import { loadTask, transition } from '../services/tasks';
 import { startChecks, PrinterRow, gatewayOnline } from '../services/dispatch';
+import { sanitizeSliceProfiles } from '../services/slicing-profiles';
+import { expireStaleSliceJob } from '../services/slicing-timeout';
 
 type Invalidate = { users?: string[]; roles?: string[]; keys: string[] };
 
@@ -68,7 +70,9 @@ export class StoreHub extends DurableObject<Env> {
         case '/kick': { await this.serial(() => this.pump()); return Response.json({ ok: true }); }
         case '/start': {
           const b = await req.json<{ taskId: string; printerId: string; actorId: string }>();
-          const r = await this.serial(() => this.start(b.taskId, b.printerId, b.actorId));
+          let r;
+          try { r = await this.serial(() => this.start(b.taskId, b.printerId, b.actorId)); }
+          catch (error) { if (isGuardFailure(error)) throw conflict('设备状态刚刚变化，请刷新后再试', 'STALE'); throw error; }
           return Response.json(r);
         }
         case '/status': return Response.json({ gateways: this.ctx.getWebSockets('gw').length, browsers: this.ctx.getWebSockets().length });
@@ -92,8 +96,8 @@ export class StoreHub extends DurableObject<Env> {
     for (const ws of seen) { try { ws.send(msg); } catch { /* closed */ } }
   }
 
-  private gatewaySocket(): { ws: WebSocket; gid: string } | null {
-    const ws = this.ctx.getWebSockets('gw')[0];
+  private gatewaySocket(gatewayId?: string): { ws: WebSocket; gid: string } | null {
+    const ws = (gatewayId ? this.ctx.getWebSockets(`gw:${gatewayId}`) : this.ctx.getWebSockets('gw'))[0];
     if (!ws) return null;
     const tag = this.ctx.getTags(ws).find((t) => t.startsWith('gw:'))!;
     return { ws, gid: tag.slice(3) };
@@ -102,7 +106,6 @@ export class StoreHub extends DurableObject<Env> {
   /** 把待发送的指令发给网关（网关断线时留在库里，重连后补发） */
   private async pump() {
     const gw = this.gatewaySocket();
-    if (!gw) return;
     await claimPrepare(this.env, this.storeId);
     const cmds = await pendingGatewayCommands(this.env.DB, this.storeId, new Date(Date.now() - 60_000).toISOString());
     for (const c of cmds) {
@@ -141,16 +144,35 @@ export class StoreHub extends DurableObject<Env> {
         ]);
         continue;
       }
+      const targetGatewayId = await commandGatewayTarget(this.env.DB, c, this.storeId);
+      const commandGateway = c.type === 'model.slice' || c.printer_id || c.gateway_id
+        ? (targetGatewayId ? this.gatewaySocket(targetGatewayId) : null)
+        : gw;
+      if (c.type === 'model.slice' && c.status === 'SENT') {
+        await expireStaleSliceJob(this.env, this.storeId, c);
+        // Slicing can take up to ten minutes; never replay a sent local job.
+        continue;
+      }
+      if (!commandGateway) continue;
       if (['printer.start', 'printer.light', 'printer.file.upload'].includes(c.type) && c.status === 'SENT') {
         // 设备写入指令状态未知时不自动重发；避免重复执行真实硬件操作。
         continue;
       }
-      const cmd = await signCommand(this.env, gw.gid, { id: c.id, type: c.type, payloadJson: c.payload_json, expiresAt: new Date(Date.now() + 60_000).toISOString() });
-      gw.ws.send(JSON.stringify({ kind: 'command', ...cmd }));
+      const cmd = await signCommand(this.env, commandGateway.gid, { id: c.id, type: c.type, payloadJson: c.payload_json, expiresAt: new Date(Date.now() + 60_000).toISOString() });
+      if (c.type === 'model.slice') {
+        const results = await this.env.DB.batch([
+          stmt(this.env.DB, "UPDATE model_slice_jobs SET status='RUNNING',started_at=?,updated_at=? WHERE id=? AND store_id=? AND gateway_id=? AND status='QUEUED'", now(), now(), c.id, this.storeId, commandGateway.gid),
+          stmt(this.env.DB, "UPDATE gateway_commands SET status='SENT',sent_at=?,attempts=attempts+1,gateway_id=? WHERE id=? AND store_id=? AND gateway_id=? AND status='PENDING'", now(), commandGateway.gid, c.id, this.storeId, commandGateway.gid),
+        ]);
+        if (results.some((result) => result.meta.changes !== 1)) continue;
+        commandGateway.ws.send(JSON.stringify({ kind: 'command', ...cmd }));
+        continue;
+      }
+      commandGateway.ws.send(JSON.stringify({ kind: 'command', ...cmd }));
       if (c.type === 'printer.probe') await this.env.DB.prepare("UPDATE printer_connection_tests SET status='RUNNING' WHERE id=? AND status='QUEUED'").bind(c.id).run();
       if (c.type === 'printer.files.list' || c.type === 'printer.file.upload') await this.env.DB.prepare("UPDATE printer_file_operations SET status='RUNNING',updated_at=? WHERE id=? AND status='QUEUED'").bind(now(), c.id).run();
       if (c.type.startsWith('printer.native.')) await this.env.DB.prepare("UPDATE printer_native_operations SET status='SENT',updated_at=? WHERE id=? AND status='QUEUED'").bind(now(), c.id).run();
-      await this.env.DB.prepare("UPDATE gateway_commands SET status='SENT', sent_at=?, attempts=attempts+1, gateway_id=? WHERE id=? AND store_id=?").bind(now(), gw.gid, c.id, this.storeId).run();
+      await this.env.DB.prepare("UPDATE gateway_commands SET status='SENT', sent_at=?, attempts=attempts+1, gateway_id=? WHERE id=? AND store_id=?").bind(now(), commandGateway.gid, c.id, this.storeId).run();
     }
   }
 
@@ -162,6 +184,8 @@ export class StoreHub extends DurableObject<Env> {
     if (t.cancel_requested_at) throw conflict('学生申请了取消，请先处理');
     const p = await one<PrinterRow>(db, 'SELECT * FROM printers WHERE id=? AND store_id=?', printerId, t.store_id);
     if (!p) throw conflict('找不到这台打印机');
+    const activeFileOperation = await one(db, "SELECT id FROM printer_file_operations WHERE printer_id=? AND status IN ('QUEUED','RUNNING','UNKNOWN')", printerId);
+    if (activeFileOperation) throw conflict('打印机正在处理文件操作或等待核对结果，请完成处理后再开始打印', 'P2S_FILE_OPERATION_ACTIVE');
     const online = !!this.gatewaySocket() && (await gatewayOnline(db, t.store_id));
     const { checks, slots } = await startChecks(this.env, t, p, online);
     const failed = checks.filter((c) => !c.ok);
@@ -173,7 +197,7 @@ export class StoreHub extends DurableObject<Env> {
     await transition(db, t, 'start', { type: 'USER', id: actorId }, {
       set: { printer_id: p.id }, note: `在 ${p.name} 开始打印（已确认平台清空）`,
       extra: [
-        stmt(db, "UPDATE printers SET status='RESERVED', current_task_id=?, bed_clear_confirmed_at=?, bed_clear_confirmed_by=?, updated_at=? WHERE id=? AND status='IDLE' AND current_task_id IS NULL AND needs_bed_clear=0 AND maintenance=0", t.id, now(), actorId, now(), p.id),
+        stmt(db, "UPDATE printers SET status='RESERVED', current_task_id=?, bed_clear_confirmed_at=?, bed_clear_confirmed_by=?, updated_at=? WHERE id=? AND status='IDLE' AND current_task_id IS NULL AND needs_bed_clear=0 AND maintenance=0 AND NOT EXISTS (SELECT 1 FROM printer_file_operations WHERE printer_id=? AND status IN ('QUEUED','RUNNING','UNKNOWN'))", t.id, now(), actorId, now(), p.id, p.id),
         stmt(db, 'INSERT INTO guard_fail (x) SELECT 0 WHERE changes() = 0'),
         enqueueStmt(db, 'printer.start', payload, { storeId: this.storeId, taskId: t.id, printerId: p.id, dedupe: `start:${t.id}:${t.revision + 1}` }),
         auditStmt(db, actorId, 'dispatch.start', 'print_task', t.id, { printerId: p.id, bedClearConfirmed: true }),
@@ -207,9 +231,12 @@ export class StoreHub extends DurableObject<Env> {
     const db = this.env.DB;
     await db.prepare('UPDATE gateways SET last_seen_at=?, version=COALESCE(?, version) WHERE id=?').bind(now(), msg.type === 'hello' ? String(msg.payload?.version ?? '') : null, gid).run();
     if (msg.type === 'hello') {
+      const profiles = sanitizeSliceProfiles(msg.payload?.slicer);
+      await db.prepare('UPDATE gateways SET slicer_available=?,slice_profiles_json=? WHERE id=? AND store_id=? AND revoked_at IS NULL')
+        .bind(profiles.length ? 1 : 0, JSON.stringify(profiles), gid, this.storeId).run();
       ws.send(JSON.stringify({ kind: 'hello.ok', payload: await helloPayload(this.env, this.storeId, gid) }));
       await this.serial(() => this.pump());
-      this.broadcast({ roles: ['ADMIN'], keys: ['printers', 'dispatch'] });
+      this.broadcast({ roles: ['ADMIN'], keys: ['printers', 'dispatch', 'model-slicing'] });
       return;
     }
     if (msg.type === 'heartbeat') { ws.send(JSON.stringify({ kind: 'ack', id: msg.id })); return; }
@@ -217,7 +244,7 @@ export class StoreHub extends DurableObject<Env> {
       const r = await this.serial(() => handleGatewayEvent(this.env, this.storeId, gid, msg));
       if (r.invalidate) this.broadcast(r.invalidate);
       ws.send(JSON.stringify({ kind: 'ack', id: msg.id }));
-      if (['task.prepared', 'task.prepare_failed', 'task.finished', 'task.failed', 'model.validated'].includes(msg.type)) await this.serial(() => this.pump());
+      if (['task.prepared', 'task.prepare_failed', 'task.finished', 'task.failed', 'model.validated', 'model.slice_result'].includes(msg.type)) await this.serial(() => this.pump());
     } catch (e) {
       await writeDiagnosticLog(this.env.DB, {
         level: 'ERROR', service: 'gateway', storeId: this.storeId, event: 'gateway.event_failed', actorId: `gateway:${gid}`,
@@ -229,7 +256,7 @@ export class StoreHub extends DurableObject<Env> {
   }
 
   async webSocketClose(ws: WebSocket) {
-    if (this.ctx.getTags(ws).includes('gw')) this.broadcast({ roles: ['ADMIN'], keys: ['printers', 'dispatch'] });
+    if (this.ctx.getTags(ws).includes('gw')) this.broadcast({ roles: ['ADMIN'], keys: ['printers', 'dispatch', 'model-slicing'] });
   }
 }
 

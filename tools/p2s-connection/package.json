@@ -7,7 +7,8 @@
     "gateway": "node gateway.mjs",
     "gateway-node": "node node-gateway.mjs",
     "test:telemetry": "node --test telemetry.test.mjs",
-    "check": "node --check index.mjs && node --check config.mjs && node --check client.mjs && node --check ftps.mjs && node --check gateway.mjs && node --check node-gateway.mjs && node --check dev-lan.mjs"
+    "test:slicer": "node --test slicer.test.mjs",
+    "check": "node --check index.mjs && node --check config.mjs && node --check client.mjs && node --check ftps.mjs && node --check gateway.mjs && node --check node-gateway.mjs && node --check dev-lan.mjs && node --check slicer.mjs"
   },
   "dependencies": {
     "basic-ftp": "^6.2.6",
