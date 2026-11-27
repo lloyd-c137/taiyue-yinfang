@@ -9,7 +9,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 ## Git
 
 - Branch: `integration/unified-platform`, based on fetched `origin/main` `042ea912da5eea53c000559263a12d3b9a04a5fe`.
-- Current commit before this browser-validation change: `07a3f1c` (`test(integration): rehearse exact legacy D1 backup locally`). Latest `origin/main` rechecked by fetch: `042ea912da5eea53c000559263a12d3b9a04a5fe`; integration branch is 38 commits ahead and has no main-only commits.
+- Validation baseline commit: `07a3f1c` (`test(integration): rehearse exact legacy D1 backup locally`); classroom navigation and browser acceptance fix: `a516f6d`. Latest `origin/main` rechecked by fetch: `042ea912da5eea53c000559263a12d3b9a04a5fe`; integration branch has no main-only commits.
 - Draft PR: [#15](https://github.com/lloyd-c137/taiyue-yinfang/pull/15), open against `main`.
 - PR #15 remains Draft; the integration branch includes signed local slicing, migrations 0043–0044, unified TECH printer diagnostics/file operations/supervised trial controls, trial-only speed control, visual/browser evidence, and isolated Connector-to-Worker end-to-end coverage.
 - PR #15 remains open and Draft; GitHub reports the branch mergeable against `main` as of this update.
