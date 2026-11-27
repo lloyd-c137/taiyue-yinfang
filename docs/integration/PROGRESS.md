@@ -51,6 +51,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 ## In progress
 
 - Merge matrix covers all 35 committed legacy-only paths; remaining legacy console UI/API parity review is ongoing.
+- The focused parity audit confirms that unified `/tech/printers` currently exposes the shared printer summary/basic controls only. Legacy diagnostics, FTPS file operations, supervised trial and native device controls have Connector/StoreHub protocol handling but lack unified authenticated API routes and UI; see `DEVICE-INTEGRATION.md`. Do not claim those capabilities as integrated until user-operable and store-scoped.
 - Package the test-only schema bridge into a reviewable target-specific migration bundle after exact backup rehearsal and ledger reconciliation.
 - Review the local account-conversion tool against a protected database copy once explicit owner/store approvals are available.
 - Direct service tests now cover 12-minute stale-job expiry semantics and late events after DONE/UNKNOWN. Extend the isolated integration fixture to trigger those Durable Object timeout/late-result paths; controlled slicer failure, FAILED/no-download, and successful retry already pass.
