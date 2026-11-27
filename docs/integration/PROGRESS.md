@@ -9,6 +9,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 ## Git
 
 - Branch: `integration/unified-platform`, based on fetched `origin/main` `042ea912da5eea53c000559263a12d3b9a04a5fe`.
+- Current local slicing adapter/evidence changes are uncommitted in the integration worktree.
 - Populated-data FK blocker reproduction and report correction: commit `b68c5e6`.
 - Draft PR: [#15](https://github.com/lloyd-c137/taiyue-yinfang/pull/15), open against `main`.
 - Worktree: `/private/tmp/taiyue-integration`.
@@ -29,21 +30,23 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 - Full `pnpm test`, `pnpm typecheck`, `pnpm build`, `pnpm i18n:check`, `pnpm test:v1-upgrade`, onboarding/credit migration tests, Connector Node tests, and Gateway Python tests (38) pass. The extended `pnpm test:legacy-tech-upgrade` also passes SQLite schema comparison, generated-bundle preflight, populated Wrangler local D1 full-chain replay, and failed-migration retry.
 - Playwright verified the real local unified login with a synthetic TECH fixture, redirect into the main administrator workspace, and direct loading of the unified `/tech/printers` view with local settings/printer/order APIs returning 200. Temporary D1 and browser artifacts were removed. Teacher/admin role flows, cross-store browser denial, and device commands remain unverified.
 - Re-audited the TECH role contract: `roleCanAccess` deliberately grants TECH every ADMIN-protected route while denying teacher-only and TECH-only routes to other roles. `scripts/test-v2-course-flow.sh` passed its isolated end-to-end suite, including TECH creating ADMIN/TEACHER/STUDENT users, same-store admin operations, cross-store profile denial, TECH order access, and ordinary ADMIN denial on TECH-only orders. Removed stale phone-authenticator setup text from the main TECH account page; the active auth migration has removed that flow.
+- Adapted local Bambu Studio slicing into a standalone Node Connector module, without restoring the browser-callable legacy `/slice` endpoint. Read installed P2S profiles and exercised the installed Bambu Studio CLI. After an unsliced export was rejected by the main parser, added the required `--slice 0` flag. Actual synthetic STL and 3MF CLI runs now both pass main `inspectSliced3MF`, identify P2S/0.4 mm, and report one plate. Added bounded source ZIP preflight, private temp isolation, 90 MiB limits, argv-only invocation, single-job concurrency, timeout, output ZIP checks, and SHA-256. Seven focused adapter tests pass.
 
 ## In progress
 
 - Complete per-feature merge matrix and P2S capability map.
 - Design a replay-safe compatibility bridge and account conversion after the fixture identifies all conflicts.
-- Evaluate safe local slicing command transport; current static bootstrap header is insufficient for user authorization.
+- Design and implement a signed TECH/store-scoped slicing job lifecycle with exact source/output object authorization; the standalone slicer is not yet wired to API job orchestration.
 
 ## Not done
 
-- No production bridge migration, account conversion, authenticated browser flow, local slicer verification, or real-device test.
-- No remote D1 write or Worker switch in this task. Draft PR is open; production-target schema fingerprinting, migration-ledger reconciliation, and interruption recovery remain incomplete even though the guarded local D1 full-chain fixture passes. Authenticated browser roles, account conversion, and local slicing also remain incomplete.
+- No production bridge migration, account conversion, authenticated browser flow, remote local-slicer job orchestration, or real-device test. Local synthetic slicing passed software validation, but does not establish physical print quality.
+- No remote D1 write or Worker switch in this task. Draft PR is open; production-target schema fingerprinting, migration-ledger reconciliation, and interruption recovery remain incomplete even though the guarded local D1 full-chain fixture passes. Authenticated browser role coverage, account conversion, and signed remote slicing orchestration remain incomplete.
 
 ## Next actions
 
 1. Review the generated bundle against the exact staging schema snapshot and migration lineage; restore a protected D1 backup into an isolated rehearsal database.
 2. Verify the bridge's complete ledger map, recovery after failed application, and Worker compatibility on that restored target.
 3. Finish account conversion policy and capability matrix, then complete authenticated browser/scope checks.
-4. Update Draft PR #15 and the deployment runbook; stop before online data migration or production cutover.
+4. Integrate local slicing through signed, store-scoped job transport and add browser/API authorization coverage.
+5. Update Draft PR #15 and the deployment runbook; stop before online data migration or production cutover.

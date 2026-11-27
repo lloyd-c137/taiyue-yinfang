@@ -41,4 +41,7 @@ Status as of 2026-11-27.
 | Production D1 bridge and backup recovery | NOT_TESTED | No protected copy of the exact target was restored; no remote write, production ledger reconciliation, Worker switch, or full backup restore rehearsal occurred. |
 | Unified TECH account conversion | NOT_TESTED | Test confirms no implicit promotion; explicit identity/store authorization mapping remains unspecified. |
 | Gateway Python suite | PASS | `PYTHONPATH=gateway uv run --python 3.11 --with-requirements gateway/requirements.txt pytest -q gateway/tests`: 38 passed. Dependencies ran in uv's isolated environment. |
-| Connector Node tests | PASS | `node --test tools/p2s-connection/telemetry.test.mjs`: 4 passed. |
+| Connector Node tests | PASS | `node --test tools/p2s-connection/telemetry.test.mjs tools/p2s-connection/slicer.test.mjs`: 11 passed; separate `pnpm --dir tools/p2s-connection check` passed. |
+| Bambu Studio CLI synthetic STL slicing | PASS | Installed signed Bambu Studio CLI, P2S 0.4 mm / Generic PLA; main bounded parser confirmed SLICED, P2S, one plate and 627 seconds. Output 61,972 bytes; hash recorded in `DEVICE-INTEGRATION.md`. No device command. |
+| Bambu Studio CLI synthetic 3MF slicing | PASS | Sliced the CLI-produced 3MF as an input; main bounded parser confirmed SLICED, P2S, one plate and 628 seconds. Output 61,967 bytes; hash recorded in `DEVICE-INTEGRATION.md`. ZIP traversal/expansion checks passed in unit tests. No device command. |
+| Signed local slice job lifecycle | NOT_TESTED | No API/TECH job creation, signed Gateway command, store-authorized R2 source/output path, or browser acceptance has been implemented yet. |
