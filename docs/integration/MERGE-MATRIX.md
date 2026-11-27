@@ -54,3 +54,22 @@ Policy: classifications apply to the legacy delta against `origin/main`; any use
 | `result.json` | BLOCKED | Untracked JSON; content was not read, copied, or committed because its purpose and sensitivity are unknown. |
 
 The seven modified tracked files and one untracked `result.json` were re-audited read-only on 2026-11-27. No changes were made in the original worktree. The auth UI/locale intent was adapted onto main's unified sign-in page; old bootstrap changes remain DROP with the independent TECH_OWNER tool. `git diff --check` reported no whitespace errors.
+
+## Legacy TECH UI/API capability parity
+
+This audit compares the legacy `TechApp.tsx` and `routes/tech.ts` behavior with current unified routes and deliberately records capabilities that are not exposed. A compatible-looking legacy route is not sufficient evidence to restore it.
+
+| Legacy capability | Decision | Unified result / evidence |
+|---|---|---|
+| `/auth/login`, `/auth/logout`, `/auth/me`, independent `TECH_OWNER` cookie/session | KEEP_NEW | Unified `users`/`sessions` login and TECH role remain canonical. The old auth routes and `TechApp` shell are not mounted. |
+| Redemption settings | KEEP_NEW | Main `/admin/settings` and its store-scoped authorization are used; no duplicate TECH settings API is restored. |
+| Overview and order trace | ADAPT | Unified TECH has `/tech` orders/detail/event history and the authorized `/a` admin workbench. No old global overview query is copied. |
+| Server audit history and browser-client logs | ADAPT / DROP | Unified `/tech/audit` and main audit records remain; the legacy client-log ingestion endpoint and its unbounded legacy actor identity are not restored. |
+| Gateway pairing, printer create/update, LAN identity and encrypted credentials | ADAPT | Existing main printer/Gateway services and the shared `/tech/printers` UI use unified auth, store scope and encrypted credential handling. No independent legacy `devices/connect` route is used. |
+| Connection test, telemetry and activation | ADAPT | Same-store assigned-Gateway diagnostics collect bounded fresh results; successful diagnosis sets `CONNECTED`. `PRINT_READY` requires a separate completed telemetry-confirmed trial and onsite quality/bed-clear acceptance; the old arbitrary `activate` endpoint is not restored. |
+| Printer light command | KEEP_NEW / NOT_EXPOSED | Connector MQTT handler and main telemetry merge remain in source, but no unified TECH API or UI exposes this action. Do not claim it as an available user operation; no command was sent in validation. |
+| SD/FTPS list, file inspection, upload, operation status and file access | ADAPT | Unified file APIs require TECH/store/device scope, fresh telemetry, recent FTPS pass, bounded upload, exact-object R2 authorization, SHA checks and explicit onsite confirmation. Inspection is integrated with the bounded 3MF parser and trial preflight; global legacy file-preview/download routes are not restored. Migration 0044 and isolated tests cover unresolved-operation uniqueness and denial paths. |
+| Supervised trial and native pause/resume/stop/speed | ADAPT | Unified native controls are bound to a supervised trial, current assigned device telemetry, explicit onsite confirmation, reason, idempotency and audit. The old independent production `print-start` endpoint is DROP; ordinary production continues through main orders and the main points/task state machine. |
+| Schema browser, arbitrary table/record/linked-row explorer, global file preview | DROP | These cross-store/global explorer routes are intentionally absent. Current admin and TECH routes enforce store/object permissions and expose only purpose-specific records. |
+| Old standalone slicer HTTP endpoint | DROP | Local slicing uses the signed TECH job → Gateway → Connector path; no browser-callable `/slice` route or static-header shortcut is restored. |
+| Camera preview, AMS refill/change, drying and any unverified device action | BLOCKED / NOT IMPLEMENTED | No unified API/UI claim is made; requires protocol and physical hardware validation before implementation or acceptance. |
