@@ -15,6 +15,7 @@ Consolidate legacy Tech Console capabilities into latest `origin/main` without l
 - Draft PR: [#15](https://github.com/lloyd-c137/taiyue-yinfang/pull/15), open against `main`.
 - PR #15 refreshed with slicing evidence; remains Draft. Branch commits are being extended with guarded account-migration support.
 - PR #15 remains open and Draft; GitHub reports the branch mergeable against `main` as of this update.
+- GitHub reports no check-runs for the current PR head; all listed validation was run locally in isolated fixtures.
 - Worktree: `/private/tmp/taiyue-integration`.
 - Original dirty worktree, `taiyue-v2` artifact worktree, and model-hub worktree preserved.
 
