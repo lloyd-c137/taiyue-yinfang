@@ -170,7 +170,7 @@ export async function sliceModel({ sourceBytes, sourceName, nozzleId, filamentId
     const result = await runCli(cli, ['--datadir', profileDir, '--load-settings', `${profile.machine};${profile.processFile}`,
       '--load-filaments', profile.filament, '--slice', '0', '--outputdir', outputDir, '--export-3mf', outputName, input],
     { cwd: work, profileDir, timeoutMs });
-    if (result.code !== 0) fail('SLICING_FAILED');
+    if (result.code !== 0) fail('SLICER_EXECUTION_FAILED');
     const outputPath = path.join(outputDir, outputName);
     const info = await lstat(outputPath).catch(() => null);
     if (!info?.isFile() || info.isSymbolicLink() || info.size < 4 || info.size > MAX_SLICE_OUTPUT_BYTES) fail('SLICED_OUTPUT_SIZE_INVALID');

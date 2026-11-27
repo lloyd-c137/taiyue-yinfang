@@ -10,6 +10,16 @@ type Context = {
 };
 
 const statusLabel: Record<string, string> = { QUEUED: '等待网关', RUNNING: '本机切片中', DONE: '已完成', FAILED: '失败', UNKNOWN: '结果待核实' };
+const jobErrorMessage: Record<string, string> = {
+  SLICER_EXECUTION_FAILED: '切片器未能处理此模型，请检查模型或切片配置后重试。',
+  SLICER_TIMEOUT: '本地切片超时，任务已停止；请检查模型后重试。',
+  SLICER_BUSY: '网关正在处理其他切片任务，请稍后重试。',
+  SLICER_SOURCE_UNAVAILABLE: '网关无法读取源模型，请联系管理员检查模型文件。',
+  SLICER_SOURCE_HASH_MISMATCH: '源模型校验未通过，任务已停止；请联系管理员检查模型文件。',
+  SLICER_UPLOAD_FAILED: '网关未能上传切片结果，请检查网络后重试。',
+  SLICER_RESULT_INVALID: '切片文件校验未通过，未提供下载；请重新切片或联系技术支持。',
+  SLICER_FAILED: '切片任务未能完成，请检查网关后重试。',
+};
 const formatSize = (size?: number | null) => size == null ? '—' : size < 1024 * 1024 ? `${Math.ceil(size / 1024)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
 
 export function Slicing() {
@@ -75,7 +85,7 @@ export function Slicing() {
         <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
           <span className={`pill ${job.status === 'DONE' ? 'p-bam' : job.status === 'FAILED' ? 'p-red' : 'p-gray'}`}>{statusLabel[job.status] ?? job.status}</span>
           {job.status === 'DONE' && <span className="note">{formatSize(job.outputSize)} · {job.metadata?.plates?.length ?? 0} 个 Plate</span>}
-          {job.errorCode && <span className="note">{job.errorCode}</span>}
+          {job.errorCode && <span className="note">{jobErrorMessage[job.errorCode] ?? '切片任务未能完成，请检查网关状态或联系技术支持。'}</span>}
           {job.status === 'DONE' && <a className="btn btn-b btn-sm" href={`/api/v1/tech/slicing/jobs/${encodeURIComponent(job.id)}/file`}>下载切片文件</a>}
         </div>
       </article>)}

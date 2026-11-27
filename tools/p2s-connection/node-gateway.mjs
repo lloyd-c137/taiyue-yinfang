@@ -265,6 +265,8 @@ async function sliceModelCommand(command, payload) {
   } catch (error) {
     const raw = typeof error?.code === 'string' ? error.code : '';
     const errorCode = /^SLICER_[A-Z0-9_]{2,72}$/.test(raw) ? raw : 'SLICER_FAILED';
+    const diagnostic = /^[A-Z0-9_]{1,40}$/.test(raw) ? raw : /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(error?.name ?? '') ? error.name : 'UNKNOWN';
+    console.warn(`Local slice operation failed (${diagnostic}).`);
     send('model.slice_result', { jobId, ok: false, errorCode });
   }
 }

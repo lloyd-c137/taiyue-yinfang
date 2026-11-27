@@ -91,6 +91,11 @@ await new Promise((resolve) => setTimeout(resolve, 5000));
   await assert.rejects(sliceModel({ sourceBytes: VALID_STL, sourceName: 'model.stl', nozzleId: '0.4', filamentId: 'Generic PLA @BBL P2S.json', cliPath: cli, timeoutMs: 1000 }), { code: 'SLICER_TIMEOUT' });
 });
 
+test('reports a stable slicer execution failure code when the CLI exits nonzero', async () => {
+  const { cli } = await fixture('#!/bin/sh\nexit 23\n');
+  await assert.rejects(sliceModel({ sourceBytes: VALID_STL, sourceName: 'model.stl', nozzleId: '0.4', filamentId: 'Generic PLA @BBL P2S.json', cliPath: cli }), { code: 'SLICER_EXECUTION_FAILED' });
+});
+
 test('rejects output that does not have a 3MF ZIP signature', async () => {
   const { cli } = await fixture(`#!/usr/bin/env node
 import { writeFileSync } from 'node:fs';

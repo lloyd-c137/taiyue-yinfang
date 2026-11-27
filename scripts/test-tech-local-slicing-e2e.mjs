@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, writeFile, chmod, rm } from 'node:fs/promises';
+import { mkdir, writeFile, chmod, rm, realpath, symlink, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -10,6 +10,8 @@ const connectorPort = Number(process.env.TAIYUE_LOCAL_CONNECTOR_PORT);
 const apiBase = `${apiOrigin}/api/v1`;
 const cookieName = '__Host-ty_sid';
 let connector;
+let connectorOutput = '';
+let connectorErrors = '';
 
 async function request(method, url, { json, form, cookie } = {}) {
   const headers = { 'x-requested-with': 'taiyue' };
@@ -54,6 +56,18 @@ async function getTechContext(cookie) {
   return (await request('GET', `${apiBase}/tech/slicing/context`, { cookie })).data;
 }
 
+async function waitForTerminalJob(cookie, jobId, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (connector.exitCode !== null) throw new Error(`Node Connector exited while slicing: ${connectorErrors || connectorOutput}`);
+    const context = await getTechContext(cookie);
+    const job = context.jobs.find((item) => item.id === jobId);
+    if (job && ['DONE', 'FAILED', 'UNKNOWN'].includes(job.status)) return job;
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  return null;
+}
+
 try {
   assert.ok(apiOrigin && connectorHome && connectorPort > 0, 'test runner environment is incomplete');
   const adminPassword = 'Local-Only-Slice-Admin-2026';
@@ -63,6 +77,20 @@ try {
   const adminCookie = await login('slice-e2e-admin', adminPassword);
   await request('PUT', `${apiBase}/admin/settings`, { cookie: adminCookie, json: { printMode: 'MANUAL' } });
   const { data: gateway } = await request('POST', `${apiBase}/admin/gateways`, { cookie: adminCookie, json: { name: '隔离切片验收网关' } });
+
+  const realCliPath = await realpath(process.env.BAMBU_STUDIO_CLI || path.join(homedir(), 'Applications/BambuStudio.app/Contents/MacOS/BambuStudio'));
+  const fixtureApp = path.join(connectorHome, 'bambu-studio-fixture', 'Contents');
+  const fixtureCli = path.join(fixtureApp, 'MacOS', 'BambuStudio');
+  const fixtureProfiles = path.join(fixtureApp, 'Resources', 'profiles', 'BBL');
+  const failureMarker = path.join(connectorHome, 'force-slicer-failure');
+  const invocationLog = path.join(connectorHome, 'slicer-invocations.log');
+  await mkdir(path.dirname(fixtureCli), { recursive: true, mode: 0o700 });
+  await mkdir(path.dirname(fixtureProfiles), { recursive: true, mode: 0o700 });
+  await symlink(path.resolve(path.dirname(realCliPath), '../Resources/profiles/BBL'), fixtureProfiles);
+  const quoteShell = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+  await writeFile(fixtureCli, `#!/bin/sh\nprintf 'invoked\\n' >> ${quoteShell(invocationLog)}\nif [ -f ${quoteShell(failureMarker)} ]; then exit 23; fi\nexec ${quoteShell(realCliPath)} "$@"\n`, { mode: 0o700 });
+  await chmod(fixtureCli, 0o700);
+  await writeFile(failureMarker, 'intentional isolated test failure\n', { mode: 0o600 });
 
   const credentialDir = path.join(connectorHome, '.config', 'taiyue-p2s');
   await mkdir(credentialDir, { recursive: true, mode: 0o700 });
@@ -83,13 +111,11 @@ try {
   connector = (await import('node:child_process')).spawn(process.execPath, ['tools/p2s-connection/node-gateway.mjs'], {
     cwd: path.resolve(new URL('..', import.meta.url).pathname),
     env: { ...process.env, HOME: connectorHome, TAIYUE_API_URL: apiOrigin,
-      BAMBU_STUDIO_CLI: process.env.BAMBU_STUDIO_CLI || path.join(homedir(), 'Applications/BambuStudio.app/Contents/MacOS/BambuStudio'),
+      BAMBU_STUDIO_CLI: fixtureCli,
       TAIYUE_LOCAL_CONNECTOR_PORT: String(connectorPort), TAIYUE_CONSOLE_ORIGIN: 'http://localhost:5174' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  let connectorOutput = '';
   connector.stdout.on('data', (chunk) => { connectorOutput = `${connectorOutput}${chunk}`.slice(-2000); });
-  let connectorErrors = '';
   connector.stderr.on('data', (chunk) => { connectorErrors = `${connectorErrors}${chunk}`.slice(-2000); });
   const techCookie = await login('slice-e2e-tech', 'Local-Only-Slice-Tech-2026');
   let context;
@@ -105,20 +131,27 @@ try {
   const profile = readyGateway.profiles.find((item) => item.id === '0.4' && item.filaments.length);
   assert.ok(profile, 'installed P2S 0.4 mm profile is missing');
 
+  const { data: failedAttempt } = await request('POST', `${apiBase}/tech/slicing/jobs`, { cookie: techCookie, json: {
+    modelId: model.id, gatewayId: gateway.id, nozzleId: profile.id, filamentId: profile.filaments[0].id,
+  } });
+  assert.equal(failedAttempt.status, 'QUEUED');
+  const failedJob = await waitForTerminalJob(techCookie, failedAttempt.id, 60_000);
+  assert.equal(failedJob?.status, 'FAILED', `intentional slicer failure was not recorded: ${JSON.stringify(failedJob)}`);
+  assert.equal(failedJob.errorCode, 'SLICER_EXECUTION_FAILED', `unexpected isolated CLI failure mapping; Connector diagnostics: ${connectorErrors}`);
+  const failureDiagnostic = connectorErrors.match(/Local slice operation failed \(([A-Z][A-Z0-9_]*|[A-Za-z][A-Za-z0-9]*)\)\./)?.[0];
+  assert.equal(failureDiagnostic, 'Local slice operation failed (SLICER_EXECUTION_FAILED).', `Connector did not emit the expected sanitized failure diagnostic: ${connectorErrors}`);
+  assert.equal((await readFile(invocationLog, 'utf8')).trim().split('\n').length, 1, 'first failed job did not invoke the intentional CLI failure fixture');
+  const failedDownload = await fetch(`${apiBase}/tech/slicing/jobs/${encodeURIComponent(failedAttempt.id)}/file`, { headers: { cookie: `${cookieName}=${techCookie}` } });
+  assert.equal(failedDownload.status, 404, 'failed slicing attempt exposed a downloadable output');
+
+  await rm(failureMarker, { force: true });
   const { data: job } = await request('POST', `${apiBase}/tech/slicing/jobs`, { cookie: techCookie, json: {
     modelId: model.id, gatewayId: gateway.id, nozzleId: profile.id, filamentId: profile.filaments[0].id,
   } });
   assert.equal(job.status, 'QUEUED');
-  const jobDeadline = Date.now() + 180_000;
-  let finalJob;
-  while (Date.now() < jobDeadline) {
-    if (connector.exitCode !== null) throw new Error(`Node Connector exited while slicing: ${connectorErrors}`);
-    context = await getTechContext(techCookie);
-    finalJob = context.jobs.find((item) => item.id === job.id);
-    if (finalJob && ['DONE', 'FAILED', 'UNKNOWN'].includes(finalJob.status)) break;
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-  }
+  const finalJob = await waitForTerminalJob(techCookie, job.id, 180_000);
   assert.equal(finalJob?.status, 'DONE', `slice job failed: ${finalJob?.errorCode ?? 'timeout'}; ${connectorErrors}`);
+  assert.equal((await readFile(invocationLog, 'utf8')).trim().split('\n').length, 2, 'successful retry did not invoke the real Bambu Studio CLI wrapper exactly once');
 
   const download = await fetch(`${apiBase}/tech/slicing/jobs/${encodeURIComponent(job.id)}/file`, { headers: { cookie: `${cookieName}=${techCookie}` } });
   assert.equal(download.status, 200, 'TECH could not download the completed same-store slice artifact');
@@ -128,7 +161,7 @@ try {
   assert.equal(digest, finalJob.outputSha256);
   assert.equal(Number(download.headers.get('content-length')), bytes.length);
   assert.ok(finalJob.metadata?.printerModelId === 'Bambu Lab P2S');
-  console.log(`PASS authenticated TECH → signed Gateway → Bambu Studio → R2 → Worker validation → TECH download (${bytes.length} bytes, sha256 ${digest})`);
+  console.log(`PASS isolated slicer failure (${failureDiagnostic}) → FAILED/no download → retry with Bambu Studio → verified TECH download (${bytes.length} bytes, sha256 ${digest})`);
 } finally {
   if (connector && connector.exitCode === null) { connector.kill('SIGTERM'); await new Promise((resolve) => connector.once('exit', resolve)); }
   if (connectorHome) await rm(connectorHome, { recursive: true, force: true });
