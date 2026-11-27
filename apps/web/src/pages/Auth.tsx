@@ -37,7 +37,7 @@ export function Login() {
           <button className="btn btn-g" style={{ marginTop: 10 }} disabled={busy}>{busy ? '正在登录…' : '登录'}</button>
         </form>
         <div className="col" style={{ marginTop: 'auto', gap: 6, alignItems: 'center' }}>
-          <p className="note" style={{ textAlign: 'center' }}>老师和管理员在这里登录 · 忘记密码找管理员重置</p>
+          <p className="note" style={{ textAlign: 'center' }}>老师和管理员在这里登录</p>
           <p className="note" style={{ textAlign: 'center', fontSize: 15 }}>同学们不用登录，想兑换模型请找老师</p>
         </div>
       </main>

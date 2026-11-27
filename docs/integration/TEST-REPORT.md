@@ -16,6 +16,7 @@ Status as of 2026-11-27.
 | Browser login / role routing | PARTIAL | Playwright used an isolated local Wrangler D1 with a synthetic TECH fixture; unified login returned 200, routed to `/a`, and the same session loaded `/tech/printers` with main TECH navigation and printer/Gateway APIs returning 200. The fixture and local state were removed afterward. Teacher/admin credential flows, cross-store browser denial, account mutations, and device commands remain untested. |
 | TECH admin operation parity | PASS (isolated API integration) | `scripts/test-v2-course-flow.sh` confirms TECH creates ADMIN, TEACHER, and STUDENT accounts, performs same-store admin operations, is denied cross-store profile access, retains TECH orders, and ordinary ADMIN is denied on TECH-only orders. |
 | TECH account authentication guidance | PASS (build/source review) | Removed outdated phone-authenticator setup language from the unified TECH account page; it now accurately describes unified password login and first-login password change. No separate verifier or second factor is present in the active auth flow. |
+| Obsolete password-reset prompt | PASS (source/build/i18n) | Removed the stale login-page reset instruction and unused locale keys; unified sign-in behavior remains unchanged. `pnpm i18n:check`, `pnpm typecheck`, and `pnpm build` pass. |
 | P2S hardware | NOT_TESTED | No real device commands were run. |
 
 ## Integration branch checks

@@ -44,11 +44,13 @@ Policy: classifications apply to the legacy delta against `origin/main`; any use
 
 | Path | Status | Handling |
 |---|---|---|
-| `apps/api/src/lib/crypto.ts` | ADAPT | Verify Cloudflare Worker PBKDF2 limit and safe unified default; test in isolated Worker runtime. |
-| `apps/api/src/routes/tech.ts` | ADAPT | Legacy endpoint edits remain reference-only until reworked under unified auth. |
-| `apps/api/wrangler.jsonc` | BLOCKED | Contains deployment binding/route changes; do not copy or publish without infrastructure review. |
-| `apps/web/src/i18n/locales/en-US/auth.json` | KEEP_NEW | Main locale text wins. |
-| `apps/web/src/i18n/locales/zh-CN/auth.json` | KEEP_NEW | Main locale text wins. |
-| `apps/web/src/pages/Auth.tsx` | KEEP_NEW | Main auth UI wins. |
+| `apps/api/src/lib/crypto.ts` | KEEP_NEW | The dirty worktree lowers PBKDF2 from main's 210,000 to 100,000. Current main's exact verifier accepted a synthetic 210,000-iteration legacy hash in local Wrangler `workerd`; keep the stronger main setting. |
+| `apps/api/src/routes/tech.ts` | DROP | Dirty edits modify the separate TECH_OWNER auth path; unified `users`/`sessions` and TECH role are canonical. |
+| `apps/api/wrangler.jsonc` | BLOCKED | Contains account, D1 binding, and custom-route changes. These infrastructure-specific values remain only in the user's dirty worktree and were not copied or published. |
+| `apps/web/src/i18n/locales/en-US/auth.json` | ADAPT | Removed the now-unused password-reset copy key while preserving main locale structure. |
+| `apps/web/src/i18n/locales/zh-CN/auth.json` | ADAPT | Removed the obsolete “ask your teacher to reset” key; matching main login-page password-reset guidance was removed. |
+| `apps/web/src/pages/Auth.tsx` | ADAPT | Main unified login remains; removed the remaining password-reset prompt, retaining the role guidance. |
 | `tools/tech-console/bootstrap-owner.mjs` | DROP | Independent TECH_OWNER bootstrap is explicitly obsolete. |
-| `result.json` | BLOCKED | Small untracked JSON; content not copied or committed pending owner/context review. |
+| `result.json` | BLOCKED | Untracked JSON; content was not read, copied, or committed because its purpose and sensitivity are unknown. |
+
+The seven modified tracked files and one untracked `result.json` were re-audited read-only on 2026-11-27. No changes were made in the original worktree. The auth UI/locale intent was adapted onto main's unified sign-in page; old bootstrap changes remain DROP with the independent TECH_OWNER tool. `git diff --check` reported no whitespace errors.
