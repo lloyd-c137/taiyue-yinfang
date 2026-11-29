@@ -11,7 +11,7 @@ import { Account } from './pages/shared/Account';
 import { TaskDetail } from './pages/shared/TaskDetail';
 import { TeacherPoints, TeacherPrint, Handout, TeacherTasks, TeacherClassroom, TeacherStudents, TeacherStudent } from './pages/teacher';
 import { AdminShell, Today, Data, Print, Pickup, Points, Students, Catalog, Printers, Accounts, Orders, Resolve, StudentTimeline } from './pages/admin';
-import { TechShell, TechSettings, TechAccounts, ModuleToggles, ExperimentLogs } from './pages/tech';
+import { TechShell, TechSettings, TechAccounts, ModuleToggles, ExperimentLogs, PosterLibrary } from './pages/tech';
 import { RedeemWorkbench } from './pages/store/RedeemWorkbench';
 import { DeliveryWorkbench } from './pages/store/DeliveryWorkbench';
 import { PointsWorkbench } from './pages/store/PointsWorkbench';
@@ -100,6 +100,7 @@ export function App() {
         <Route path="/tech" element={<Navigate to="/tech/orders" replace />} />
         <Route path="/tech/orders" element={<TechShell><Orders Resolve={Resolve} /></TechShell>} />
         <Route path="/tech/experiment-logs" element={<TechShell><ExperimentLogs /></TechShell>} />
+        <Route path="/tech/posters" element={<TechShell><PosterLibrary /></TechShell>} />
         <Route path="/tech/modules" element={<TechShell><ModuleToggles /></TechShell>} />
         <Route path="/tech/print" element={<TechShell><Print /></TechShell>} />
         <Route path="/tech/printers" element={<TechShell><Printers /></TechShell>} />

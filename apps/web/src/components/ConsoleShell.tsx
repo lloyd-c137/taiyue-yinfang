@@ -75,6 +75,7 @@ export function ConsoleShell({ children, practice = false }: { children: ReactNo
       title: '实验与数据',
       items: [
         { to: '/tech/experiment-logs', icon: 'chart', label: '实验数据记录' },
+        { to: '/tech/posters', icon: 'upload', label: '海报素材库' },
         { to: '/a/data', icon: 'chart', label: '数据看板' },
         ...(modules.classroomExperiment ? [{ to: '/tech/experiments', icon: 'chart', label: '课堂排版实验' }] : []),
       ],

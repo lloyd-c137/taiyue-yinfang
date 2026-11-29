@@ -7,6 +7,7 @@ import { Avatar, Icon, Loading, Modal, Toast, timeAgo } from '../../components/u
 import { ConsoleShell } from '../../components/ConsoleShell';
 export { ModuleToggles } from './ModuleToggles';
 export { ExperimentLogs } from './ExperimentLogs';
+export { PosterLibrary } from './PosterLibrary';
 
 const useSettings = () => useQuery({ queryKey: ['settings'], queryFn: () => api<any>('/admin/settings') });
 

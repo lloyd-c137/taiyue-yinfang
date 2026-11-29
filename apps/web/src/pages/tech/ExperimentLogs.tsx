@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, fileUrl } from '../../lib/api';
 import { Empty, Icon, Loading, Modal, Toast, timeAgo } from '../../components/ui';
+import type { PosterAsset } from './PosterLibrary';
 
 type SubTab = 'baseline' | 'credits' | 'events' | 'report';
 
@@ -1028,7 +1030,109 @@ function ReportTab({ detail, onChanged, notify }: { detail: any; onChanged: () =
 }
 
 /* ============================================================================
- * 极简新建海报实验弹窗（支持直接上传海报素材 + 手动增加对照组/实验组）
+ * 可复用海报素材选择器（直接从 TECH 海报素材库点选，也支持临时上传并自动入库）
+ * ============================================================================ */
+function PosterPickerField({
+  value,
+  posters,
+  subtle = false,
+  uploading,
+  onChange,
+  onUpload,
+}: {
+  value: string | null;
+  posters: PosterAsset[];
+  subtle?: boolean;
+  uploading: boolean;
+  onChange: (fileKey: string | null) => void;
+  onUpload: (file: File) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const selected = posters.find((p) => p.fileKey === value);
+
+  return (
+    <div className="col" style={{ gap: 8, width: open ? '100%' : 'auto' }}>
+      {value ? (
+        <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+          <img src={fileUrl(value)} alt={selected?.title ?? '海报预览'} className="poster-thumb-sm" />
+          <div className="col" style={{ gap: 2 }}>
+            {selected && <span style={{ fontSize: 12.5, fontWeight: 600, maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selected.title}</span>}
+            <div className="row" style={{ gap: 8 }}>
+              <button type="button" className="link" style={{ fontSize: 12 }} onClick={() => setOpen((v) => !v)}>
+                {open ? '收起素材' : '更换海报'}
+              </button>
+              <button type="button" className="link" style={{ fontSize: 12, color: 'var(--ink-muted)' }} onClick={() => { onChange(null); setOpen(false); }}>
+                移除
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className={`poster-upload-btn${subtle ? ' subtle' : ''}`} onClick={() => setOpen((v) => !v)}>
+          <Icon n="cube" s={15} />
+          <span>{uploading ? '上传中…' : subtle ? '无海报（可选素材）' : posters.length ? '选择海报素材' : '选择 / 上传海报'}</span>
+        </button>
+      )}
+
+      {open && (
+        <div className="poster-picker-panel">
+          <div className="spread" style={{ gap: 8 }}>
+            <span className="note" style={{ fontSize: 12, fontWeight: 600 }}>
+              {posters.length ? `从素材库选择（${posters.length} 张）` : '素材库暂无海报'}
+            </span>
+            <div className="row" style={{ gap: 10 }}>
+              <label className="link" style={{ fontSize: 12, cursor: 'pointer' }}>
+                {uploading ? '上传中…' : '+ 临时上传'}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  hidden
+                  disabled={uploading}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      onUpload(f);
+                      setOpen(false);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+              <Link to="/tech/posters" className="link" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                管理素材库
+              </Link>
+            </div>
+          </div>
+
+          {posters.length > 0 ? (
+            <div className="poster-picker-grid">
+              {posters.map((p) => {
+                const active = p.fileKey === value;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`poster-pick-tile${active ? ' on' : ''}`}
+                    onClick={() => { onChange(p.fileKey); setOpen(false); }}
+                  >
+                    <img src={fileUrl(p.fileKey)} alt={p.title} loading="lazy" />
+                    <span>{p.title}</span>
+                    {active && <i className="poster-pick-check">✓</i>}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="note" style={{ fontSize: 12 }}>可点击右上角「+ 临时上传」（会自动存入素材库），或先前往「海报素材库」批量上传。</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 极简新建海报实验弹窗（支持直接点选素材库海报 + 手动增加对照组/实验组）
  * ============================================================================ */
 interface DraftGroup {
   uid: string;
@@ -1047,6 +1151,13 @@ function nextCode(list: { role: 'TREATMENT' | 'CONTROL'; code: string }[], role:
 }
 
 function CreateExperimentModal({ classes, onClose, onCreated }: { classes: any[]; onClose: () => void; onCreated: (id: string) => void }) {
+  const qc = useQueryClient();
+  const postersQ = useQuery({
+    queryKey: ['poster-assets'],
+    queryFn: () => api<{ items: PosterAsset[] }>('/tech/experiment-logs/posters'),
+  });
+  const posters = postersQ.data?.items ?? [];
+
   const [name, setName] = useState('积分兑换海报实验');
   const [groups, setGroups] = useState<DraftGroup[]>(() => [
     { uid: 'g1', role: 'TREATMENT', code: 'A', classId: classes[0]?.id ?? '', customClassName: '', posterFileKey: null, uploading: false },
@@ -1077,6 +1188,7 @@ function CreateExperimentModal({ classes, onClose, onCreated }: { classes: any[]
       form.set('file', file);
       const res = await api<{ key: string }>('/tech/experiment-logs/poster-asset', { form });
       updateGroup(uid, { posterFileKey: res.key, uploading: false });
+      void qc.invalidateQueries({ queryKey: ['poster-assets'] });
     } catch (e: any) {
       updateGroup(uid, { uploading: false });
       setErr(e.message || '海报上传失败');
@@ -1123,9 +1235,14 @@ function CreateExperimentModal({ classes, onClose, onCreated }: { classes: any[]
   return (
     <Modal label="新建海报实验" onClose={onClose}>
       <div className="col" style={{ gap: 16 }}>
-        <div className="col" style={{ gap: 4 }}>
-          <h2 className="sec" style={{ fontSize: 19 }}>新建海报实验</h2>
-          <p className="note" style={{ fontSize: 13 }}>选定实验组与对照组班级，直接上传海报素材即可开始。</p>
+        <div className="spread" style={{ alignItems: 'flex-start', gap: 10 }}>
+          <div className="col" style={{ gap: 4 }}>
+            <h2 className="sec" style={{ fontSize: 19 }}>新建海报实验</h2>
+            <p className="note" style={{ fontSize: 13 }}>选定实验组与对照组班级，直接从素材库点选海报即可开始。</p>
+          </div>
+          <Link to="/tech/posters" className="btn btn-w btn-sm" style={{ flexShrink: 0 }} onClick={onClose}>
+            海报素材库
+          </Link>
         </div>
 
         <div className="field">
@@ -1133,7 +1250,7 @@ function CreateExperimentModal({ classes, onClose, onCreated }: { classes: any[]
           <input id="exp-name-input" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="如：春季积分兑换海报实验" />
         </div>
 
-        <div className="col" style={{ gap: 10, maxHeight: 380, overflowY: 'auto', paddingRight: 2 }}>
+        <div className="col" style={{ gap: 10, maxHeight: 420, overflowY: 'auto', paddingRight: 2 }}>
           {groups.map((g) => {
             const isTreat = g.role === 'TREATMENT';
             const canDelete = isTreat ? treatCount > 1 : ctrlCount > 1;
@@ -1150,7 +1267,7 @@ function CreateExperimentModal({ classes, onClose, onCreated }: { classes: any[]
                   )}
                 </div>
 
-                <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <div className="row" style={{ gap: 10, alignItems: 'flex-start', flexWrap: 'wrap' }}>
                   <div className="col" style={{ flex: 1, minWidth: 160, gap: 6 }}>
                     {classes.length > 0 && (
                       <select
@@ -1174,27 +1291,15 @@ function CreateExperimentModal({ classes, onClose, onCreated }: { classes: any[]
                     )}
                   </div>
 
-                  {/* 直接上传海报素材 */}
-                  {g.posterFileKey ? (
-                    <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-                      <img src={fileUrl(g.posterFileKey)} alt="海报预览" className="poster-thumb-sm" />
-                      <div className="col" style={{ gap: 2 }}>
-                        <label className="link" style={{ fontSize: 12, cursor: 'pointer' }}>
-                          更换海报
-                          <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadPoster(g.uid, f); e.target.value = ''; }} />
-                        </label>
-                        <button type="button" className="link" style={{ fontSize: 12, color: 'var(--ink-muted)', textAlign: 'left' }} onClick={() => updateGroup(g.uid, { posterFileKey: null })}>
-                          移除
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <label className={`poster-upload-btn${isTreat ? '' : ' subtle'}`}>
-                      <Icon n="upload" s={15} />
-                      <span>{g.uploading ? '上传中…' : isTreat ? '上传海报素材' : '无海报（可上传）'}</span>
-                      <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={g.uploading} onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadPoster(g.uid, f); e.target.value = ''; }} />
-                    </label>
-                  )}
+                  {/* 直接从海报素材库选择（也支持临时上传） */}
+                  <PosterPickerField
+                    value={g.posterFileKey}
+                    posters={posters}
+                    subtle={!isTreat}
+                    uploading={g.uploading}
+                    onChange={(k) => updateGroup(g.uid, { posterFileKey: k })}
+                    onUpload={(f) => void uploadPoster(g.uid, f)}
+                  />
                 </div>
               </div>
             );
@@ -1223,6 +1328,13 @@ function CreateExperimentModal({ classes, onClose, onCreated }: { classes: any[]
  * 基线页内随时新增对照组 / 实验组弹窗
  * ============================================================================ */
 function AddCohortModal({ experimentId, existingCohorts, classes, onClose, onAdded }: { experimentId: string; existingCohorts: any[]; classes: any[]; onClose: () => void; onAdded: () => void }) {
+  const qc = useQueryClient();
+  const postersQ = useQuery({
+    queryKey: ['poster-assets'],
+    queryFn: () => api<{ items: PosterAsset[] }>('/tech/experiment-logs/posters'),
+  });
+  const posters = postersQ.data?.items ?? [];
+
   const [role, setRole] = useState<'CONTROL' | 'TREATMENT'>('CONTROL');
   const [classId, setClassId] = useState('');
   const [customClassName, setCustomClassName] = useState('');
@@ -1238,6 +1350,7 @@ function AddCohortModal({ experimentId, existingCohorts, classes, onClose, onAdd
       const form = new FormData(); form.set('file', file);
       const res = await api<{ key: string }>('/tech/experiment-logs/poster-asset', { form });
       setPosterFileKey(res.key);
+      void qc.invalidateQueries({ queryKey: ['poster-assets'] });
     } catch (e: any) { setErr(e.message || '上传失败'); } finally { setUploading(false); }
   };
 
@@ -1271,18 +1384,14 @@ function AddCohortModal({ experimentId, existingCohorts, classes, onClose, onAdd
         {(!classes.length || !classId) && (
           <input className="input" placeholder="输入班级名称" value={customClassName} onChange={(e) => setCustomClassName(e.target.value)} />
         )}
-        {posterFileKey ? (
-          <div className="row" style={{ gap: 10 }}>
-            <img src={fileUrl(posterFileKey)} alt="海报预览" className="poster-thumb-sm" />
-            <button type="button" className="link" style={{ fontSize: 13 }} onClick={() => setPosterFileKey(null)}>移除海报</button>
-          </div>
-        ) : (
-          <label className="poster-upload-btn">
-            <Icon n="upload" s={15} />
-            <span>{uploading ? '上传中…' : '上传海报素材（可选）'}</span>
-            <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={uploading} onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadPoster(f); e.target.value = ''; }} />
-          </label>
-        )}
+        <PosterPickerField
+          value={posterFileKey}
+          posters={posters}
+          subtle={role === 'CONTROL'}
+          uploading={uploading}
+          onChange={setPosterFileKey}
+          onUpload={(f) => void uploadPoster(f)}
+        />
         {err && <p className="err">{err}</p>}
         <button className="btn btn-primary" disabled={uploading || add.isPending} onClick={() => { setErr(''); add.mutate(); }}>
           {add.isPending ? '添加中…' : '确认添加'}

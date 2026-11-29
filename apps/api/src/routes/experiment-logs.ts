@@ -125,7 +125,83 @@ async function loadExperiment(db: D1Database, storeId: string, expId: string) {
   return row;
 }
 
-/** 上传海报素材图片（新建实验前或新增分组时直接上传到 R2） */
+function defaultPosterTitle(filename: string) {
+  const clean = filename.replace(/\.[^.]+$/, '').trim().slice(0, 80);
+  return clean || '未命名海报';
+}
+
+const posterPatchInput = z.object({
+  title: z.string().trim().min(1).max(80).optional(),
+  note: z.string().trim().max(240).optional(),
+}).strict();
+
+/** 海报素材库：列表（供 TECH 素材库页面与新建实验弹窗直接点选） */
+experimentLogs.get('/posters', async (c) => {
+  const storeId = c.get('actor').storeId;
+  const rows = await all<any>(c.env.DB, `SELECT p.id, p.title, p.file_key AS fileKey, p.note, p.created_at AS createdAt,
+      COALESCE(u.display_name, '') AS uploadedByName, COALESCE(f.size, 0) AS size
+    FROM poster_assets p
+    LEFT JOIN users u ON u.id = p.uploaded_by
+    LEFT JOIN files f ON f.key = p.file_key
+    WHERE p.store_id=? AND p.archived_at IS NULL
+    ORDER BY p.created_at DESC LIMIT 200`, storeId);
+  return c.json({ items: rows });
+});
+
+/** 海报素材库：上传新海报（存入 R2 并登记到素材库） */
+experimentLogs.post('/posters', async (c) => {
+  const actor = c.get('actor'), db = c.env.DB;
+  const form = await c.req.formData();
+  const file = form.get('file');
+  if (!(file instanceof File)) throw bad('请选择要上传的海报图片');
+  const ct = file.type || 'image/jpeg';
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(ct)) throw bad('海报素材仅支持 PNG / JPG / WEBP 图片');
+  if (file.size < 1 || file.size > 15 * 1024 * 1024) throw bad('海报图片大小需在 15 MB 以内');
+  const rawTitle = String(form.get('title') ?? '').trim().slice(0, 80);
+  const title = rawTitle || defaultPosterTitle(file.name || '');
+  const note = String(form.get('note') ?? '').trim().slice(0, 240);
+  const buf = await file.arrayBuffer();
+  const hash = await sha256Hex(buf);
+  const ext = ct === 'image/png' ? 'png' : ct === 'image/webp' ? 'webp' : 'jpg';
+  const pid = id(), ts = now();
+  const key = `experiment-posters/${pid}.${ext}`;
+  await c.env.FILES.put(key, buf, { httpMetadata: { contentType: ct } });
+  await db.batch([
+    stmt(db, 'INSERT INTO files (key, kind, content_type, size, sha256, created_by, created_at) VALUES (?,?,?,?,?,?,?)', key, 'experiment_poster', ct, file.size, hash, actor.id, ts),
+    stmt(db, 'INSERT INTO poster_assets (id, store_id, title, file_key, note, uploaded_by, created_at) VALUES (?,?,?,?,?,?,?)', pid, actor.storeId, title, key, note, actor.id, ts),
+    auditStmt(db, actor.id, 'field_experiment.poster.upload', 'poster_asset', pid, { title, fileKey: key, size: file.size }),
+  ]);
+  return c.json({ id: pid, title, fileKey: key, key, note, size: file.size, createdAt: ts }, 201);
+});
+
+/** 海报素材库：重命名 / 修改备注 */
+experimentLogs.patch('/posters/:posterId', async (c) => {
+  const actor = c.get('actor'), db = c.env.DB;
+  const body = posterPatchInput.parse(await c.req.json());
+  const existing = await one<any>(db, 'SELECT id, title, note FROM poster_assets WHERE id=? AND store_id=? AND archived_at IS NULL', c.req.param('posterId'), actor.storeId);
+  if (!existing) throw notFound('找不到这张海报素材');
+  const title = body.title ?? existing.title;
+  const note = body.note ?? existing.note;
+  await db.batch([
+    stmt(db, 'UPDATE poster_assets SET title=?, note=? WHERE id=?', title, note, existing.id),
+    auditStmt(db, actor.id, 'field_experiment.poster.update', 'poster_asset', existing.id, { title }),
+  ]);
+  return c.json({ ok: true, id: existing.id, title, note });
+});
+
+/** 海报素材库：移除（软删除，保留历史实验引用） */
+experimentLogs.delete('/posters/:posterId', async (c) => {
+  const actor = c.get('actor'), db = c.env.DB;
+  const existing = await one<any>(db, 'SELECT id, title FROM poster_assets WHERE id=? AND store_id=? AND archived_at IS NULL', c.req.param('posterId'), actor.storeId);
+  if (!existing) throw notFound('找不到这张海报素材');
+  await db.batch([
+    stmt(db, 'UPDATE poster_assets SET archived_at=? WHERE id=?', now(), existing.id),
+    auditStmt(db, actor.id, 'field_experiment.poster.delete', 'poster_asset', existing.id, { title: existing.title }),
+  ]);
+  return c.json({ ok: true });
+});
+
+/** 上传海报素材图片（兼容快捷上传，同时自动收入海报素材库） */
 experimentLogs.post('/poster-asset', async (c) => {
   const actor = c.get('actor'), db = c.env.DB;
   const form = await c.req.formData();
@@ -134,16 +210,19 @@ experimentLogs.post('/poster-asset', async (c) => {
   const ct = file.type || 'image/jpeg';
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(ct)) throw bad('海报素材仅支持 PNG / JPG / WEBP 图片');
   if (file.size < 1 || file.size > 15 * 1024 * 1024) throw bad('海报图片大小需在 15 MB 以内');
+  const title = String(form.get('title') ?? '').trim().slice(0, 80) || defaultPosterTitle(file.name || '');
   const buf = await file.arrayBuffer();
   const hash = await sha256Hex(buf);
   const ext = ct === 'image/png' ? 'png' : ct === 'image/webp' ? 'webp' : 'jpg';
-  const key = `experiment-posters/${id()}.${ext}`;
+  const pid = id(), ts = now();
+  const key = `experiment-posters/${pid}.${ext}`;
   await c.env.FILES.put(key, buf, { httpMetadata: { contentType: ct } });
   await db.batch([
-    stmt(db, 'INSERT INTO files (key, kind, content_type, size, sha256, created_by, created_at) VALUES (?,?,?,?,?,?,?)', key, 'experiment_poster', ct, file.size, hash, actor.id, now()),
-    auditStmt(db, actor.id, 'field_experiment.poster.upload', 'file', key, { size: file.size }),
+    stmt(db, 'INSERT INTO files (key, kind, content_type, size, sha256, created_by, created_at) VALUES (?,?,?,?,?,?,?)', key, 'experiment_poster', ct, file.size, hash, actor.id, ts),
+    stmt(db, 'INSERT INTO poster_assets (id, store_id, title, file_key, note, uploaded_by, created_at) VALUES (?,?,?,?,?,?,?)', pid, actor.storeId, title, key, '', actor.id, ts),
+    auditStmt(db, actor.id, 'field_experiment.poster.upload', 'poster_asset', pid, { title, fileKey: key, size: file.size }),
   ]);
-  return c.json({ key, size: file.size }, 201);
+  return c.json({ id: pid, title, key, fileKey: key, size: file.size }, 201);
 });
 
 experimentLogs.get('/', async (c) => {
