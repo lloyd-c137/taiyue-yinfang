@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { GrantReq, AccountCreateReq, AccountPatchReq } from '@taiyue/shared';
 import { Env, Actor, one, all, stmt, now, id, bad, forbidden, notFound, unprocessable, conflict, auditStmt, notifyStmt, getSettings, storeDate, storeTz, isGuardFailure } from '../lib/core';
 import { presentTask } from '../services/tasks';
-import { requireAuth, requireRole, isAdminRole, teacherStudentSubquery, teacherStudentIds, assertCanActOnStudent, revokeUserSessions, closeRealtimeSessions } from '../lib/auth';
+import { requireAuth, requireModule, requireRole, isAdminRole, teacherStudentSubquery, teacherStudentIds, assertCanActOnStudent, revokeUserSessions, closeRealtimeSessions } from '../lib/auth';
 import { hashPassword, tempPassword } from '../lib/crypto';
 import { pinyinInitials } from '../lib/pinyin';
 import { ledgerStmts, reversiblePointLedger, runBatch } from '../services/ledger';
@@ -52,9 +52,10 @@ people.get('/wallet', requireRole('TEACHER', 'ADMIN'), async (c) => {
 people.get('/reason-templates', async (c) => c.json({ items: await all(c.env.DB, 'SELECT id, direction, label, default_amount AS defaultAmount FROM reason_templates WHERE active=1 ORDER BY direction, sort') }));
 
 // ---------- 登分（T-03 / A-05）----------
-people.post('/points/grants', requireRole('TEACHER', 'ADMIN'), async (c) => {
+people.post('/points/grants', requireRole('TEACHER', 'ADMIN'), requireModule('points'), async (c) => {
   const a = c.get('actor');
   const b = GrantReq.parse(await c.req.json());
+  if (b.direction === 'DEDUCT') throw unprocessable('系统不支持扣分，记错了可直接撤回');
   const db = c.env.DB;
   const ids = [...new Set(b.studentIds)];
   for (const sid of ids) await assertCanActOnStudent(db, a, sid);
@@ -140,7 +141,7 @@ const LEDGER_FOR_UNDO = `SELECT l.id, l.user_id, l.kind, l.amount, l.reason_text
   FROM point_ledger l JOIN users s ON s.id=l.user_id LEFT JOIN users act ON act.id=l.actor_id
   WHERE s.store_id=? AND NOT EXISTS (SELECT 1 FROM point_ledger r WHERE r.reverses_id=l.id)`;
 
-people.post('/points/reversals', requireRole('TEACHER', 'ADMIN'), async (c) => {
+people.post('/points/reversals', requireRole('TEACHER', 'ADMIN'), requireModule('points'), async (c) => {
   const a = c.get('actor');
   const { ledgerId } = await c.req.json<{ ledgerId: string }>();
   const l = await one<LedgerRow>(c.env.DB, `${LEDGER_FOR_UNDO} AND l.id=?`, a.storeId, ledgerId);
@@ -150,7 +151,7 @@ people.post('/points/reversals', requireRole('TEACHER', 'ADMIN'), async (c) => {
 });
 
 /** 刚登完分发现点错了：整次撤回（这次点的所有学生） */
-people.post('/points/grants/:batchId/undo', requireRole('TEACHER', 'ADMIN'), async (c) => {
+people.post('/points/grants/:batchId/undo', requireRole('TEACHER', 'ADMIN'), requireModule('points'), async (c) => {
   const a = c.get('actor');
   const rows = await all<LedgerRow>(c.env.DB, `${LEDGER_FOR_UNDO} AND l.grant_batch_id=? AND l.kind IN ('GRANT','DEDUCT')`, a.storeId, c.req.param('batchId'));
   if (!rows.length) throw conflict('这次登分已经撤回过了');
@@ -211,7 +212,7 @@ async function createUser(db: D1Database, storeId: string, actorId: string, logi
   const memberRole = role === 'TEACHER' ? 'TEACHER' : 'STUDENT';
   const stmts = [
     stmt(db, `INSERT INTO users (id, store_id, login, display_name, pinyin_initials, role, password_hash, password_salt, password_iter, must_change_password, created_at, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, uid, storeId, login, name, pinyinInitials(name), role, h.hash, h.salt, h.iter, student ? 0 : 1, t, t),
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, uid, storeId, login, name, pinyinInitials(name), role, h.hash, h.salt, h.iter, 0, t, t),
     stmt(db, 'INSERT INTO wallets (user_id, updated_at) VALUES (?,?)', uid, t),
     ...classIds.flatMap((cid) => [
       stmt(db, 'INSERT INTO guard_fail(x) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM classes WHERE id=? AND store_id=? AND status=\'ACTIVE\')', cid, storeId),
@@ -321,7 +322,7 @@ people.post('/admin/accounts/:id/reset-password', requireRole('ADMIN'), async (c
   const pwd = tempPassword(); const h = await hashPassword(pwd);
   const revokedSessions = await all<{ id: string }>(c.env.DB, 'SELECT id FROM sessions WHERE user_id=? AND revoked_at IS NULL', u.id);
   await c.env.DB.batch([
-    stmt(c.env.DB, 'UPDATE users SET password_hash=?, password_salt=?, password_iter=?, must_change_password=1, failed_logins=0, locked_until=NULL, updated_at=? WHERE id=?', h.hash, h.salt, h.iter, now(), u.id),
+    stmt(c.env.DB, 'UPDATE users SET password_hash=?, password_salt=?, password_iter=?, must_change_password=0, failed_logins=0, locked_until=NULL, updated_at=? WHERE id=?', h.hash, h.salt, h.iter, now(), u.id),
     revokeUserSessions(c.env.DB, u.id),
     auditStmt(c.env.DB, a.id, 'account.reset_password', 'user', u.id),
   ]);

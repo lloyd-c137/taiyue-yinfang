@@ -1,13 +1,15 @@
 import { createContext, ReactNode, useContext, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, setApiActorRole } from './api';
-import { OnboardingRole } from '@taiyue/shared';
+import { DEFAULT_MODULES, normalizeModules, type StoreModules } from '@taiyue/shared';
 
 export interface Me {
   id: string; login: string; role: 'STUDENT' | 'TEACHER' | 'ADMIN' | 'TECH'; displayName: string; mustChangePassword: boolean;
   classes: { id: string; name: string; role: string }[]; wallet: { balance: number; held: number; available: number } | null; unread: number;
   /** 看过的新手教程：key → 时间 */
   onboarding?: Record<string, string>;
+  /** 门店功能模块开关 */
+  modules?: StoreModules;
 }
 
 const Ctx = createContext<{ me: Me | null; loading: boolean; refresh: () => void }>({ me: null, loading: true, refresh: () => {} });
@@ -29,6 +31,10 @@ export function useMe(): Me {
   const { me } = useAuth();
   if (!me) throw new Error('not logged in');
   return me;
+}
+export function useModules(): StoreModules {
+  const { me } = useAuth();
+  return normalizeModules(me?.modules ?? DEFAULT_MODULES);
 }
 
 export async function logout() {

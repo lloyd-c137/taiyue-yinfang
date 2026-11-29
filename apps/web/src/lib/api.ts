@@ -495,7 +495,7 @@ async function practiceApi(path: string, method: string, body?: unknown) {
     const params = new URLSearchParams(path.split('?')[1] ?? ''), q = (params.get('q') ?? '').trim().toLowerCase(), role = params.get('role') ?? '';
     return { items: practiceDirectory.users.filter((user) => (!q || `${user.name} ${user.login}`.toLowerCase().includes(q)) && (!role || user.role === role || user.status === role)).map((user) => ({
       ...user, classes: practiceDirectory.classes.filter((klass) => user.classIds.includes(klass.id)).map((klass) => klass.name).join('、') || null,
-      lastLoginAt: null, mustChange: user.role === 'TEACHER',
+      lastLoginAt: null, mustChange: false,
     })) };
   }
   if (method === 'GET' && route === '/admin/schedule-rules') return { rules: structuredClone(practiceSchedule.rules), timezone: practiceSchedule.timezone };
@@ -690,7 +690,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     const code = data?.code ?? 'ERROR';
     const message = i18n.t(code, { ns: 'errors', defaultValue: data?.message ?? '出了点问题，请再试一次' });
     const e = new ApiErr(res.status, code, message, data?.details);
-    if (e.code === 'UNAUTHENTICATED' || e.code === 'MUST_CHANGE_PASSWORD') window.dispatchEvent(new CustomEvent('taiyue:auth', { detail: e.code }));
+    if (e.code === 'UNAUTHENTICATED') window.dispatchEvent(new CustomEvent('taiyue:auth', { detail: e.code }));
     throw e;
   }
   const steps = onboardingStepsForOperation(apiActorRole, method, path, opts.body, data);

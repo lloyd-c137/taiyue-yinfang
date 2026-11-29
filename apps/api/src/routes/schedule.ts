@@ -1,11 +1,14 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { Actor, Env, Settings, all, auditStmt, bad, conflict, domainEventStmt, forbidden, getSettings, id, isGuardFailure, now, one, storeDate, storeTz } from '../lib/core';
-import { assertCanActOnStudent, requireAuth, requireRole } from '../lib/auth';
+import { assertCanActOnStudent, requireAuth, requireModule, requireRole } from '../lib/auth';
 import { appendCourseCredit } from '../services/course-ledger';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 export const schedule = new Hono<H>();
+schedule.use('/admin/schedule-rules*', requireAuth(), requireModule('schedule'));
+schedule.use('/admin/sessions*', requireAuth(), requireModule('schedule'));
+schedule.use('/teacher/sessions*', requireAuth(), requireModule('schedule'));
 
 const ruleInput = z.object({ classId: z.string().min(1).optional(), studentId: z.string().min(1).optional(), weekday: z.number().int().min(0).max(6), startsLocal: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), durationMinutes: z.number().int().min(15).max(480), validFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), validUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(), note: z.string().trim().max(500).optional() }).strict().refine((v) => Boolean(v.classId) !== Boolean(v.studentId), '请选择班级或单个学生').refine((v) => !v.validUntil || v.validUntil >= v.validFrom, '结束日期不能早于开始日期');
 const sessionTarget = { classId: z.string().min(1).optional(), studentId: z.string().min(1).optional(), scheduleRuleId: z.string().min(1).optional(), source: z.enum(['SCHEDULE','EXTRA','MAKEUP']).default('EXTRA'), note: z.string().trim().max(500).optional() };
@@ -454,6 +457,10 @@ async function completedSessionResult(db: D1Database, actor: Actor, completedAt:
 }
 
 async function settleSessionCredits(db: D1Database, actor: Actor, completedAt: string, sessionId: string, roster: any[], requestId: string, retry: boolean, creditPolicy: CreditPolicy) {
+  const settings = await getSettings(db);
+  if (!settings.modules.coursePackages) {
+    return roster.map((student) => ({ studentId: student.student_id, status: 'SKIPPED_MODULE_OFF' }));
+  }
   const creditResults: Array<{ studentId: string; status: string; packageId?: string }> = [];
   for (const student of roster) {
     const studentId = student.student_id;

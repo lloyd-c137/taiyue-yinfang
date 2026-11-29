@@ -1,58 +1,20 @@
 import { ReactNode, useEffect, useMemo, useState } from 'react';
-import { Link, NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { COLORS, PRINTER_LABEL, PrinterStatus, TaskStatus, PricingRule, colorById, humanFailure, MODEL_CATEGORIES, GRADE_BANDS, gradeLabel, gradeMatches } from '@taiyue/shared';
 import { api, ApiErr, fileUrl, inPracticeMode } from '../../lib/api';
-import { useMe, logout } from '../../lib/auth';
+import { useMe, useModules } from '../../lib/auth';
 import { AdminPill, Avatar, Coin, Empty, Feedback, HandleImg, Icon, Loading, Mascot, Modal, Toast, timeAgo } from '../../components/ui';
+import { ConsoleShell } from '../../components/ConsoleShell';
 import { itemName } from '../shared/TaskDetail';
 import { Model, shortTitle } from '../shared/catalog';
 import { StudentProfile, KIND_LABEL, cleanReason } from '../shared/StudentProfile';
 import { Coach, SlideArt, Welcome, useOnboarding } from '../../components/onboarding';
 
-// 门店管理员后台。TECH（平台 root）也能进来，顶部会提示并能一键回技术后台。
-const NAV_GROUPS: { title?: string; items: { to: string; icon: string; label: string; end?: boolean }[] }[] = [
-  { items: [{ to: '/a', icon: 'home', label: '今天', end: true }] },
-  { title: '学生和上课', items: [{ to: '/a/students', icon: 'user', label: '学生' }, { to: '/a/schedule', icon: 'clock', label: '排课' }, { to: '/a/courses', icon: 'list', label: '课包' }, { to: '/a/followups', icon: 'alert', label: '跟进' }] },
-  { title: '积分和兑换', items: [{ to: '/a/points', icon: 'coins', label: '积分' }, { to: '/a/pickup', icon: 'gift', label: '发成品' }, { to: '/a/catalog', icon: 'cube', label: '商城' }] },
-  { title: '门店', items: [{ to: '/a/data', icon: 'chart', label: '数据' }, { to: '/a/accounts', icon: 'users', label: '账号和设置' }, { to: '/a/help', icon: 'help', label: '帮助' }] },
-];
 const useToday = (enabled = true) => useQuery({ queryKey: ['today'], queryFn: () => api<any>('/admin/today'), refetchInterval: 30_000, enabled });
 
 export function AdminShell({ children, practice = false }: { children: ReactNode; practice?: boolean }) {
-  const me = useMe();
-  const t = useToday(!practice);
-  const loc = useLocation();
-  if (practice) return <div className="ty adminshell"><main className="adminmain" style={{ maxWidth: 1280, width: '100%', margin: '0 auto' }}>{children}</main></div>;
-  return (
-    <div className="ty adminshell">
-      <aside className="side" aria-label="管理后台导航">
-        <div className="row" style={{ padding: '4px 8px 18px', gap: 10 }}><Mascot s={40} /><b style={{ fontSize: 20, fontWeight: 900, color: '#D23B32' }}>太悦印坊</b></div>
-        {NAV_GROUPS.map((g, gi) => <div key={gi} className="navgroup">
-          {g.title && <div className="lbl navgroup-t">{g.title}</div>}
-          {g.items.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav${isActive ? ' on' : ''}`}>
-              <Icon n={n.icon} s={24} />{n.label}{n.to === '/a/pickup' && t.data?.todo.pickup ? <span className="pill p-bam" style={{ marginLeft: 'auto' }}>{t.data.todo.pickup}</span> : null}
-            </NavLink>
-          ))}
-        </div>)}
-        <ReplayTutorial />
-        <div className="row" style={{ marginTop: 8, padding: '12px 8px 0', borderTop: '2px solid #F1EEE9' }}>
-          <Avatar name={me.displayName} s={36} /><b style={{ fontSize: 15, flex: 1 }}>{me.displayName}</b>
-          <button className="iconbtn" aria-label="退出登录" onClick={logout}><Icon n="logout" s={22} /></button>
-        </div>
-      </aside>
-      <div className="adminmain">
-        {me.role === 'TECH' && <div className="rootbar" role="note"><Icon n="wrench" s={20} /><span>你正在以<b>技术员</b>身份管理门店</span><Link to="/tech" className="btn btn-w btn-sm">回技术后台</Link></div>}
-        <div className="page-in" key={loc.pathname}>{children}</div>
-      </div>
-    </div>
-  );
-}
-
-function ReplayTutorial() {
-  const ob = useOnboarding(); const nav = useNavigate();
-  return <button className="nav" style={{ marginTop: 'auto', fontSize: 15, height: 46, color: '#6E6E6E', background: 'none', border: 0, cursor: 'pointer', fontFamily: 'inherit', fontWeight: 800 }} onClick={async () => { await ob.reset(); nav('/a'); }}><Icon n="eye" s={22} />再看一遍新手教程</button>;
+  return <ConsoleShell practice={practice}>{children}</ConsoleShell>;
 }
 
 const Head = ({ title, sub, actions, tour }: { title: string; sub?: string; actions?: ReactNode; tour?: string }) => (
@@ -67,42 +29,46 @@ export function Today() {
   const nav = useNavigate();
   const t = useToday();
   const me = useMe();
+  const modules = useModules();
   const setup = useQuery({ queryKey: ['setup'], queryFn: () => api<{ steps: { id: string; done: boolean; count: number }[]; done: number; total: number }>('/admin/setup') });
   if (!t.data) return <Loading />;
   const d = t.data;
   const rows: [number, string, string, string, string, string, string][] = [
-    [d.todo.pickup, '件做好了，等着交给学生', '去发放', 'btn-g', '#E3F6DC', '#2B6E1C', '/a/pickup'],
+    [d.todo.pickup, '件做好了，等着交给学生', '去发放', 'btn-primary', '#E3F6DC', '#1F7A4C', '/store/delivery'],
     [d.todo.needFile ?? 0, '个模型还缺文件（补上才能兑换）', '去补', 'btn-w', '#FFF6D6', '#8A5D00', '/a/catalog?tab=models'],
-    [d.todo.absent ?? 0, `个学生超过 ${d.todo.absentDays ?? 14} 天没来上课`, '去看', 'btn-w', '#FDE3E1', '#B42A22', '/a/data?tab=classes&view=absent'],
+    ...((modules.followups || modules.points) && (modules.storeAnalytics || me.role === 'TECH') ? [[d.todo.absent ?? 0, `个学生超过 ${d.todo.absentDays ?? 14} 天没来上课`, '去看', 'btn-w', '#FDE3E1', '#C2352B', '/a/data?tab=classes&view=absent'] as [number, string, string, string, string, string, string]] : []),
   ];
   const todo = rows.filter((r) => r[0] > 0);
   const setupLeft = setup.data ? setup.data.total - setup.data.done : 0;
   return (
     <>
-      <Welcome id="a-welcome" finish={{ primary: setupLeft ? '先把开店清单做完' : '开始用' }} slides={[
-        { art: <SlideArt bg="#fff" fg="#D23B32" />, title: `欢迎，${me.displayName}！`, text: <>每天从「今天」开始：<br />要你处理的事都列在最上面，点按钮就去办。</> },
-        { art: <SlideArt icon="cube" bg="#E0F2FD" fg="#1A8FD6" />, title: '老师兑换，平台来做', text: <>老师帮学生兑换后，积分马上扣，<br />作品由平台的技术员做好，不用你操心。</> },
-        { art: <SlideArt icon="gift" bg="#FFF0D5" fg="#C77A0E" />, title: '做好了就发', text: <>做好的会出现在「发成品」，<br />学生来了，点他的名字当面交给他。</> },
-        { art: <SlideArt icon="coins" bg="#E3F6DC" fg="#3E9F2B" />, title: '查学生、改积分、改价格', text: <>「学生」看每个人的分和记录；「积分」能撤回点错的；<br />「模型和价格 → 把手积分」直接改每个把手要多少分。</> },
-      ]} />
+      {modules.onboarding && <Welcome id="a-welcome" finish={{ primary: setupLeft ? '先把开店清单做完' : '开始用' }} slides={[
+        { art: <SlideArt bg="#fff" fg="#C2352B" />, title: `欢迎，${me.displayName}！`, text: <>每天从「今天」开始：<br />要你处理的事都列在最上面，点按钮就去办。</> },
+        { art: <SlideArt icon="cube" bg="#E0F2FD" fg="#0369A1" />, title: '老师兑换，平台来做', text: <>老师帮学生兑换后，作品由平台技术员做好，不用你操心。</> },
+        { art: <SlideArt icon="gift" bg="#FFF0D5" fg="#B45309" />, title: '做好了就发', text: <>做好的会出现在「订单与发放」，学生来了当面交给他。</> },
+      ]} />}
       {setup.data && <SetupChecklist s={setup.data} />}
       <Head title="今天" tour="admin-workbench" sub={new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })} />
-      <h2 className="sec" style={{ fontSize: 22 }}>需要你处理</h2>
-      {todo.length === 0 ? <div className="card row" style={{ padding: 20 }}><Mascot s={56} /><b className="big">都处理完了，休息一下吧</b></div> :
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(520px, 100%), 1fr))', gap: 16 }}>
-          {todo.map(([n, txt, b, c, bg, fg, to]) => <div key={txt} className="card todo"><span className="n" style={{ background: bg, color: fg }}>{n}</span><b style={{ flex: 1, fontSize: 20 }}>{txt}</b><button className={`btn ${c} btn-sm`} style={{ minWidth: 120 }} onClick={() => nav(to)}>{b}</button></div>)}
+      <h2 className="sec">需要你处理</h2>
+      {todo.length === 0 ? <div className="card row" style={{ padding: 20 }}><Mascot s={44} /><b className="big">都处理完了，一切运转正常</b></div> :
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(460px, 100%), 1fr))', gap: 14 }}>
+          {todo.map(([n, txt, b, c, bg, fg, to]) => <div key={txt} className="card todo"><span className="n num" style={{ background: bg, color: fg }}>{n}</span><b style={{ flex: 1, fontSize: 16 }}>{txt}</b><button className={`btn ${c} btn-sm`} style={{ minWidth: 100 }} onClick={() => nav(to)}>{b}</button></div>)}
         </div>}
-      <div className="spread" style={{ marginTop: 10 }}><h2 className="sec" style={{ fontSize: 22 }}>今天的课</h2><Link to="/a/schedule" className="link">排课 <Icon n="chev" s={18} /></Link></div>
-      {!d.lessons?.length ? <p className="note" style={{ margin: 0 }}>今天没有课。</p> :
-        <div className="card stagger" style={{ padding: '4px 18px' }}>{d.lessons.map((l: any) => { const t0 = new Date(l.startsAt), started = t0.getTime() <= Date.now(); const st = l.status === 'COMPLETED' ? ['p-gray', `已上完 · 到 ${l.present}/${l.roster}`] : started ? ['p-gold', '正在上'] : ['p-sky', '还没开始']; return <div key={l.id} className="setup-row" style={{ minHeight: 58 }}>
-          <b style={{ width: 64, fontSize: 18, fontVariantNumeric: 'tabular-nums' }}>{t0.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</b>
-          <b style={{ flex: 1, fontSize: 17 }}>{l.name ?? '课堂'}</b><span className="note">{l.roster} 人</span><span className={`pill ${st[0]}`}>{st[1]}</span></div>; })}</div>}
-      <h2 className="sec" style={{ fontSize: 22, marginTop: 10 }}>今天的情况</h2>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: 16 }}>
-        <div className="card kpi"><span className="lbl">兑换了</span><b>{d.stats.created} 件</b></div><div className="card kpi"><span className="lbl">做好了</span><b>{d.stats.finished} 件</b></div>
-        <div className="card kpi"><span className="lbl">发出积分</span><b>{d.stats.granted} 分</b></div><div className="card kpi"><span className="lbl">等着交给学生</span><b>{d.todo.pickup} 件</b></div>
+      {modules.schedule && <>
+        <div className="spread" style={{ marginTop: 10 }}><h2 className="sec">今天的课</h2><Link to="/a/schedule" className="link">排课 <Icon n="chev" s={16} /></Link></div>
+        {!d.lessons?.length ? <p className="note" style={{ margin: 0 }}>今天没有课。</p> :
+          <div className="card stagger" style={{ padding: '4px 18px' }}>{d.lessons.map((l: any) => { const t0 = new Date(l.startsAt), started = t0.getTime() <= Date.now(); const st = l.status === 'COMPLETED' ? ['p-gray', `已上完 · 到 ${l.present}/${l.roster}`] : started ? ['p-amber', '正在上'] : ['p-sky', '还没开始']; return <div key={l.id} className="setup-row" style={{ minHeight: 54 }}>
+            <b className="num" style={{ width: 64, fontSize: 16 }}>{t0.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</b>
+            <b style={{ flex: 1, fontSize: 15 }}>{l.name ?? '课堂'}</b><span className="note num">{l.roster} 人</span><span className={`pill ${st[0]}`}>{st[1]}</span></div>; })}</div>}
+      </>}
+      <h2 className="sec" style={{ marginTop: 10 }}>今天的情况</h2>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: 14 }}>
+        <div className="card kpi"><span className="lbl">提交兑换</span><b className="num">{d.stats.created} 件</b></div>
+        <div className="card kpi"><span className="lbl">打印完成</span><b className="num">{d.stats.finished} 件</b></div>
+        {modules.points && <div className="card kpi"><span className="lbl">发出积分</span><b className="num">{d.stats.granted} 分</b></div>}
+        <div className="card kpi"><span className="lbl">待交给学生</span><b className="num">{d.todo.pickup} 件</b></div>
       </div>
-      <Link to="/a/data" className="link" style={{ alignSelf: 'flex-start' }}>看完整数据 <Icon n="chev" s={18} /></Link>
+      {(modules.storeAnalytics || me.role === 'TECH') && <Link to="/a/data" className="link" style={{ alignSelf: 'flex-start' }}>看完整数据 <Icon n="chev" s={16} /></Link>}
     </>
   );
 }
@@ -110,7 +76,7 @@ export function Today() {
 // ---- 开店清单：按真实数据打勾，每一步都能直接点过去做 ----
 const SETUP_META: Record<string, [string, string, string, string, string?]> = {
   classes: ['users', '建一个班', '比如「周六篆刻班」。老师和学生都按班来管', '/a/accounts?tab=classes'],
-  teachers: ['user', '加老师，并分到班里', '老师用账号登录，第一次登录会让他自己改密码', '/a/accounts?tab=people'],
+  teachers: ['user', '加老师，并分到班里', '老师直接用分配的账号密码登录即可', '/a/accounts?tab=people'],
   students: ['users', '加学生', '学生不用登录。可以从 Excel 复制名单，一次导入', '/a/accounts?tab=people'],
   handles: ['cube', '让把手库至少有 1 个把手', '去 MakerWorld 下载模型 → 上传文件，检查通过会自动上架', '/a/catalog?tab=models'],
   fonts: ['type', '上传刻印章用的字体', '没有字体也能兑换把手，只是不能刻印章底座', '/a/catalog?tab=fonts', '可以晚点做'],
@@ -1032,7 +998,7 @@ function People() {
       {profile && <TeacherProfile teacher={profile} onClose={() => setProfile(null)} />}
       {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
       {secret && <Modal label="临时密码" onClose={() => setSecret(null)}>
-        <h2 style={{ fontSize: 22, fontWeight: 900 }}>{secret.title}</h2><p className="note">临时密码只显示这一次。第一次登录会让他们自己改一个新密码。（学生不用登录，没有密码）</p>
+        <h2 style={{ fontSize: 22, fontWeight: 900 }}>{secret.title}</h2><p className="note">初始密码只显示这一次，发给本人即可直接登录使用。（学生不用登录，没有密码）</p>
         <div className="card" style={{ overflowX: 'auto', maxHeight: 320 }}><table className="tbl"><thead><tr><th>名字</th><th>账号</th><th>临时密码</th></tr></thead><tbody>{secret.rows.map((r) => <tr key={r.login}><td>{r.name}</td><td>{r.login}</td><td><code style={{ fontSize: 17 }}>{r.pwd}</code></td></tr>)}</tbody></table></div>
         <div className="row"><button className="btn btn-w" onClick={() => { const csv = '名字,账号,临时密码\n' + secret.rows.map((r) => `${r.name},${r.login},${r.pwd}`).join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = '临时密码.csv'; a.click(); }}><Icon n="download" />下载表格</button><button className="btn btn-g" style={{ flex: 1 }} onClick={() => setSecret(null)}>记下了</button></div>
       </Modal>}

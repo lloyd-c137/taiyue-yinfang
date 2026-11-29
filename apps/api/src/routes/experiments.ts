@@ -1,12 +1,12 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { Env, Actor, all, one, stmt, now, id, auditStmt, bad, conflict, notFound, storeTz } from '../lib/core';
-import { requireAuth, requireRole } from '../lib/auth';
+import { requireAuth, requireModule, requireRole } from '../lib/auth';
 import { assignExperimentVariants, summarizeExperimentFlows, ExperimentVariant } from '../services/experiments';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 export const experiments = new Hono<H>();
-experiments.use('*', requireAuth());
+experiments.use('*', requireAuth(), requireModule('classroomExperiment'));
 
 const createInput = z.object({
   name: z.string().trim().min(1).max(160),

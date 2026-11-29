@@ -92,6 +92,8 @@ export async function price(db: D1Database, p: PriceInput) {
 // ---------- 创建任务 ----------
 export async function createTask(env: Env, actor: Actor, input: { studentId: string; handleModelId: string; handleColor: string; baseDesignId?: string | null; baseColor?: string | null; quantity: number; expectedTotal: number }) {
   const db = env.DB;
+  const settings = await getSettings(db);
+  if (input.baseDesignId && !settings.modules.sealBase) throw unprocessable('印章底座定制功能当前未开启');
   if (!colorById(input.handleColor)) throw bad('把手颜色不对');
   if (input.baseDesignId && !colorById(input.baseColor ?? '')) throw bad('请选底座颜色');
   if (!input.baseDesignId && input.baseColor) throw bad('没有底座就不用选底座颜色');
@@ -103,28 +105,31 @@ export async function createTask(env: Env, actor: Actor, input: { studentId: str
   const day = storeDate(tz).short;
   const taskId = id();
   const ts = now();
+  const pointsEnabled = settings.modules.points;
   const snapshot = {
     handle: { id: pr.model.id, title: pr.model.title, stlKey: pr.model.handle_stl_key, sourceKey: pr.model.source_key, sourceUrl: pr.model.source_url, coverKey: pr.model.cover_key, color: input.handleColor, points: pr.q.handlePoints },
     base: pr.design ? { id: pr.design.id, name: pr.design.name, design: pr.design.design, color: input.baseColor, points: pr.q.basePoints } : null,
     quantity: input.quantity,
+    redemptionMode: pointsEnabled ? 'SYSTEM_POINTS' : 'OFFLINE_STICKER',
   };
   const itemName = `${displayTitle(pr.model.title)}${pr.design ? ` +「${sealText(pr.design.design)}」` : ''}`;
+  const shouldCharge = pointsEnabled && pr.q.total > 0;
   const stmts = [
     stmt(db, `INSERT INTO print_tasks (id, task_no, store_id, student_id, created_by, created_by_role, handle_model_id, handle_color, base_design_id, base_color,
         snapshot_json, quantity, handle_points, base_points, points_total, rule_version, status, review_required, status_changed_at, created_at, updated_at, captured)
       VALUES (?, 'TY-' || ? || '-' || printf('%04d', (SELECT COUNT(*) + 1 FROM print_tasks WHERE task_no LIKE ?)), ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       taskId, day, `TY-${day}-%`, actor.storeId, input.studentId, actor.id, actor.role, input.handleModelId, input.handleColor, input.baseDesignId ?? null, input.baseColor ?? null,
-      JSON.stringify(snapshot), input.quantity, pr.q.handlePoints, pr.q.basePoints, pr.q.total, pr.version, status, 0, ts, ts, ts, pr.q.total > 0 ? 1 : 0),
-    // 下单即扣分（先预留再扣，同一批原子执行；不够就整批失败）
-    ...(pr.q.total > 0 ? [
+      JSON.stringify(snapshot), input.quantity, pr.q.handlePoints, pr.q.basePoints, pr.q.total, pr.version, status, 0, ts, ts, ts, shouldCharge ? 1 : 0),
+    // 系统积分模式：下单即扣分（先预留再扣，同一批原子执行；不够就整批失败）；线下贴纸模式不扣系统钱包
+    ...(shouldCharge ? [
       ...ledgerStmts(db, input.studentId, 'HOLD', pr.q.total, { taskId, actorId: actor.id, reason: `兑换：${itemName}`, key: `task:${taskId}:hold` }),
       ...ledgerStmts(db, input.studentId, 'CAPTURE', pr.q.total, { taskId, actorId: actor.id, reason: `兑换：${itemName}`, key: `task:${taskId}:capture` }),
     ] : []),
-    stmt(db, 'INSERT INTO task_events (id, task_id, from_status, to_status, actor_type, actor_id, note, created_at) VALUES (?,?,?,?,?,?,?,?)', id(), taskId, null, status, 'USER', actor.id, `${actor.displayName} 帮学生兑换`, ts),
-    auditStmt(db, actor.id, 'task.create', 'print_task', taskId, { total: pr.q.total }),
+    stmt(db, 'INSERT INTO task_events (id, task_id, from_status, to_status, actor_type, actor_id, note, created_at) VALUES (?,?,?,?,?,?,?,?)', id(), taskId, null, status, 'USER', actor.id, pointsEnabled ? `${actor.displayName} 帮学生兑换` : `${actor.displayName} 帮学生兑换（线下贴纸核销）`, ts),
+    auditStmt(db, actor.id, 'task.create', 'print_task', taskId, { total: pr.q.total, mode: pointsEnabled ? 'SYSTEM_POINTS' : 'OFFLINE_STICKER' }),
   ];
   // 人工打印：提醒技术员（管理员）有新订单
-  if ((await getSettings(db)).printMode === 'MANUAL') stmts.push(...(await techNotifyStmts(db, actor.storeId, `新订单：${itemName}（${input.quantity} 套）`, `/tech/orders?id=${taskId}`)));
+  if (settings.printMode === 'MANUAL') stmts.push(...(await techNotifyStmts(db, actor.storeId, `新订单：${itemName}（${input.quantity} 套）`, `/tech/orders?id=${taskId}`)));
   await runBatch(db, stmts, { insufficient: `积分不够，需要 ${pr.q.total} 分` });
   return { id: taskId, status, total: pr.q.total };
 }

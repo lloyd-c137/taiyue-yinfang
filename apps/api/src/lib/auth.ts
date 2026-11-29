@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
-import type { Role } from '@taiyue/shared';
-import { ApiError, Env, Actor, AppCtx, one, all, now, forbidden } from './core';
+import { MODULE_META, type ModuleKey, type Role } from '@taiyue/shared';
+import { ApiError, Env, Actor, AppCtx, one, all, now, forbidden, getSettings } from './core';
 import { randomToken, sha256Hex } from './crypto';
 import { hubCall } from './hub';
 
@@ -57,13 +57,12 @@ export async function loadSession(env: Env, token: string | undefined) {
   return s;
 }
 
-/** 认证：要求有效会话；首次登录先改密码（白名单路径除外）。 */
-export function requireAuth(opts: { allowMustChange?: boolean } = {}): MiddlewareHandler<{ Bindings: Env; Variables: { actor: Actor; requestId: string } }> {
+/** 认证：要求有效会话。 */
+export function requireAuth(_opts: { allowMustChange?: boolean } = {}): MiddlewareHandler<{ Bindings: Env; Variables: { actor: Actor; requestId: string } }> {
   return async (c, next) => {
     const s = await loadSession(c.env, getCookie(c, COOKIE));
     if (!s) throw new ApiError(401, 'UNAUTHENTICATED', '请先登录');
-    if (s.must_change_password && !opts.allowMustChange) throw new ApiError(403, 'MUST_CHANGE_PASSWORD', '第一次登录，请先改一个新密码');
-    c.set('actor', { id: s.user_id, role: s.role, displayName: s.display_name, storeId: s.store_id, mustChangePassword: !!s.must_change_password, sessionId: s.id });
+    c.set('actor', { id: s.user_id, role: s.role, displayName: s.display_name, storeId: s.store_id, mustChangePassword: false, sessionId: s.id });
     await next();
   };
 }
@@ -71,6 +70,24 @@ export function requireAuth(opts: { allowMustChange?: boolean } = {}): Middlewar
 export function requireRole(...roles: Role[]): MiddlewareHandler<{ Bindings: Env; Variables: { actor: Actor; requestId: string } }> {
   return async (c, next) => {
     if (!roleCanAccess(c.get('actor').role, roles)) throw forbidden();
+    await next();
+  };
+}
+
+/** 模块开关守卫：关闭后拦截非 TECH 访问与写入，TECH 的只读历史查账始终放行 */
+export function requireModule(key: ModuleKey, opts: { allowTechRead?: boolean } = { allowTechRead: true }): MiddlewareHandler<{ Bindings: Env; Variables: { actor: Actor; requestId: string } }> {
+  const label = MODULE_META.find((m) => m.key === key)?.name ?? key;
+  return async (c, next) => {
+    const actor = c.get('actor');
+    const isRead = c.req.method === 'GET' || c.req.method === 'HEAD';
+    if (opts.allowTechRead !== false && actor?.role === 'TECH' && isRead) {
+      await next();
+      return;
+    }
+    const settings = await getSettings(c.env.DB);
+    if (!settings.modules[key]) {
+      throw new ApiError(403, 'MODULE_DISABLED', `「${label}」当前未开启，可在技术控制台的功能开关中启用`);
+    }
     await next();
   };
 }

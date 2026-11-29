@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { LoginReq, ChangePasswordReq } from '@taiyue/shared';
-import { Env, Actor, ApiError, one, all, stmt, now, id, bad, auditStmt, unprocessable } from '../lib/core';
+import { Env, Actor, ApiError, one, all, stmt, now, id, bad, auditStmt, unprocessable, getSettings } from '../lib/core';
 import { hashPassword, verifyPassword, PBKDF2_ITER, timingSafeEqual } from '../lib/crypto';
 import { createSession, endSession, requireAuth, revokeUserSessions, closeRealtimeSessions, loadSession, COOKIE } from '../lib/auth';
 import { pinyinInitials } from '../lib/pinyin';
@@ -71,7 +71,7 @@ auth.post('/login', async (c) => {
   upd.push(auditStmt(db, u.id, 'auth.login', 'user', u.id, undefined, c.req.header('cf-connecting-ip')));
   await db.batch(upd);
   await createSession(c as any, u.id);
-  return c.json({ role: u.role, displayName: u.display_name, mustChangePassword: !!u.must_change_password });
+  return c.json({ role: u.role, displayName: u.display_name, mustChangePassword: false });
 });
 
 auth.post('/logout', async (c) => { await endSession(c as any); return c.json({ ok: true }); });
@@ -98,14 +98,17 @@ auth.get('/me', async (c) => {
   const s = await loadSession(c.env, getCookie(c, COOKIE));
   if (!s) return c.json({ user: null });
   const db = c.env.DB;
-  const classes = await currentStoreClasses(db, s.store_id, s.user_id);
-  const w = await one<{ balance: number; held: number }>(db, 'SELECT balance, held FROM wallets WHERE user_id=?', s.user_id);
-  const unread = await one<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND read_at IS NULL', s.user_id);
-  const u = await one<any>(db, 'SELECT login, onboarding_json FROM users WHERE id=?', s.user_id);
+  const [classes, w, unread, u, settings] = await Promise.all([
+    currentStoreClasses(db, s.store_id, s.user_id),
+    one<{ balance: number; held: number }>(db, 'SELECT balance, held FROM wallets WHERE user_id=?', s.user_id),
+    one<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND read_at IS NULL', s.user_id),
+    one<any>(db, 'SELECT login, onboarding_json FROM users WHERE id=?', s.user_id),
+    getSettings(db),
+  ]);
   let onboarding: Record<string, string> = {};
   try { onboarding = JSON.parse(u.onboarding_json || '{}'); } catch { /* 坏数据当成没看过 */ }
-  return c.json({ user: { id: s.user_id, login: u.login, role: s.role, displayName: s.display_name, mustChangePassword: !!s.must_change_password,
-    classes, wallet: w ? { balance: w.balance, held: w.held, available: w.balance - w.held } : null, unread: unread?.n ?? 0, onboarding } });
+  return c.json({ user: { id: s.user_id, login: u.login, role: s.role, displayName: s.display_name, mustChangePassword: false,
+    classes, wallet: w ? { balance: w.balance, held: w.held, available: w.balance - w.held } : null, unread: unread?.n ?? 0, onboarding, modules: settings.modules } });
 });
 
 // 新手教程：记下看过哪一段；reset=true 时全部清空（「再看一遍教程」）

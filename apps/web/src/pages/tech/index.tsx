@@ -1,54 +1,17 @@
-// 技术员后台：平台开发者可以接订单和管理设备，并通过同一导航进入管理员工作台。
+// 统一技术员控制台：导出 ConsoleShell（合并原双状态）、打印设置、技术员账号、功能开关与实验数据记录
 import { ReactNode, useEffect, useState } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
-import { useMe, logout } from '../../lib/auth';
-import { Avatar, Icon, Loading, Mascot, Modal, Toast, timeAgo } from '../../components/ui';
-import { SlideArt, Welcome, useOnboarding } from '../../components/onboarding';
+import { useMe } from '../../lib/auth';
+import { Avatar, Icon, Loading, Modal, Toast, timeAgo } from '../../components/ui';
+import { ConsoleShell } from '../../components/ConsoleShell';
+export { ModuleToggles } from './ModuleToggles';
+export { ExperimentLogs } from './ExperimentLogs';
 
 const useSettings = () => useQuery({ queryKey: ['settings'], queryFn: () => api<any>('/admin/settings') });
-const useCounts = () => useQuery({ queryKey: ['orders', 'counts'], queryFn: () => api<{ counts: Record<string, number> }>('/tech/orders?tab=new'), refetchInterval: 30_000 });
 
 export function TechShell({ children }: { children: ReactNode }) {
-  const me = useMe(); const ob = useOnboarding(); const nav = useNavigate();
-  const s = useSettings(); const c = useCounts();
-  const auto = s.data?.printMode === 'AUTO';
-  const today = useQuery({ queryKey: ['today'], queryFn: () => api<any>('/admin/today'), enabled: auto, refetchInterval: 30_000 });
-  const counts = c.data?.counts ?? {};
-  const items: [string, string, string, number?][] = [
-    ['/tech', 'list', '订单', (counts.new ?? 0) + (counts.problem ?? 0)],
-    ...(auto ? [['/tech/print', 'printer', '自动打印调度'] as [string, string, string]] : []),
-    ['/tech/printers', 'wrench', '打印机和网关'], ['/tech/settings', 'gear', '打印设置'], ['/tech/experiments', 'chart', '产品实验'], ['/tech/audit', 'clock', '操作记录'], ['/tech/accounts', 'users', '技术员账号'],
-  ];
-  return (
-    <div className="ty adminshell">
-      <aside className="side" aria-label="技术员后台导航">
-        <div className="col" style={{ padding: '4px 8px 18px', gap: 2 }}><div className="row" style={{ gap: 10 }}><Mascot s={40} /><b style={{ fontSize: 20, fontWeight: 900, color: '#D23B32' }}>太悦印坊</b></div>
-          <span className="pill p-wis" style={{ alignSelf: 'flex-start', marginTop: 6 }}>技术员后台</span></div>
-        {items.map(([to, icon, label, badge]) => (
-          <NavLink key={to} to={to} end={to === '/tech'} className={({ isActive }) => `nav${isActive ? ' on' : ''}`} style={{ fontSize: 17, height: 54 }}>
-            <Icon n={icon} s={26} />{label}{badge ? <span className={`pill ${counts.problem ? 'p-red' : 'p-gold'}`} style={{ marginLeft: 'auto' }}>{badge}</span> : null}
-          </NavLink>))}
-        <NavLink to="/a" className={({ isActive }) => `nav${isActive ? ' on' : ''}`} style={{ fontSize: 17, height: 54 }}><Icon n="home" s={26} />进入门店后台</NavLink>
-        <button className="nav" style={{ marginTop: 'auto', fontSize: 15, height: 46, color: '#6E6E6E', background: 'none', border: 0, cursor: 'pointer', fontFamily: 'inherit', fontWeight: 800 }} onClick={async () => { await ob.reset(); nav('/tech'); }}><Icon n="eye" s={22} />再看一遍新手教程</button>
-        <div className="row" style={{ marginTop: 8, padding: '12px 8px 0', borderTop: '2px solid #F1EEE9' }}>
-          <Avatar name={me.displayName} s={36} /><NavLink to="/tech/me" style={{ fontSize: 15, flex: 1, fontWeight: 800, color: '#3C3C3C', textDecoration: 'none' }}>{me.displayName}</NavLink>
-          <button className="iconbtn" aria-label="退出登录" onClick={logout}><Icon n="logout" s={22} /></button>
-        </div>
-      </aside>
-      <div className="adminmain">
-        {auto && today.data && !today.data.gatewayOnline && <div className="card row" style={{ padding: '12px 16px', background: '#FDE3E1', borderColor: '#F4B9B4', color: '#B42A22' }}><Icon n="wifi" /><b>自动打印模式下门店网关没连上：打印发不出去。检查店里那台小电脑的电源和网线。</b></div>}
-        <Welcome id="k-welcome" finish={{ primary: '去看订单' }} slides={[
-          { art: <SlideArt bg="#fff" fg="#D23B32" />, title: `欢迎，${me.displayName}！`, text: <>这是<b>技术员后台</b>，给平台的开发者用：<br />接订单、手动打印、调试。门店的人看不到这里。</> },
-          { art: <SlideArt icon="list" bg="#E0F2FD" fg="#1A8FD6" />, title: '订单：老师兑换后马上出现', text: <>看详情 → 下载模型 → 手动打印 → 点「开始打印」<br />→ 做完点「打好了」，老师就会收到提醒去发给学生。</> },
-          { art: <SlideArt icon="alert" bg="#FDE3E1" fg="#D23B32" />, title: '没打好也不怕', text: <>点「没打好」转到「有问题」，<br />可以重打（不再扣分）、退分，或就这样结束。</> },
-          { art: <SlideArt icon="wrench" bg="#F1EEE9" fg="#5A5A5A" />, title: '调试', text: <>「打印设置」切换手动 / 自动连打印机；<br />「打印机和网关」「操作记录」用来排查问题。</> },
-        ]} />
-        {children}
-      </div>
-    </div>
-  );
+  return <ConsoleShell>{children}</ConsoleShell>;
 }
 
 /** 打印方式与开机时间段（门店管理员后台不出现这些） */
@@ -105,7 +68,7 @@ export function TechAccounts() {
       {secret && <Modal label="临时密码" onClose={() => setSecret(null)}>
         <h2 style={{ fontSize: 22, fontWeight: 900 }}>临时密码（只显示这一次）</h2>
         <p>账号 <b>{secret.login}</b> · 临时密码 <code style={{ fontSize: 18, background: '#F8F6F2', padding: '4px 8px', borderRadius: 8 }}>{secret.pwd}</code></p>
-        <p className="note">第一次登录会让他改密码（至少 10 位）。</p>
+        <p className="note">发给本人即可直接登录使用。</p>
         <button className="btn btn-g" onClick={() => setSecret(null)}>记下了</button>
       </Modal>}
     </>

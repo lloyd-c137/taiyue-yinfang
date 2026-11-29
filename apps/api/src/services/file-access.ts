@@ -51,6 +51,24 @@ export async function assertCanReadFile(db: D1Database, actor: Actor, file: File
     return;
   }
 
+  if (file.kind === 'experiment_evidence') {
+    if (actor.role !== 'TECH') throw forbidden();
+    const match = /^experiment-evidence\/([0-9A-Z]{26})\/[0-9A-Z]{26}\.(?:png|jpg|webp)$/.exec(file.key);
+    if (!match) throw notFound();
+    const exp = await one(db, 'SELECT id FROM field_experiments WHERE id=? AND store_id=?', match[1], actor.storeId);
+    if (!exp) throw notFound();
+    return;
+  }
+
+  if (file.kind === 'experiment_poster') {
+    if (actor.role !== 'TECH') throw forbidden();
+    if (!/^experiment-posters\/[0-9A-Z]{26}\.(?:png|jpg|webp)$/.test(file.key)) throw notFound();
+    if (!file.createdBy) throw notFound();
+    const owner = await one(db, 'SELECT id FROM users WHERE id=? AND store_id=?', file.createdBy, actor.storeId);
+    if (!owner) throw notFound();
+    return;
+  }
+
   // New object types stay private until their owning business relationship is
   // explicitly added above.
   throw forbidden();

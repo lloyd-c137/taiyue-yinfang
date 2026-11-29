@@ -1,13 +1,13 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { Actor, Env, all, auditStmt, bad, conflict, domainEventStmt, id, now, one } from '../lib/core';
-import { assertCanActOnStudent, requireAuth, requireRole } from '../lib/auth';
+import { assertCanActOnStudent, requireAuth, requireModule, requireRole } from '../lib/auth';
 import { handlePointsFor } from '@taiyue/shared';
 import { currentRule } from '../services/tasks';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 export const wishlists = new Hono<H>();
-wishlists.use('*', requireAuth(), requireRole('TEACHER', 'ADMIN'));
+wishlists.use('*', requireAuth(), requireRole('TEACHER', 'ADMIN'), requireModule('wishlist'));
 
 const createInput = z.object({ studentId: z.string().min(1).max(80), modelId: z.string().min(1).max(80) }).strict();
 

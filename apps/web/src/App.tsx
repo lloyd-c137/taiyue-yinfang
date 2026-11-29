@@ -1,15 +1,20 @@
-import { useEffect, useState } from 'react';
+import { ReactElement, useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
+import { DEFAULT_MODULES, normalizeModules, type ModuleKey } from '@taiyue/shared';
 import { useAuth } from './lib/auth';
 import { connectRealtime, resetPracticeDirectory, resetPracticeFollowups, resetPracticePickup, resetPracticePoints, resetPracticePricing, resetPracticeRedemption, resetPracticeSchedule, resetPracticeStudentProfile, resetPracticeTasks, resetPracticeTeacherProfile } from './lib/api';
 import { Loading } from './components/ui';
+import { ConsoleShell } from './components/ConsoleShell';
 import { Login, ChangePassword } from './pages/Auth';
 import { Account } from './pages/shared/Account';
 import { TaskDetail } from './pages/shared/TaskDetail';
-import { TeacherHome, TeacherPoints, TeacherPrint, Handout, TeacherTasks, TeacherClassroom, TeacherStudents, TeacherStudent } from './pages/teacher';
-import { AdminShell, Today, Data, Print, Pickup, Points, Students, Catalog, Printers, Accounts, Orders, Resolve, Audit, StudentTimeline } from './pages/admin';
-import { TechShell, TechSettings, TechAccounts } from './pages/tech';
+import { TeacherPoints, TeacherPrint, Handout, TeacherTasks, TeacherClassroom, TeacherStudents, TeacherStudent } from './pages/teacher';
+import { AdminShell, Today, Data, Print, Pickup, Points, Students, Catalog, Printers, Accounts, Orders, Resolve, StudentTimeline } from './pages/admin';
+import { TechShell, TechSettings, TechAccounts, ModuleToggles, ExperimentLogs } from './pages/tech';
+import { RedeemWorkbench } from './pages/store/RedeemWorkbench';
+import { DeliveryWorkbench } from './pages/store/DeliveryWorkbench';
+import { PointsWorkbench } from './pages/store/PointsWorkbench';
 import { CoursePackages } from './pages/admin/CoursePackages';
 import { ScheduleAdmin } from './pages/admin/ScheduleAdmin';
 import { Followups } from './pages/admin/Followups';
@@ -20,76 +25,93 @@ import { Experiments } from './pages/admin/Experiments';
 export function App() {
   const { me, loading } = useAuth();
   const loc = useLocation();
-  const isTechPath = loc.pathname.startsWith('/tech');
   const isPracticePath = loc.pathname.startsWith('/practice/');
-  useEffect(() => { if (!isTechPath && !isPracticePath && me && !me.mustChangePassword) return connectRealtime(); }, [me?.id, me?.mustChangePassword, isTechPath, isPracticePath]);
+  // 修复：TECH 在 /tech/* 路径下也保持 WebSocket 实时推送连接
+  useEffect(() => { if (!isPracticePath && me) return connectRealtime(); }, [me?.id, isPracticePath]);
   useEffect(() => { window.scrollTo(0, 0); }, [loc.pathname]);
   if (loading) return <div className="ty phone"><Loading /></div>;
   if (!me) return <Login />;
-  if (me.mustChangePassword) return <ChangePassword />;
-  // 学生不登录（后端也会拒绝）。TECH 是平台 root：落在自己的技术后台，也能进门店后台。
-  const home = me.role === 'TEACHER' ? '/t' : me.role === 'TECH' ? '/tech' : '/a';
+
+  const modules = normalizeModules(me.modules ?? DEFAULT_MODULES);
+  const storeHome = modules.points ? '/store/points' : '/store/redeem';
+  const home = me.role === 'TECH' ? '/tech/orders' : storeHome;
   const canAdmin = me.role === 'ADMIN' || me.role === 'TECH';
+  const isTech = me.role === 'TECH';
+  const gate = (key: ModuleKey, el: ReactElement, allowTech = true) =>
+    (modules[key] || (allowTech && isTech)) ? el : <Navigate to={home} replace />;
+
   return (
     <><Routes>
+      {/* 统一门店工作台核心路由（周老师 ADMIN + 任课老师 TEACHER + TECH 共用） */}
+      <Route path="/store/points" element={gate('points', <ConsoleShell><PointsWorkbench /></ConsoleShell>, false)} />
+      <Route path="/store/redeem" element={<ConsoleShell><RedeemWorkbench /></ConsoleShell>} />
+      <Route path="/store/delivery" element={<ConsoleShell><DeliveryWorkbench /></ConsoleShell>} />
+      <Route path="/me" element={<ConsoleShell><Account home={home} /></ConsoleShell>} />
+      <Route path="/me/password" element={<ConsoleShell><ChangePassword first={false} onDone={() => history.back()} /></ConsoleShell>} />
+
+      {/* 老师旧路由平滑兼容与保留模块 */}
       {me.role === 'TEACHER' && <>
-        <Route path="/t" element={<TeacherHome />} />
-        <Route path="/t/help" element={<LearningCenter />} />
-        <Route path="/t/classroom" element={<TeacherClassroom />} />
-        <Route path="/practice/teacher/classroom" element={<TeacherClassroom />} />
-        <Route path="/practice/teacher/points" element={<PracticeTeacherPoints />} />
-        <Route path="/practice/teacher/redemption" element={<PracticeTeacherRedemption />} />
-        <Route path="/practice/teacher/tasks/*" element={<PracticeTeacherTasks />} />
-        <Route path="/practice/teacher/handout" element={<PracticeTeacherHandout />} />
-        <Route path="/t/points" element={<TeacherPoints />} />
-        <Route path="/t/print" element={<TeacherPrint />} />
-        <Route path="/t/handout" element={<Handout />} />
-        <Route path="/t/tasks" element={<TeacherTasks />} />
-        <Route path="/t/students" element={<TeacherStudents />} />
-        <Route path="/t/students/:id" element={<TeacherStudent />} />
-        <Route path="/t/tasks/:id" element={<TaskDetail />} />
-        <Route path="/t/me" element={<Account home="/t" />} />
-        <Route path="/t/me/password" element={<ChangePassword first={false} onDone={() => history.back()} />} />
+        <Route path="/t" element={<Navigate to={storeHome} replace />} />
+        <Route path="/t/print" element={<Navigate to="/store/redeem" replace />} />
+        <Route path="/t/handout" element={<Navigate to="/store/delivery" replace />} />
+        <Route path="/t/points" element={<Navigate to="/store/points" replace />} />
+        <Route path="/t/help" element={gate('onboarding', <ConsoleShell><LearningCenter /></ConsoleShell>)} />
+        <Route path="/t/classroom" element={gate('schedule', <ConsoleShell><TeacherClassroom /></ConsoleShell>)} />
+        <Route path="/practice/teacher/classroom" element={gate('onboarding', <TeacherClassroom />)} />
+        <Route path="/practice/teacher/points" element={gate('onboarding', <PracticeTeacherPoints />)} />
+        <Route path="/practice/teacher/redemption" element={gate('onboarding', <PracticeTeacherRedemption />)} />
+        <Route path="/practice/teacher/tasks/*" element={gate('onboarding', <PracticeTeacherTasks />)} />
+        <Route path="/practice/teacher/handout" element={gate('onboarding', <PracticeTeacherHandout />)} />
+        <Route path="/t/tasks" element={<ConsoleShell><TeacherTasks /></ConsoleShell>} />
+        <Route path="/t/students" element={<ConsoleShell><TeacherStudents /></ConsoleShell>} />
+        <Route path="/t/students/:id" element={<ConsoleShell><TeacherStudent /></ConsoleShell>} />
+        <Route path="/t/tasks/:id" element={<ConsoleShell><TaskDetail /></ConsoleShell>} />
+        <Route path="/t/me" element={<Navigate to="/me" replace />} />
+        <Route path="/t/me/password" element={<Navigate to="/me/password" replace />} />
       </>}
+
+      {/* 店长管理模块（周老师 ADMIN 与 TECH 均在统一壳层内访问，按功能开关控制） */}
       {canAdmin && <>
         <Route path="/a" element={<AdminShell><Today /></AdminShell>} />
-        <Route path="/a/help" element={<AdminShell><LearningCenter /></AdminShell>} />
-        <Route path="/a/data" element={<AdminShell><Data /></AdminShell>} />
-
+        <Route path="/a/help" element={gate('onboarding', <AdminShell><LearningCenter /></AdminShell>)} />
+        <Route path="/a/data" element={gate('storeAnalytics', <AdminShell><Data /></AdminShell>)} />
         <Route path="/a/pickup" element={<AdminShell><Pickup /></AdminShell>} />
         <Route path="/a/students" element={<AdminShell><Students /></AdminShell>} />
-        <Route path="/a/points" element={<AdminShell><Points /></AdminShell>} />
-        <Route path="/a/courses" element={<AdminShell><CoursePackages /></AdminShell>} />
-        <Route path="/practice/admin/courses" element={<AdminShell practice><CoursePackages /></AdminShell>} />
-        <Route path="/practice/admin/classes" element={<PracticeAdminDirectory />} />
-        <Route path="/practice/admin/schedule" element={<PracticeAdminSchedule />} />
-        <Route path="/practice/admin/followups" element={<PracticeAdminFollowups />} />
-        <Route path="/practice/admin/delivery" element={<PracticeAdminDelivery />} />
-        <Route path="/practice/admin/catalog" element={<PracticeAdminPricing />} />
-        <Route path="/practice/admin/profile" element={<PracticeAdminStudentProfile />} />
-        <Route path="/practice/admin/teacher-profile" element={<PracticeAdminTeacherProfile />} />
-        <Route path="/a/schedule" element={<AdminShell><ScheduleAdmin /></AdminShell>} />
-        <Route path="/a/followups" element={<AdminShell><Followups /></AdminShell>} />
-        <Route path="/a/points/grant" element={<AdminShell><TeacherPoints embedded /></AdminShell>} />
+        <Route path="/a/points" element={gate('points', <AdminShell><Points /></AdminShell>)} />
+        <Route path="/a/courses" element={gate('coursePackages', <AdminShell><CoursePackages /></AdminShell>)} />
+        <Route path="/practice/admin/courses" element={gate('onboarding', <AdminShell practice><CoursePackages /></AdminShell>)} />
+        <Route path="/practice/admin/classes" element={gate('onboarding', <PracticeAdminDirectory />)} />
+        <Route path="/practice/admin/schedule" element={gate('onboarding', <PracticeAdminSchedule />)} />
+        <Route path="/practice/admin/followups" element={gate('onboarding', <PracticeAdminFollowups />)} />
+        <Route path="/practice/admin/delivery" element={gate('onboarding', <PracticeAdminDelivery />)} />
+        <Route path="/practice/admin/catalog" element={gate('onboarding', <PracticeAdminPricing />)} />
+        <Route path="/practice/admin/profile" element={gate('onboarding', <PracticeAdminStudentProfile />)} />
+        <Route path="/practice/admin/teacher-profile" element={gate('onboarding', <PracticeAdminTeacherProfile />)} />
+        <Route path="/a/schedule" element={gate('schedule', <AdminShell><ScheduleAdmin /></AdminShell>)} />
+        <Route path="/a/followups" element={gate('followups', <AdminShell><Followups /></AdminShell>)} />
+        <Route path="/a/points/grant" element={gate('points', <ConsoleShell><PointsWorkbench /></ConsoleShell>)} />
         <Route path="/a/catalog" element={<AdminShell><Catalog /></AdminShell>} />
-
         <Route path="/a/accounts" element={<AdminShell><Accounts /></AdminShell>} />
-        <Route path="/a/tasks/:id" element={<TaskDetail />} />
+        <Route path="/a/tasks/:id" element={<ConsoleShell><TaskDetail /></ConsoleShell>} />
       </>}
-      {me.role === 'TECH' && <>
-        <Route path="/tech" element={<TechShell><Orders Resolve={Resolve} /></TechShell>} />
+
+      {/* TECH 平台专属模块（全部挂载在同一个 ConsoleShell 下） */}
+      {isTech && <>
+        <Route path="/tech" element={<Navigate to="/tech/orders" replace />} />
         <Route path="/tech/orders" element={<TechShell><Orders Resolve={Resolve} /></TechShell>} />
+        <Route path="/tech/experiment-logs" element={<TechShell><ExperimentLogs /></TechShell>} />
+        <Route path="/tech/modules" element={<TechShell><ModuleToggles /></TechShell>} />
         <Route path="/tech/print" element={<TechShell><Print /></TechShell>} />
         <Route path="/tech/printers" element={<TechShell><Printers /></TechShell>} />
         <Route path="/tech/settings" element={<TechShell><TechSettings /></TechShell>} />
-        <Route path="/tech/audit" element={<TechShell><h1 style={{ fontSize: 32, fontWeight: 900 }}>操作记录</h1><Audit /></TechShell>} />
+        <Route path="/tech/audit" element={<Navigate to="/a/accounts?tab=audit" replace />} />
         <Route path="/tech/accounts" element={<TechShell><TechAccounts /></TechShell>} />
-        <Route path="/tech/experiments" element={<TechShell><Experiments /></TechShell>} />
-        <Route path="/tech/me" element={<Account home="/tech" />} />
-        <Route path="/tech/me/password" element={<ChangePassword first={false} onDone={() => history.back()} />} />
+        <Route path="/tech/experiments" element={gate('classroomExperiment', <TechShell><Experiments /></TechShell>, false)} />
+        <Route path="/tech/me" element={<TechShell><Account home="/tech/orders" /></TechShell>} />
+        <Route path="/tech/me/password" element={<TechShell><ChangePassword first={false} onDone={() => history.back()} /></TechShell>} />
       </>}
       <Route path="*" element={<Navigate to={home} replace />} />
-    </Routes>{!isPracticePath && <OnboardingGuide me={me} />}</>
+    </Routes>{!isPracticePath && modules.onboarding && <OnboardingGuide me={me} />}</>
   );
 }
 

@@ -211,7 +211,7 @@ export function TeacherPoints({ embedded = false, practice = false }: { embedded
   const qc = useQueryClient();
   const scope = practice ? 'practice' : 'live';
   const [sp] = useSearchParams();
-  const [sel, setSel] = useState<Student[]>([]), [amt, setAmt] = useState(20), [custom, setCustom] = useState(''), [reason, setReason] = useState('书写进步'), [deduct, setDeduct] = useState(false);
+  const [sel, setSel] = useState<Student[]>([]), [amt, setAmt] = useState(20), [custom, setCustom] = useState(''), [reason, setReason] = useState('书写进步');
   const pre = useProfile(sp.get('s'));
   useEffect(() => { const s = pre.data?.student; if (s) setSel((x) => (x.length ? x : [{ id: s.id, login: s.login, name: s.name, py: '', available: s.available, classes: s.classes }])); }, [pre.data?.student.id]);
   const [undone, setUndone] = useState(false), [touched, setTouched] = useState({ amt: false, reason: false });
@@ -219,11 +219,11 @@ export function TeacherPoints({ embedded = false, practice = false }: { embedded
   const tpl = useQuery({ queryKey: ['reasons', scope], queryFn: () => api<{ items: { id: string; direction: string; label: string; defaultAmount: number }[] }>('/reason-templates') });
   const quota = useQuery({ queryKey: ['quota', scope], queryFn: () => api<{ granted: number; limit: number }>('/points/quota'), enabled: !embedded });
   const btn = useRef<HTMLButtonElement>(null), target = useRef<HTMLSpanElement>(null);
-  const reasons = (tpl.data?.items ?? []).filter((r) => r.direction === (deduct ? 'DEDUCT' : 'ADD'));
+  const reasons = (tpl.data?.items ?? []).filter((r) => r.direction === 'ADD');
   const go = useMutation({
-    mutationFn: () => api<{ total: number; results: { name: string; available: number }[] }>('/points/grants', { body: { studentIds: sel.map((s) => s.id), direction: deduct ? 'DEDUCT' : 'ADD', amount: amt, reason } }),
+    mutationFn: () => api<{ total: number; results: { name: string; available: number }[] }>('/points/grants', { body: { studentIds: sel.map((s) => s.id), direction: 'ADD', amount: amt, reason } }),
     onSuccess: (r) => {
-      if (!deduct && btn.current && target.current) setFly({ from: btn.current.getBoundingClientRect(), to: target.current.getBoundingClientRect() });
+      if (btn.current && target.current) setFly({ from: btn.current.getBoundingClientRect(), to: target.current.getBoundingClientRect() });
       setRes(r); setUndone(false); qc.invalidateQueries({ queryKey: ['students'] }); qc.invalidateQueries({ queryKey: ['quota'] }); qc.invalidateQueries({ queryKey: ['student'] });
     },
     onError: (e: any) => setErr(e.message),
@@ -239,42 +239,40 @@ export function TeacherPoints({ embedded = false, practice = false }: { embedded
   const PRESETS = [5, 10, 20, 50];
   const customOn = !PRESETS.includes(amt) || custom !== '';
   const amtOk = Number.isInteger(amt) && amt >= 1 && amt <= 500;
-  const label = sel.length === 0 ? '先点学生' : deduct ? `从 ${sel.length} 人各扣 ${amt} 分` : `给 ${sel.length} 人各加 ${amt} 分`;
+  const label = sel.length === 0 ? '先点学生' : `给 ${sel.length} 人各加 ${amt} 分`;
   return (
-    <div className={`ty phone${embedded ? ' phone-embed' : ''}`} style={deduct ? { boxShadow: '0 0 0 4px #F4B9B4' } : undefined}>
-      <Topbar title={deduct ? '扣分' : '登分'} right={<span ref={target} className="pill p-gold" style={{ height: 34 }}><Coin s={18} />{embedded ? '' : left != null ? `今天还能发 ${left}` : ''}</span>} />
+    <div className={`ty phone${embedded ? ' phone-embed' : ''}`}>
+      <Topbar title="登分" right={<span ref={target} className="pill p-gold" style={{ height: 34 }}><Coin s={18} />{embedded ? '' : left != null ? `今天还能发 ${left}` : ''}</span>} />
       <main className="page" style={{ gap: 12 }} data-tour="teacher-points">
         <StudentPicker practice={practice} selected={sel.map((s) => s.id)} onToggle={toggle} onSetMany={setMany} />
         {sel.length > 0 && <div className="row" style={{ flexWrap: 'wrap', gap: 6 }} aria-label="已选的学生">{sel.map((s) => <button key={s.id} className="chip on" style={{ height: 34, fontSize: 14 }} onClick={() => toggle(s)} aria-label={`取消选择${s.name}`}>{s.name}<Icon n="x" s={14} w={3} /></button>)}</div>}
-        <b className="big">② {deduct ? '扣多少' : '加多少'}</b>
+        <b className="big">② 加多少</b>
         <div data-coach="amount" onClick={() => setTouched((t) => ({ ...t, amt: true }))} style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: 8 }}>
-          {PRESETS.map((a) => { const on = amt === a && !customOn; return <button key={a} className={`btn ${on ? (deduct ? 'btn-r' : 'btn-g') : 'btn-w'}`} aria-pressed={on} style={{ minHeight: 56, fontSize: 20, padding: 0, color: on ? undefined : deduct ? '#B42A22' : '#2B6E1C' }} onClick={() => { setAmt(a); setCustom(''); }}>{deduct ? '−' : '+'}{a}</button>; })}
+          {PRESETS.map((a) => { const on = amt === a && !customOn; return <button key={a} className={`btn ${on ? 'btn-g' : 'btn-w'}`} aria-pressed={on} style={{ minHeight: 56, fontSize: 20, padding: 0, color: on ? undefined : '#2B6E1C' }} onClick={() => { setAmt(a); setCustom(''); }}>+{a}</button>; })}
           <input className="input" inputMode="numeric" aria-label="其他分数" placeholder="其他" value={custom}
             onChange={(e) => { const v = e.target.value.replace(/\D/g, '').slice(0, 3); setCustom(v); setAmt(v ? Number(v) : 20); }}
-            style={{ height: 56, padding: 0, textAlign: 'center', fontSize: 19, fontWeight: 900, borderColor: custom ? (deduct ? '#F4B9B4' : '#BFE6B2') : undefined, background: custom ? (deduct ? '#FDE3E1' : '#E3F6DC') : '#fff' }} />
+            style={{ height: 56, padding: 0, textAlign: 'center', fontSize: 19, fontWeight: 900, borderColor: custom ? '#BFE6B2' : undefined, background: custom ? '#E3F6DC' : '#fff' }} />
         </div>
         {custom && !amtOk && <p className="err">一次 1 到 500 分</p>}
         <b className="big">③ 为什么</b>
         <div data-coach="reason" onClick={() => setTouched((t) => ({ ...t, reason: true }))} className="row" style={{ gap: 8, flexWrap: 'wrap' }}>{reasons.map((r) => <button key={r.id} className={`chip${reason === r.label ? ' on' : ''}`} aria-pressed={reason === r.label} onClick={() => setReason(r.label)}>{r.label}</button>)}</div>
       </main>
       <div className="foot">
-        <button ref={btn} data-coach="submit" className={`btn ${deduct ? 'btn-r' : 'btn-g'}`} style={{ width: '100%', minHeight: 58, fontSize: 20 }} disabled={!sel.length || !reason || !amtOk || go.isPending} onClick={() => go.mutate()}>{go.isPending ? '正在提交…' : label}</button>
-        <div style={{ display: 'flex', justifyContent: 'center', marginTop: 6 }}>
-          <button className="link" style={{ color: '#6E6E6E', fontSize: 15 }} onClick={() => { setDeduct(!deduct); setAmt(deduct ? 20 : 5); setCustom(''); setReason(deduct ? '书写进步' : '作业没写完'); }}>{deduct ? '回到加分' : '需要扣分？'}</button></div>
+        <button ref={btn} data-coach="submit" className="btn btn-g" style={{ width: '100%', minHeight: 58, fontSize: 20 }} disabled={!sel.length || !reason || !amtOk || go.isPending} onClick={() => go.mutate()}>{go.isPending ? '正在提交…' : label}</button>
       </div>
-      <Coach id="t-grant" enabled={!embedded && !deduct} finishText="学会登分了！以后每节课都这样点" steps={[
+      <Coach id="t-grant" enabled={!embedded} finishText="学会登分了！以后每节课都这样点" steps={[
         { target: 'picker', title: '① 点学生的头像', text: '可以点好几个，一起加分。再点一下就取消。', done: sel.length > 0 },
         { target: 'amount', title: '② 点要加多少分', text: '也可以在「其他」里自己填。', done: touched.amt },
         { target: 'reason', title: '③ 点一个原因', text: '会记在学生的积分记录里，一看就明白。', done: touched.reason },
         { target: 'submit', title: '④ 点绿色按钮，分就到账了', text: '按钮上写着给谁加多少。点错了，下一步就能撤回。', done: !!res },
       ]} />
       {fly && <CoinFly from={fly.from} to={fly.to} onDone={() => setFly(null)} />}
-      {res && !undone && <Feedback ok title={deduct ? '已扣分' : '太棒了！积分已到账'} sub={`${res.results.length} 位学生各 ${deduct ? '−' : '+'}${amt} 分`} button="继续" onClose={() => { setRes(null); setSel([]); setCustom(''); }}>
+      {res && !undone && <Feedback ok title="太棒了！积分已到账" sub={`${res.results.length} 位学生各 +${amt} 分`} button="继续" onClose={() => { setRes(null); setSel([]); setCustom(''); }}>
         <div className="col" style={{ gap: 6, background: 'rgba(255,255,255,.6)', borderRadius: 14, padding: '10px 14px', maxHeight: 220, overflowY: 'auto' }}>{res.results.map((r: any) => <div key={r.studentId} className="spread" style={{ fontWeight: 800 }}><span>{r.name}</span><span>现在 {r.available} 分</span></div>)}</div>
         <button className="link" style={{ alignSelf: 'center', color: '#5A5A5A', fontSize: 15 }} disabled={undo.isPending} onClick={() => undo.mutate()}>{undo.isPending ? '正在撤回…' : '点错了？撤回这次'}</button>
       </Feedback>}
       {res && undone && <Feedback ok title="撤回好了" sub="这次登的分已经收回，可以重新登" button="知道了" onClose={() => { setRes(null); setUndone(false); }} />}
-      {err && <Feedback ok={false} title={deduct ? '扣不了' : '没加上'} sub={err} button="知道了" onClose={() => setErr(null)} />}
+      {err && <Feedback ok={false} title="没加上" sub={err} button="知道了" onClose={() => setErr(null)} />}
       {!embedded && !practice && <Tabbar items={TEACHER_TABS} />}
     </div>
   );

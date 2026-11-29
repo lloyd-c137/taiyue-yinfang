@@ -1,12 +1,12 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { Actor, Env, all, auditStmt, bad, conflict, domainEventStmt, id, isGuardFailure, now, one } from '../lib/core';
-import { requireAuth, requireRole } from '../lib/auth';
+import { requireAuth, requireModule, requireRole } from '../lib/auth';
 import { appendCourseCredit, getCourseCreditBalance } from '../services/course-ledger';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 export const courses = new Hono<H>();
-courses.use('*', requireAuth(), requireRole('ADMIN'));
+courses.use('*', requireAuth(), requireRole('ADMIN'), requireModule('coursePackages'));
 
 const enrollmentInput = z.object({ studentId: z.string().min(1).max(80), courseType: z.string().trim().min(1).max(80), enrolledAt: z.string().datetime({ offset: true }), note: z.string().trim().max(1000).optional() }).strict();
 const packageInput = z.object({

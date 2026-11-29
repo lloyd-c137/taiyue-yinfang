@@ -1,7 +1,7 @@
 // 人工打印（printMode=MANUAL）：老师下单 → 技术员在后台「订单」看详情、下载模型、手动打印 → 打好了 → 发成品
 import { Hono } from 'hono';
-import { colorById, SEAL_STYLES, sealText } from '@taiyue/shared';
-import { Env, Actor, one, all, stmt, now, id, bad, notFound, conflict, unprocessable, auditStmt, notifyStmt } from '../lib/core';
+import { colorById, computeModuleImpact, ModulesPatchReq, SEAL_STYLES, sealText } from '@taiyue/shared';
+import { Env, Actor, one, all, stmt, now, id, bad, notFound, conflict, unprocessable, auditStmt, notifyStmt, getSettings } from '../lib/core';
 import { requireAuth, requireRole } from '../lib/auth';
 import { loadTask, presentTask, transition, captureStmts, pickupCode, itemLabel, cancelTask, TaskRow } from '../services/tasks';
 import { hashPassword, tempPassword } from '../lib/crypto';
@@ -142,7 +142,7 @@ orders.post('/accounts', async (c) => {
   const pwd = tempPassword() + tempPassword().slice(0, 4); const h = await hashPassword(pwd); const uid = id(), t = now();
   await db.batch([
     stmt(db, `INSERT INTO users (id, store_id, login, display_name, pinyin_initials, role, password_hash, password_salt, password_iter, must_change_password, created_at, updated_at)
-      VALUES (?,?,?,?,?,'TECH',?,?,?,1,?,?)`, uid, a.storeId, b.login, b.displayName.trim(), pinyinInitials(b.displayName.trim()), h.hash, h.salt, h.iter, t, t),
+      VALUES (?,?,?,?,?,'TECH',?,?,?,0,?,?)`, uid, a.storeId, b.login, b.displayName.trim(), pinyinInitials(b.displayName.trim()), h.hash, h.salt, h.iter, t, t),
     stmt(db, 'INSERT INTO wallets (user_id, updated_at) VALUES (?, ?)', uid, t),
     auditStmt(db, a.id, 'tech.create', 'user', uid, { login: b.login }),
   ]);
@@ -159,7 +159,30 @@ orders.post('/accounts/:id/:action{disable|enable|reset}', async (c) => {
   }
   if (action === 'enable') { await db.batch([stmt(db, "UPDATE users SET status='ACTIVE', updated_at=? WHERE id=?", now(), u.id), auditStmt(db, a.id, 'tech.enable', 'user', u.id)]); return c.json({ ok: true }); }
   const pwd = tempPassword() + tempPassword().slice(0, 4); const h = await hashPassword(pwd);
-  await db.batch([stmt(db, 'UPDATE users SET password_hash=?, password_salt=?, password_iter=?, must_change_password=1, failed_logins=0, locked_until=NULL, totp_secret_enc=NULL, updated_at=? WHERE id=?', h.hash, h.salt, h.iter, now(), u.id),
+  await db.batch([stmt(db, 'UPDATE users SET password_hash=?, password_salt=?, password_iter=?, must_change_password=0, failed_logins=0, locked_until=NULL, totp_secret_enc=NULL, updated_at=? WHERE id=?', h.hash, h.salt, h.iter, now(), u.id),
     revokeUserSessions(db, u.id), auditStmt(db, a.id, 'tech.reset', 'user', u.id)]);
   return c.json({ tempPassword: pwd });
+});
+
+// ---------- 功能开关（TECH 专属：热生效 + 强依赖自动级联 + 审计）----------
+orders.get('/modules', async (c) => {
+  const settings = await getSettings(c.env.DB);
+  return c.json({ modules: settings.modules, printMode: settings.printMode });
+});
+
+orders.put('/modules', async (c) => {
+  const a = c.get('actor');
+  const db = c.env.DB;
+  const patch = ModulesPatchReq.parse(await c.req.json());
+  const current = await getSettings(db);
+  const { resolved, cascadedOff, warnings } = computeModuleImpact(current.modules, patch);
+  const nextPrintMode = resolved.autoPrint ? 'AUTO' : 'MANUAL';
+  const ts = now();
+  await db.batch([
+    stmt(db, 'INSERT INTO settings (key, value_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at', 'modules', JSON.stringify(resolved), a.id, ts),
+    stmt(db, 'INSERT INTO settings (key, value_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at', 'printMode', JSON.stringify(nextPrintMode), a.id, ts),
+    auditStmt(db, a.id, 'tech.modules.update', 'settings', 'modules', { from: current.modules, to: resolved, cascadedOff }),
+  ]);
+  invalidate(c.env, a.storeId, { roles: ['TECH', 'ADMIN', 'TEACHER'], keys: ['me', 'settings', 'modules', 'today'] }, wu(c));
+  return c.json({ modules: resolved, printMode: nextPrintMode, cascadedOff, warnings });
 });

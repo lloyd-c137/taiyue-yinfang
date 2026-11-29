@@ -1,5 +1,5 @@
 import type { Context } from 'hono';
-import type { Role } from '@taiyue/shared';
+import { DEFAULT_MODULES, normalizeModules, type Role, type StoreModules } from '@taiyue/shared';
 import { ulid } from './crypto';
 
 export interface Env {
@@ -153,12 +153,23 @@ export const DEFAULT_SETTINGS = {
   chargeAbsentLessonCredits: false,
   /** 超过这么多天没上课（没被登分）就在「今天」提醒 */
   absentAlertDays: 14,
+  /** TECH 后台可控功能模块开关 */
+  modules: { ...DEFAULT_MODULES } as StoreModules,
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 export async function getSettings(db: D1Database): Promise<Settings> {
   const rows = await all<{ key: string; value_json: string }>(db, 'SELECT key, value_json FROM settings');
-  const s: any = { ...DEFAULT_SETTINGS };
-  for (const r of rows) if (r.key in s) s[r.key] = JSON.parse(r.value_json);
+  const s: any = { ...DEFAULT_SETTINGS, modules: { ...DEFAULT_MODULES } };
+  let rawModules: Partial<StoreModules> | undefined;
+  for (const r of rows) {
+    if (r.key === 'modules') {
+      try { rawModules = JSON.parse(r.value_json); } catch { rawModules = undefined; }
+    } else if (r.key in s) {
+      s[r.key] = JSON.parse(r.value_json);
+    }
+  }
+  s.modules = normalizeModules(rawModules, s.printMode);
+  s.printMode = s.modules.autoPrint ? 'AUTO' : 'MANUAL';
   return s;
 }
 

@@ -1,27 +1,28 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { Actor, Env, all, auditStmt, domainEventStmt, id, now, one } from '../lib/core';
-import { requireAuth, requireRole } from '../lib/auth';
+import { Actor, Env, all, auditStmt, domainEventStmt, getSettings, id, now, one } from '../lib/core';
+import { requireAuth, requireModule, requireRole } from '../lib/auth';
 
 type H = { Bindings: Env; Variables: { actor: Actor; requestId: string } };
 type Insight = { id: string; studentId: string; student: string; type: 'CONSECUTIVE_ABSENCE' | 'PACKAGE_EXPIRING'; fingerprint: string; issue: string; refs: string[]; facts: Record<string, unknown> };
 export const followups = new Hono<H>();
-followups.use('*', requireAuth(), requireRole('ADMIN'));
+followups.use('*', requireAuth(), requireRole('ADMIN'), requireModule('followups'));
 
 async function collectInsights(db: D1Database, storeId: string): Promise<Insight[]> {
+  const settings = await getSettings(db);
   const nowAt = new Date(), nowIso = nowAt.toISOString(), horizon = new Date(nowAt.getTime() + 30 * 86400_000).toISOString();
   const [attendance, packages] = await Promise.all([
-    all<any>(db, `WITH recent AS (
+    settings.modules.schedule ? all<any>(db, `WITH recent AS (
       SELECT r.student_id AS studentId,u.display_name AS student,s.id AS sessionId,s.starts_at AS startsAt,r.attendance_status AS status,
         ROW_NUMBER() OVER (PARTITION BY r.student_id ORDER BY s.starts_at DESC,s.id DESC) AS rn
       FROM lesson_roster r JOIN lesson_sessions s ON s.id=r.lesson_session_id AND s.store_id=r.store_id JOIN users u ON u.id=r.student_id AND u.store_id=r.store_id
       WHERE r.store_id=? AND s.store_id=? AND s.status='COMPLETED' AND s.starts_at<=? AND r.attendance_status IN ('PRESENT','MAKEUP','EXCUSED','ABSENT')
         AND u.status='ACTIVE' AND u.role='STUDENT'
-    ) SELECT * FROM recent WHERE rn<=3 ORDER BY studentId,rn`, storeId, storeId, nowIso),
-    all<any>(db, `SELECT p.id AS packageId,p.student_id AS studentId,u.display_name AS student,p.expires_at AS expiresAt,p.name,
+    ) SELECT * FROM recent WHERE rn<=3 ORDER BY studentId,rn`, storeId, storeId, nowIso) : Promise.resolve([]),
+    settings.modules.coursePackages ? all<any>(db, `SELECT p.id AS packageId,p.student_id AS studentId,u.display_name AS student,p.expires_at AS expiresAt,p.name,
       COALESCE((SELECT SUM(l.credits_delta) FROM course_credit_ledger l WHERE l.package_id=p.id),0) AS balance
       FROM course_packages p JOIN users u ON u.id=p.student_id AND u.store_id=p.store_id WHERE p.store_id=? AND u.status='ACTIVE' AND p.status='ACTIVE'
-        AND p.expires_at>? AND p.expires_at<=?`, storeId, nowIso, horizon),
+        AND p.expires_at>? AND p.expires_at<=?`, storeId, nowIso, horizon) : Promise.resolve([]),
   ]);
   const grouped = new Map<string, any[]>();
   for (const row of attendance) grouped.set(row.studentId, [...(grouped.get(row.studentId) ?? []), row]);

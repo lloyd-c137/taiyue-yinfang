@@ -318,7 +318,12 @@ admin.get('/settings', async (c) => c.json(visibleSettings(c.get('actor').role, 
 admin.put('/settings', async (c) => {
   const a = c.get('actor');
   const b = SettingsReq.parse(await c.req.json());
+  const current = await getSettings(c.env.DB);
   const stmts = Object.entries(b).filter(([k, v]) => v !== undefined && (a.role === 'TECH' || !PRINT_SETTING_KEYS.includes(k))).map(([k, v]) => stmt(c.env.DB, 'INSERT INTO settings (key, value_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at', k, JSON.stringify(v), a.id, now()));
+  if (a.role === 'TECH' && b.printMode !== undefined) {
+    const nextModules = { ...current.modules, autoPrint: b.printMode === 'AUTO' };
+    stmts.push(stmt(c.env.DB, 'INSERT INTO settings (key, value_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at', 'modules', JSON.stringify(nextModules), a.id, now()));
+  }
   stmts.push(auditStmt(c.env.DB, a.id, 'settings.update', 'settings', null, b));
   await c.env.DB.batch(stmts);
   return c.json(visibleSettings(a.role, await getSettings(c.env.DB) as any));
