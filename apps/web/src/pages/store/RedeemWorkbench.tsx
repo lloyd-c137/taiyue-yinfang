@@ -197,7 +197,7 @@ export function RedeemWorkbench() {
               <article key={m.id} className="card model-card" onClick={() => openModel(m, idx)}>
                 <div className="model-cover-wrap">
                   <HandleImg coverKey={m.coverKey} title={short} />
-                  {tag && <span className="pill p-cinnabar model-tag">{tag.text}</span>}
+                  {tag.text && <span className="pill p-cinnabar model-tag">{tag.text}</span>}
                   {modules.wishlist && selectedStudent && (
                     <button
                       type="button"

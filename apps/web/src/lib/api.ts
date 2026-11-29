@@ -702,7 +702,8 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   return data as T;
 }
 
-export const fileUrl = (key?: string | null) => (key ? `/api/v1/files/${key.split('/').map(encodeURIComponent).join('/')}` : '');
+export const fileUrl = (key?: string | null) =>
+  !key ? '' : key.startsWith('/') ? key : `/api/v1/files/${key.split('/').map(encodeURIComponent).join('/')}`;
 
 export const qc = new QueryClient({
   defaultOptions: {

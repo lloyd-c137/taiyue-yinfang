@@ -72,6 +72,7 @@ export function SealPreview({ design, size = 96, tag, color = '#D23B32', label }
 /** 把手照片（管理员上传）；没有照片时用通用玩具图形 */
 export function HandleImg({ coverKey, title, size }: { coverKey?: string | null; title: string; size?: number }) {
   const [bad, setBad] = useState(false);
+  useEffect(() => { setBad(false); }, [coverKey]);
   if (coverKey && !bad) return <img className="cover" src={fileUrl(coverKey)} alt={title} style={size ? { width: size, height: size } : undefined} onError={() => setBad(true)} />;
   return (
     <svg className="cover" style={size ? { width: size, height: size } : undefined} viewBox="0 0 100 100" role="img" aria-label={title}>
