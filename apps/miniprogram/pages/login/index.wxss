@@ -1,7 +1,13 @@
-.login-page { min-height: 90vh; display: flex; flex-direction: column; justify-content: center; }
-.brand { font-size: 56rpx; font-weight: 800; text-align: center; color: #c93b32; margin-bottom: 10rpx; }
-.subtitle { text-align: center; color: #77736d; margin-bottom: 36rpx; }
-.form { padding: 32rpx; }
-.label { font-weight: 700; margin-top: 12rpx; }
-.submit { margin-top: 28rpx; }
-.hint { text-align: center; margin-top: 22rpx; }
+.login-page { min-height: 86vh; display: flex; flex-direction: column; justify-content: center; }
+.brand { font-size: 56rpx; font-weight: 800; text-align: center; color: #c93b32; margin-bottom: 10rpx; letter-spacing: 2rpx; }
+.subtitle { text-align: center; color: #77736d; font-size: 27rpx; margin-bottom: 36rpx; }
+.form { padding: 34rpx 30rpx; }
+.label { font-size: 27rpx; font-weight: 700; color: #373632; margin-top: 10rpx; }
+.submit { margin-top: 24rpx; }
+.hint { text-align: center; margin-top: 20rpx; }
+.server-toggle { margin-top: 18rpx; text-align: center; padding: 8rpx 0; }
+.server-link { font-size: 23rpx; color: #817d76; text-decoration: underline; }
+.server-box { margin-top: 14rpx; padding: 18rpx; background: #faf8f4; border-radius: 16rpx; border: 2rpx solid #ebe7df; }
+.server-input { margin: 0 0 14rpx; }
+.server-actions { gap: 12rpx; }
+.server-btn { flex: 1; min-height: 76rpx; font-size: 25rpx; }

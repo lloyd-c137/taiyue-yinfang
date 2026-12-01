@@ -1,5 +1,5 @@
 .heading { margin-bottom: 18rpx; }
-.text-button { color: #b93830; background: transparent; font-size: 26rpx; }
+.text-button { width: auto; flex: none; margin: 0; padding: 10rpx 18rpx; color: #b93830; background: transparent; font-size: 26rpx; font-weight: 600; }
 .text-button::after { border: 0; }
 .session-list { white-space: nowrap; margin-bottom: 18rpx; }
 .session-row { display: inline-flex; gap: 12rpx; }
@@ -11,11 +11,11 @@
 .student { border-top: 2rpx solid #f0ede7; padding: 22rpx 0; }
 .student-name { font-size: 30rpx; font-weight: 650; margin-bottom: 14rpx; }
 .status-options { display: flex; gap: 10rpx; flex-wrap: wrap; }
-.status { margin: 0; padding: 8rpx 18rpx; line-height: 1.6; font-size: 24rpx; color: #65615b; background: #f6f4ef; border-radius: 999rpx; }
+.status { width: auto; margin: 0; padding: 10rpx 22rpx; line-height: 1.5; font-size: 25rpx; color: #65615b; background: #f6f4ef; border-radius: 999rpx; }
 .status::after { border: 0; }
 .status.chosen { color: #a82f29; background: #ffe5e1; font-weight: 700; }
 .action { margin-top: 18rpx; }
-.finish { color: #5c5954; background: #f0eee9; margin-top: 14rpx; border-radius: 18rpx; }
+.finish { width: 100%; box-sizing: border-box; min-height: 84rpx; display: flex; align-items: center; justify-content: center; color: #5c5954; background: #f0eee9; margin-top: 14rpx; border-radius: 18rpx; font-size: 28rpx; font-weight: 600; }
 .finish::after { border: 0; }
 .notice { margin-top: 18rpx; }
 .empty { text-align: center; padding: 56rpx 24rpx; }

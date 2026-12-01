@@ -1,18 +1,25 @@
 const { requireAuthenticated } = require('../../lib/auth');
 
+const ROLE_LABELS = {
+  ADMIN: '店长 / 管理员',
+  TEACHER: '任课老师',
+  TECH: '技术员（平台管理员）',
+};
+
 Page({
-  data: { user: null },
+  data: { user: null, roleLabel: '', apiBase: '' },
   onShow() {
     const app = getApp();
     if (!requireAuthenticated(app, wx)) return;
-    this.setData({ user: app.globalData.user });
+    const user = app.globalData.user;
+    this.setData({ user, roleLabel: ROLE_LABELS[user?.role] || user?.role || '', apiBase: app.globalData.apiBase || '' });
   },
   async onPullDownRefresh() {
     try {
       const result = await getApp().request('/auth/me');
       if (!result.user) return getApp().clearSession();
       getApp().globalData.user = result.user;
-      this.setData({ user: result.user });
+      this.setData({ user: result.user, roleLabel: ROLE_LABELS[result.user.role] || result.user.role || '' });
     } catch (error) { wx.showToast({ title: error.message || '账号信息暂时无法刷新', icon: 'none' }); }
     finally { wx.stopPullDownRefresh(); }
   },

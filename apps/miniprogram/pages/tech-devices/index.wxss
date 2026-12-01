@@ -1,6 +1,6 @@
 .title-row { align-items: center; }
 .title { margin-bottom: 0; }
-.refresh { margin: 0; padding: 8rpx 22rpx; line-height: 1.8; background: #fff; border: 2rpx solid #e4e0d8; border-radius: 14rpx; font-size: 24rpx; color: #5c5954; }
+.refresh { width: auto; flex: none; margin: 0; padding: 8rpx 22rpx; line-height: 1.8; background: #fff; border: 2rpx solid #e4e0d8; border-radius: 14rpx; font-size: 24rpx; color: #5c5954; }
 .refresh::after { border: 0; }
 .gateway-card .section-title { font-size: 29rpx; font-weight: 700; }
 .gateway-row { padding-top: 14rpx; margin-top: 14rpx; border-top: 1rpx solid #f0ede7; }

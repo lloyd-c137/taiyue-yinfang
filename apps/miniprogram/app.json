@@ -28,11 +28,11 @@
     "backgroundColor": "#fffdf9",
     "borderStyle": "white",
     "list": [
-      { "pagePath": "pages/home/index", "text": "工作台" },
-      { "pagePath": "pages/classroom/index", "text": "课堂" },
-      { "pagePath": "pages/shop/index", "text": "选品" },
-      { "pagePath": "pages/delivery/index", "text": "交付" },
-      { "pagePath": "pages/account/index", "text": "我的" }
+      { "pagePath": "pages/home/index", "text": "工作台", "iconPath": "assets/tab/home.png", "selectedIconPath": "assets/tab/home-on.png" },
+      { "pagePath": "pages/classroom/index", "text": "课堂", "iconPath": "assets/tab/classroom.png", "selectedIconPath": "assets/tab/classroom-on.png" },
+      { "pagePath": "pages/shop/index", "text": "选品", "iconPath": "assets/tab/shop.png", "selectedIconPath": "assets/tab/shop-on.png" },
+      { "pagePath": "pages/delivery/index", "text": "交付", "iconPath": "assets/tab/delivery.png", "selectedIconPath": "assets/tab/delivery-on.png" },
+      { "pagePath": "pages/account/index", "text": "我的", "iconPath": "assets/tab/account.png", "selectedIconPath": "assets/tab/account-on.png" }
     ]
   },
   "style": "v2",

@@ -10,7 +10,7 @@
 .balance { color: #a63830; font-size: 30rpx; font-weight: 700; }
 .package .muted { margin-top: 8rpx; }
 .package-actions { flex-wrap: wrap; gap: 10rpx; margin-top: 16rpx; }
-.package-actions button { margin: 0; font-size: 23rpx; }
+.package-actions button { width: auto; flex: 1; margin: 0; min-height: 74rpx; font-size: 24rpx; }
 .package-entry-form { margin-top: 16rpx; padding: 18rpx; border-radius: 14rpx; background: #faf8f4; }
 .entry-fields { gap: 10rpx; margin-top: 12rpx; }
 .entry-fields .input { flex: 1; min-width: 0; margin: 0; }
@@ -25,7 +25,7 @@
 .timeline-content { flex: 1; min-width: 0; }
 .section-row { margin: 28rpx 4rpx 14rpx; }
 .section-row .section-title { margin: 0; }
-.add-course { margin: 0; padding: 8rpx 20rpx; line-height: 1.8; color: #a63830; font-size: 24rpx; background: #fff; border: 2rpx solid #ead8d4; border-radius: 14rpx; }
+.add-course { width: auto; flex: none; margin: 0; padding: 8rpx 22rpx; line-height: 1.8; color: #a63830; font-size: 24rpx; background: #fff; border: 2rpx solid #ead8d4; border-radius: 14rpx; }
 .add-course::after { border: 0; }
 .course-form { padding: 22rpx; }
 .course-form .input { margin: 12rpx 0; }
@@ -42,4 +42,4 @@
 .followup-button { margin: 18rpx 0 0; width: 100%; }
 .followup-form .followup-textarea, .followup-card .followup-textarea { box-sizing: border-box; width: 100%; min-height: 150rpx; padding: 18rpx; margin: 18rpx 0 10rpx; border: 2rpx solid #e8e4dc; border-radius: 14rpx; background: #fff; line-height: 1.5; }
 .followup-actions { justify-content: flex-end; flex-wrap: wrap; gap: 10rpx; margin-top: 14rpx; }
-.followup-actions button { margin: 0; font-size: 24rpx; }
+.followup-actions button { width: auto; flex: 1; margin: 0; min-height: 74rpx; font-size: 24rpx; }

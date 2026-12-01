@@ -2,8 +2,10 @@
 .auth-state { margin-top: 28vh; }
 .action { margin-top: 28rpx; }
 .home-links { display: flex; gap: 12rpx; margin-top: 16rpx; }
-.secondary { flex: 1; font-size: 24rpx; color: #5c5954; background: #fff; border: 2rpx solid #e4e0d8; border-radius: 16rpx; }
+.secondary { flex: 1; font-size: 25rpx; min-height: 80rpx; color: #5c5954; background: #fff; border: 2rpx solid #e4e0d8; border-radius: 16rpx; }
 .secondary::after { border: 0; }
+.small-action { width: auto; flex: none; margin: 0; padding: 0 22rpx; height: 58rpx; line-height: 58rpx; font-size: 24rpx; font-weight: 600; color: #b9322b; background: #fff4f1; border-radius: 12rpx; }
+.small-action::after { border: 0; }
 .summary-grid { display: flex; flex-wrap: wrap; gap: 12rpx; margin-top: 18rpx; }
 .summary { box-sizing: border-box; width: calc(50% - 6rpx); padding: 20rpx; display: flex; flex-direction: column; gap: 4rpx; background: #faf8f4; border-radius: 16rpx; }
 .summary-number { font-size: 36rpx; font-weight: 750; color: #3b3935; }

@@ -1,12 +1,16 @@
 page { background: #f7f5f0; color: #373632; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-size: 28rpx; }
-.page { padding: 28rpx; }
-.card { background: #fff; border: 2rpx solid #ebe7df; border-radius: 24rpx; padding: 28rpx; margin-bottom: 22rpx; }
-.title { font-size: 40rpx; font-weight: 700; margin: 8rpx 0 24rpx; }
+.page { padding: 28rpx 28rpx calc(48rpx + env(safe-area-inset-bottom)); box-sizing: border-box; }
+.card { background: #fff; border: 2rpx solid #ebe7df; border-radius: 24rpx; padding: 28rpx; margin-bottom: 22rpx; box-sizing: border-box; }
+.title { font-size: 40rpx; font-weight: 700; margin: 8rpx 0 24rpx; color: #22201d; }
 .muted { color: #817d76; font-size: 25rpx; }
-.primary { background: #cf3d34; color: white; border-radius: 18rpx; font-weight: 700; }
+.primary { width: 100%; box-sizing: border-box; min-height: 88rpx; padding: 0 28rpx; display: flex; align-items: center; justify-content: center; background: #cf3d34; color: #fff; border-radius: 18rpx; font-size: 30rpx; font-weight: 700; }
 .primary::after { border: 0; }
-.input { background: #fff; border: 2rpx solid #e4e0d8; border-radius: 16rpx; padding: 24rpx; margin: 18rpx 0; box-sizing: border-box; width: 100%; }
+.secondary { width: 100%; box-sizing: border-box; min-height: 82rpx; padding: 0 24rpx; display: flex; align-items: center; justify-content: center; font-size: 26rpx; font-weight: 600; color: #5c5954; background: #fff; border: 2rpx solid #e4e0d8; border-radius: 16rpx; }
+.secondary::after { border: 0; }
+.input { background: #fff; border: 2rpx solid #e4e0d8; border-radius: 16rpx; height: 88rpx; min-height: 88rpx; line-height: 88rpx; padding: 0 24rpx; font-size: 28rpx; color: #22201d; margin: 16rpx 0; box-sizing: border-box; width: 100%; }
+textarea.input { height: auto; min-height: 150rpx; line-height: 1.5; padding: 18rpx 24rpx; }
+.input-placeholder { color: #a39d94; font-size: 27rpx; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
-.pill { border-radius: 999rpx; background: #f4eee5; padding: 8rpx 16rpx; color: #70675b; font-size: 23rpx; }
-.error { color: #b52f28; background: #fff0ed; border-radius: 12rpx; padding: 18rpx; margin: 16rpx 0; }
+.pill { border-radius: 999rpx; background: #f4eee5; padding: 8rpx 16rpx; color: #70675b; font-size: 23rpx; flex: none; }
+.error { color: #b52f28; background: #fff0ed; border-radius: 12rpx; padding: 18rpx; margin: 16rpx 0; font-size: 26rpx; line-height: 1.5; }
 .spacer { height: 20rpx; }

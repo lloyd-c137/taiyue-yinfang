@@ -1,5 +1,6 @@
 // Set only to an isolated development API until mini-program acceptance is complete.
 const API_BASE = '';
+const API_BASE_STORAGE_KEY = 'ty_miniprogram_api_base';
 function apiUrl(base, path) {
   const origin = String(base || '').replace(/\/+$/, '');
   if (!origin) throw new Error('请先配置隔离测试环境的 HTTPS API 域名');
@@ -19,12 +20,24 @@ App({
   globalData: { apiBase: API_BASE, user: null, token: '', authStatus: 'unknown' },
 
   onLaunch() {
+    const savedBase = wx.getStorageSync(API_BASE_STORAGE_KEY);
+    if (!this.globalData.apiBase && typeof savedBase === 'string' && /^https:\/\/[^/@\s?#]+$/i.test(savedBase.trim())) {
+      this.globalData.apiBase = savedBase.trim();
+    }
     const session = wx.getStorageSync('ty_miniprogram_session');
     if (!session || !session.accessToken) {
       this.globalData.authStatus = 'anonymous';
       return;
     }
     this.restoreSession(session);
+  },
+
+  setApiBase(origin) {
+    const cleaned = String(origin || '').trim().replace(/\/+$/, '');
+    if (!/^https:\/\/[^/@\s?#]+$/i.test(cleaned)) throw new Error('请输入有效的 HTTPS 服务器地址（如 https://taiyue.lloydev.site）');
+    this.globalData.apiBase = cleaned;
+    wx.setStorageSync(API_BASE_STORAGE_KEY, cleaned);
+    return cleaned;
   },
 
   restoreSession(session = wx.getStorageSync('ty_miniprogram_session')) {

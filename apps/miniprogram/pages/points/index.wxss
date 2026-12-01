@@ -7,7 +7,7 @@
 .select-card, .grant-card, .history-card { padding: 24rpx; }
 .search-row { gap: 10rpx; margin: 12rpx 0; }
 .search-input { flex: 1; min-width: 0; margin: 0; }
-.search-button { flex: none; margin: 0; font-size: 24rpx; }
+.search-button { width: auto; flex: none; margin: 0; min-height: 0; height: 84rpx; line-height: 84rpx; padding: 0 28rpx; font-size: 26rpx; }
 .student-choice { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; padding: 18rpx 14rpx; border-top: 1rpx solid #f0ede7; }
 .student-choice.selected { border-radius: 14rpx; background: #fff4f1; }
 .student-main { min-width: 0; }
@@ -19,7 +19,7 @@
 .balance text { font-size: 22rpx; }
 .section-subtitle { margin: 24rpx 0 12rpx; font-size: 27rpx; font-weight: 700; }
 .amount-presets { display: flex; flex-wrap: wrap; gap: 10rpx; }
-.amount-option { margin: 0; padding: 8rpx 16rpx; color: #615c55; background: #f6f3ed; border: 2rpx solid transparent; border-radius: 12rpx; font-size: 25rpx; }
+.amount-option { width: auto; margin: 0; min-height: 68rpx; line-height: 64rpx; padding: 0 24rpx; color: #615c55; background: #f6f3ed; border: 2rpx solid transparent; border-radius: 12rpx; font-size: 26rpx; font-weight: 600; }
 .amount-option::after { border: 0; }
 .amount-option.chosen { color: #a63830; background: #fff1ed; border-color: #e8bbb3; }
 .reason-picker { width: 100%; box-sizing: border-box; }

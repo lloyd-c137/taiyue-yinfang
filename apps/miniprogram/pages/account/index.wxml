@@ -2,7 +2,9 @@
   <view class="muted">我的账号</view>
   <view class="title">{{user.displayName || '太悦印坊用户'}}</view>
   <view class="card">
-    <view class="row"><text>角色</text><text class="pill">{{user.role}}</text></view>
+    <view class="row info-row"><text>身份</text><text class="pill">{{roleLabel || user.role}}</text></view>
+    <view wx:if="{{user.login}}" class="row info-row"><text>登录账号</text><text class="muted">{{user.login}}</text></view>
+    <view wx:if="{{apiBase}}" class="row info-row"><text>服务器</text><text class="muted">{{apiBase}}</text></view>
   </view>
   <button class="logout" bindtap="logout">退出登录</button>
 </view>
