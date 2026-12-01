@@ -52,7 +52,8 @@ app.use('*', async (c, next) => {
 app.use('/api/*', async (c, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && c.req.path !== '/api/v1/auth/setup') {
     if (c.req.header('x-requested-with') !== 'taiyue') throw new ApiError(403, 'CSRF', '请求来源不对');
-    if (c.req.header('origin') && !sameOriginRequest(c.req.raw, c.env.APP_ENV)) throw new ApiError(403, 'CSRF', '请求来源不对');
+    const miniProgram = c.req.header('x-taiyue-client') === 'miniprogram';
+    if (!miniProgram && c.req.header('origin') && !sameOriginRequest(c.req.raw, c.env.APP_ENV)) throw new ApiError(403, 'CSRF', '请求来源不对');
   }
   await next();
 });

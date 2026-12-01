@@ -1,0 +1,7 @@
+.login-page { min-height: 90vh; display: flex; flex-direction: column; justify-content: center; }
+.brand { font-size: 56rpx; font-weight: 800; text-align: center; color: #c93b32; margin-bottom: 10rpx; }
+.subtitle { text-align: center; color: #77736d; margin-bottom: 36rpx; }
+.form { padding: 32rpx; }
+.label { font-weight: 700; margin-top: 12rpx; }
+.submit { margin-top: 28rpx; }
+.hint { text-align: center; margin-top: 22rpx; }

@@ -1,0 +1,45 @@
+.identity .row { padding: 12rpx 0; border-bottom: 1rpx solid #f1eee8; }
+.identity .row:last-child { border-bottom: 0; }
+.class-value { max-width: 65%; text-align: right; }
+.summary-grid { display: flex; flex-wrap: wrap; gap: 12rpx; margin-bottom: 30rpx; }
+.summary { box-sizing: border-box; width: calc(50% - 6rpx); padding: 20rpx; display: flex; flex-direction: column; gap: 6rpx; border-radius: 16rpx; background: #fff; border: 2rpx solid #ebe7df; }
+.number { color: #a63830; font-size: 38rpx; font-weight: 750; }
+.section-title { font-size: 30rpx; font-weight: 700; margin: 28rpx 0 14rpx; }
+.item-title { font-size: 27rpx; font-weight: 650; }
+.package .row { margin-bottom: 12rpx; }
+.balance { color: #a63830; font-size: 30rpx; font-weight: 700; }
+.package .muted { margin-top: 8rpx; }
+.package-actions { flex-wrap: wrap; gap: 10rpx; margin-top: 16rpx; }
+.package-actions button { margin: 0; font-size: 23rpx; }
+.package-entry-form { margin-top: 16rpx; padding: 18rpx; border-radius: 14rpx; background: #faf8f4; }
+.entry-fields { gap: 10rpx; margin-top: 12rpx; }
+.entry-fields .input { flex: 1; min-width: 0; margin: 0; }
+.entry-fields .filter-chip { white-space: nowrap; }
+.compact-card { padding: 20rpx 24rpx; }
+.compact-card .row { margin-bottom: 8rpx; }
+.correction-button { margin: 14rpx 0 0; font-size: 23rpx; }
+.correction-form { padding: 16rpx; margin-top: 14rpx; border-radius: 14rpx; background: #faf8f4; }
+.correction-reason { box-sizing: border-box; width: 100%; min-height: 120rpx; padding: 16rpx; margin-top: 14rpx; border: 2rpx solid #e8e4dc; border-radius: 14rpx; background: #fff; line-height: 1.5; }
+.timeline-row { display: flex; gap: 16rpx; padding: 16rpx 6rpx; border-bottom: 1rpx solid #ebe7df; }
+.timeline-dot { flex: none; width: 16rpx; height: 16rpx; margin-top: 10rpx; background: #cf3d34; border-radius: 50%; }
+.timeline-content { flex: 1; min-width: 0; }
+.section-row { margin: 28rpx 4rpx 14rpx; }
+.section-row .section-title { margin: 0; }
+.add-course { margin: 0; padding: 8rpx 20rpx; line-height: 1.8; color: #a63830; font-size: 24rpx; background: #fff; border: 2rpx solid #ead8d4; border-radius: 14rpx; }
+.add-course::after { border: 0; }
+.course-form { padding: 22rpx; }
+.course-form .input { margin: 12rpx 0; }
+.credit-row { align-items: flex-start; }
+.credit-field { width: calc(50% - 8rpx); }
+.form-label { display: block; color: #6d6861; font-size: 24rpx; }
+.number-input { width: 100%; }
+.course-save { margin-top: 18rpx; }
+.followup-note { margin: -6rpx 0 14rpx; }
+.followup-card, .followup-form { padding: 22rpx; margin-bottom: 14rpx; }
+.followup-card .row { margin-bottom: 12rpx; }
+.followup-issue { margin: 6rpx 0 10rpx; line-height: 1.55; }
+.followup-result { padding: 12rpx; margin-top: 12rpx; border-radius: 12rpx; background: #f7f5f0; line-height: 1.5; }
+.followup-button { margin: 18rpx 0 0; width: 100%; }
+.followup-form .followup-textarea, .followup-card .followup-textarea { box-sizing: border-box; width: 100%; min-height: 150rpx; padding: 18rpx; margin: 18rpx 0 10rpx; border: 2rpx solid #e8e4dc; border-radius: 14rpx; background: #fff; line-height: 1.5; }
+.followup-actions { justify-content: flex-end; flex-wrap: wrap; gap: 10rpx; margin-top: 14rpx; }
+.followup-actions button { margin: 0; font-size: 24rpx; }

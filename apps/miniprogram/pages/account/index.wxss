@@ -1,0 +1,2 @@
+.logout { color: #b8322b; background: #fff; border: 2rpx solid #f0d2ce; border-radius: 16rpx; }
+.logout::after { border: 0; }

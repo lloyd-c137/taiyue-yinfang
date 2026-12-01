@@ -1,0 +1,34 @@
+.section-title { font-size: 32rpx; font-weight: 700; margin-bottom: 10rpx; }
+.auth-state { margin-top: 28vh; }
+.action { margin-top: 28rpx; }
+.home-links { display: flex; gap: 12rpx; margin-top: 16rpx; }
+.secondary { flex: 1; font-size: 24rpx; color: #5c5954; background: #fff; border: 2rpx solid #e4e0d8; border-radius: 16rpx; }
+.secondary::after { border: 0; }
+.summary-grid { display: flex; flex-wrap: wrap; gap: 12rpx; margin-top: 18rpx; }
+.summary { box-sizing: border-box; width: calc(50% - 6rpx); padding: 20rpx; display: flex; flex-direction: column; gap: 4rpx; background: #faf8f4; border-radius: 16rpx; }
+.summary-number { font-size: 36rpx; font-weight: 750; color: #3b3935; }
+.lesson-preview { margin-top: 18rpx; }
+.lesson-row { display: flex; align-items: center; gap: 12rpx; padding: 16rpx 0; border-top: 1rpx solid #f0ede7; }
+.lesson-time { width: 100rpx; color: #a43b32; font-weight: 650; }
+.lesson-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.empty-today { padding: 24rpx 0; }
+.teacher-loading { padding: 18rpx 0; }
+.next-lesson { margin-top: 20rpx; padding: 22rpx; border-radius: 18rpx; background: #faf4ec; }
+.next-lesson-title { font-size: 32rpx; font-weight: 700; margin-top: 4rpx; }
+.next-time { color: #a43b32; font-size: 34rpx; font-weight: 750; }
+.attendance-reminder { margin-top: 16rpx; padding: 16rpx 18rpx; color: #8a4c12; background: #fff4dc; border-radius: 12rpx; }
+.teacher-lesson-list { margin-top: 22rpx; }
+.list-heading { margin-bottom: 8rpx; }
+.teacher-lesson-row { display: flex; align-items: center; gap: 12rpx; padding: 16rpx 0; border-top: 1rpx solid #f0ede7; }
+.lesson-status { flex-shrink: 0; color: #77736d; font-size: 23rpx; }
+.teacher-delivery { margin-top: 24rpx; padding-top: 20rpx; border-top: 1rpx solid #f0ede7; }
+.delivery-preview-row { display: flex; gap: 12rpx; align-items: center; padding: 12rpx 0; border-top: 1rpx solid #f0ede7; }
+.delivery-student { font-weight: 650; }
+.delivery-link { margin-top: 14rpx; }
+.followup-preview { margin-top: 24rpx; padding-top: 20rpx; border-top: 1rpx solid #f0ede7; }
+.followup-row { display: flex; align-items: center; gap: 16rpx; padding: 16rpx 0; border-top: 1rpx solid #f0ede7; }
+.followup-copy { min-width: 0; flex: 1; }
+.followup-student { font-weight: 650; margin-bottom: 4rpx; }
+.followup-row .small-action { flex-shrink: 0; }
+.admin-links { margin: 22rpx 0 12rpx; }
+.admin-links button { margin: 0; }

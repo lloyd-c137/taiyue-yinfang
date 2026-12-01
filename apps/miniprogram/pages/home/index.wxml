@@ -1,0 +1,76 @@
+<view class="page" wx:if="{{!ready && (authChecking || authError)}}">
+  <view class="card auth-state">
+    <view wx:if="{{authChecking}}" class="section-title">正在核验登录状态…</view>
+    <view wx:if="{{authError}}" class="error">{{authError}}</view>
+    <button wx:if="{{authError}}" class="primary action" loading="{{authChecking}}" disabled="{{authChecking}}" bindtap="retrySessionCheck">重新核验</button>
+  </view>
+</view>
+<view class="page" wx:if="{{ready}}">
+  <view class="muted">太悦印坊 · 工作台</view>
+  <view class="title">{{user.displayName}}，你好</view>
+  <view class="card" wx:if="{{user.role === 'TEACHER'}}">
+    <view class="row"><view><view class="section-title">今天的课堂</view><view class="muted">查看名单、登记到课并结束课堂</view></view><text class="pill">老师</text></view>
+    <view wx:if="{{teacherLoading}}" class="muted teacher-loading">正在读取今天的安排…</view>
+    <view wx:if="{{teacherError}}" class="error">{{teacherError}}</view>
+    <view wx:if="{{nextTeacherLesson}}" class="next-lesson" data-id="{{nextTeacherLesson.id}}" bindtap="openTeacherSession">
+      <view class="row"><view><view class="muted">{{nextTeacherLesson.statusLabel}}</view><view class="next-lesson-title">{{nextTeacherLesson.className || '个人课'}}</view></view><text class="next-time">{{nextTeacherLesson.timeLabel}}</text></view>
+      <view class="muted">{{nextTeacherLesson.roster.length}} 位学生 · {{nextTeacherLesson.recordLabel}}</view>
+      <button class="primary action" catchtap="openTeacherSession" data-id="{{nextTeacherLesson.id}}">{{nextTeacherLesson.status === 'COMPLETED' ? '查看课堂记录' : '进入这节课堂'}}</button>
+    </view>
+    <view wx:elif="{{!teacherLoading && !teacherError}}" class="muted empty-today">今天没有安排课堂。</view>
+    <view wx:if="{{teacherUnconfirmedCount}}" class="attendance-reminder">今天有 {{teacherUnconfirmedCount}} 位学生的到课状态待确认</view>
+    <view wx:if="{{teacherLessons.length}}" class="teacher-lesson-list">
+      <view class="muted list-heading">今天全部课堂</view>
+      <view wx:for="{{teacherLessons}}" wx:key="id" wx:if="{{item.id !== nextTeacherLessonId}}" class="teacher-lesson-row" data-id="{{item.id}}" bindtap="openTeacherSession">
+        <text class="lesson-time">{{item.timeLabel}}</text><text class="lesson-name">{{item.className || '个人课'}}</text><text class="lesson-status">{{item.statusLabel}}</text>
+      </view>
+    </view>
+    <view class="teacher-delivery">
+      <view class="row"><view><view class="section-title">待交付作品</view><view class="muted">已完成制作，等待当面交给学生</view></view><button class="small-action" bindtap="goDelivery">查看</button></view>
+      <view wx:if="{{deliveryLoadError}}" class="error">{{deliveryLoadError}}</view>
+      <view wx:elif="{{!teacherPendingDeliveries.length && !teacherLoading}}" class="muted">目前没有待交付作品。</view>
+      <view wx:for="{{teacherPendingDeliveries}}" wx:key="id" class="delivery-preview-row" data-id="{{item.id}}" bindtap="openTeacherDelivery">
+        <text class="delivery-student">{{item.studentName}}</text><text class="muted">{{item.taskNo}} · {{item.handle.title}}</text>
+      </view>
+      <button wx:if="{{teacherPendingDeliveries.length}}" class="secondary delivery-link" bindtap="goDelivery">打开订单列表并确认交付</button>
+    </view>
+    <view class="home-links">
+      <button wx:if="{{user.modules.points}}" class="secondary" bindtap="goPoints">单独登分</button>
+      <button class="secondary" bindtap="goShop">为学生选品兑换</button>
+      <button class="secondary" bindtap="goDelivery">查看订单与交付</button>
+    </view>
+  </view>
+  <view class="card" wx:elif="{{user.role === 'ADMIN' || user.role === 'TECH'}}">
+    <view class="row"><view class="section-title">今日经营概览</view><text class="pill">{{user.role === 'TECH' ? '技术员' : '管理员'}}</text></view>
+    <view wx:if="{{loading}}" class="muted">正在读取门店数据…</view>
+    <view wx:if="{{error}}" class="error">{{error}}</view>
+    <view wx:if="{{today}}" class="summary-grid">
+      <view class="summary"><text class="summary-number">{{today.lessons.length}}</text><text class="muted">今日课程</text></view>
+      <view class="summary"><text class="summary-number">{{today.todo.pickup}}</text><text class="muted">待交付</text></view>
+      <view wx:if="{{user.role === 'ADMIN'}}" class="summary"><text class="summary-number">{{followupCount}}</text><text class="muted">待跟进</text></view>
+      <view wx:elif="{{user.role === 'TECH'}}" class="summary"><text class="summary-number">{{today.todo.problems}}</text><text class="muted">订单异常</text></view>
+      <view class="summary"><text class="summary-number">{{today.stats.granted}}</text><text class="muted">今日发分</text></view>
+    </view>
+    <view wx:if="{{today.lessons.length}}" class="lesson-preview">
+      <view class="lesson-row" wx:for="{{today.lessons}}" wx:key="id">
+        <text class="lesson-time">{{item.timeLabel}}</text><text class="lesson-name">{{item.name}}</text><text class="muted">{{item.present}}/{{item.roster}} 到课</text>
+      </view>
+    </view>
+    <view wx:elif="{{today}}" class="muted empty-today">今天没有排课。</view>
+    <view wx:if="{{user.role === 'ADMIN'}}" class="followup-preview">
+      <view class="row"><view class="section-title">待跟进</view><text class="muted">{{followupCount}} 位学生</text></view>
+      <view wx:if="{{followupError}}" class="error">{{followupError}}</view>
+      <view wx:elif="{{!followups.length}}" class="muted">目前没有未完成的跟进记录。</view>
+      <view wx:for="{{followups}}" wx:key="id" class="followup-row">
+        <view class="followup-copy"><view class="followup-student">{{item.student}}</view><view class="muted">{{item.issue}}</view><view class="muted">下次跟进：{{item.nextFollowupLabel}}</view></view>
+        <button class="small-action" data-id="{{item.studentId}}" bindtap="openFollowupStudent">查看</button>
+      </view>
+    </view>
+    <view class="home-links admin-links">
+      <button class="primary" bindtap="goManagement">账号与班级</button>
+      <button class="secondary" bindtap="goSchedule">排课</button>
+    </view>
+    <button wx:if="{{user.role === 'TECH'}}" class="secondary device-link" bindtap="goDevices">设备状态与网关</button>
+    <button class="secondary" bindtap="goDelivery">订单与成品交付</button>
+  </view>
+</view>

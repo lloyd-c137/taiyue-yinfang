@@ -12,7 +12,9 @@
     "db:seed:local": "pnpm --filter @taiyue/api exec wrangler d1 execute DB --local --file=../../db/seed-staging.sql",
     "typecheck": "pnpm -r typecheck",
     "i18n:check": "node scripts/check-i18n.mjs",
-    "test": "pnpm -r test",
+    "miniprogram:check": "node apps/miniprogram/scripts/check.mjs",
+    "miniprogram:test": "node --test apps/miniprogram/tests/*.test.js",
+    "test": "pnpm -r test && pnpm miniprogram:test && pnpm miniprogram:check",
     "test:v1-upgrade": "python3 scripts/test-v1-upgrade.py",
     "deploy:staging": "bash scripts/deploy-staging.sh",
     "deploy:production": "bash scripts/deploy-production.sh"

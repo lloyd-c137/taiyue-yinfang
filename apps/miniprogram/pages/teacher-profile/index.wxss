@@ -1,0 +1,7 @@
+.identity .row { padding: 12rpx 0; border-bottom: 1rpx solid #f1eee8; }
+.identity .row:last-child { border-bottom: 0; }
+.section-title { font-size: 30rpx; font-weight: 700; margin: 28rpx 0 14rpx; }
+.compact-card { padding: 20rpx 24rpx; }
+.compact-card .row { margin-bottom: 8rpx; }
+.item-title { font-size: 27rpx; font-weight: 650; }
+.points { color: #a63830; font-weight: 700; font-size: 28rpx; }

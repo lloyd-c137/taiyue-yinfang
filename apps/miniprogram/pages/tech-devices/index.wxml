@@ -1,0 +1,36 @@
+<view class="page">
+  <view class="muted">TECH · 只读设备巡检</view>
+  <view class="row title-row"><view class="title">设备与网关</view><button class="refresh" loading="{{loading}}" bindtap="load">刷新</button></view>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <view class="card gateway-card">
+    <view class="row"><text class="section-title">网关连接</text><text class="pill {{gatewayOnline ? 'online' : 'offline'}}">{{gatewayOnline ? '在线' : '离线'}}</text></view>
+    <view wx:if="{{!gateways.length}}" class="muted">当前门店没有已登记网关。</view>
+    <view wx:for="{{gateways}}" wx:key="id" class="gateway-row">
+      <view class="row"><text>{{item.name}}</text><text class="muted">{{item.online ? '在线' : item.revokedAt ? '已撤销' : '离线'}}</text></view>
+      <view class="muted">版本 {{item.version || '未知'}} · 最近连接 {{item.seenLabel}}</view>
+    </view>
+  </view>
+  <view class="muted refresh-note">{{loading ? '正在刷新…' : refreshLabel || '尚未读取'}}</view>
+  <view wx:if="{{!loading && !printers.length}}" class="card muted empty">当前没有已登记打印机。</view>
+  <view wx:for="{{printers}}" wx:key="id" class="card printer">
+    <view class="row"><view class="printer-name">{{item.name}}</view><text class="pill {{item.status === 'IDLE' ? 'online' : item.status === 'ERROR' || item.status === 'OFFLINE' ? 'offline' : ''}}">{{item.statusLabel}}</text></view>
+    <view class="muted">{{item.model || '型号未记录'}} · {{item.driverLabel}}</view>
+    <view class="muted">序列号：{{item.serial || '未记录'}} · 局域网地址：{{item.lanIp || '未记录'}}</view>
+    <view class="muted">网关：{{item.gatewayLabel}} · {{item.gatewayStateLabel}}</view>
+    <view class="row telemetry-state"><text class="muted">遥测更新：{{item.telemetryLabel}}</text><text class="pill {{item.telemetryStateLabel === '遥测新鲜' ? 'online' : 'offline'}}">{{item.telemetryStateLabel}}</text></view>
+    <view class="telemetry">
+      <view><text class="telemetry-value">{{item.progressLabel}}</text><text class="muted">进度</text></view>
+      <view><text class="telemetry-value">{{item.nozzleLabel}}</text><text class="muted">喷头</text></view>
+      <view><text class="telemetry-value">{{item.bedLabel}}</text><text class="muted">热床</text></view>
+      <view><text class="telemetry-value">{{item.remainingLabel}}</text><text class="muted">预计剩余</text></view>
+    </view>
+    <view class="muted device-state" wx:if="{{item.telemetry.gcodeState || item.telemetry.firmware}}">设备状态 {{item.telemetry.gcodeState || '未报告'}}<text wx:if="{{item.telemetry.firmware}}"> · 固件 {{item.telemetry.firmware}}</text></view>
+    <view wx:if="{{item.job}}" class="job">当前任务：{{item.job.label}} · {{item.job.progress}}%</view>
+    <view wx:if="{{item.amsRows.length}}" class="ams-section"><view class="section-title">耗材信息</view><view wx:for="{{item.amsRows}}" wx:key="slot" class="ams-row"><text>料槽 {{item.slotLabel}} · {{item.materialLabel}}</text><text class="muted">{{item.remainingLabel}}</text></view></view>
+    <view wx:for="{{item.seriousAlerts}}" wx:key="code" class="warning"><text class="warning-level">{{item.severityLabel}}</text> · {{item.label}}</view>
+    <view wx:if="{{item.maintenance}}" class="warning">设备处于维护状态：{{item.maintenanceNote || '未填写原因'}}</view>
+    <view wx:if="{{item.needsBedClear}}" class="warning">打印平台需要清理。请在正式技术控制台按现场流程确认。</view>
+    <view wx:if="{{!item.hasAccessCode}}" class="muted">尚未配置设备访问码。</view>
+  </view>
+  <view class="safety-note">此页面只展示状态，不发送设备命令。暂停、继续、停止和清台请在通过安全预检的技术控制台中操作。</view>
+</view>

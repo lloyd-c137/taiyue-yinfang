@@ -29,6 +29,7 @@ admin.get('/today', async (c) => {
   const dayStart = new Date(`${storeDate(tz).iso}T00:00:00${tz === 'Asia/Shanghai' || tz === 'Asia/Singapore' ? '+08:00' : 'Z'}`).toISOString();
   const printMode = (await getSettings(db)).printMode;
   const body: any = {
+    timezone: tz,
     printMode,
     todo: {
       ready: printMode === 'MANUAL' ? 0 : await n("SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status='READY'", a.storeId),
@@ -229,6 +230,7 @@ function presentPrinter(p: PrinterRow) {
 }
 admin.get('/printers', async (c) => {
   const a = c.get('actor');
+  const settings = await getSettings(c.env.DB);
   const ps = await all<PrinterRow & { task_label?: string }>(c.env.DB, 'SELECT * FROM printers WHERE store_id=? ORDER BY name', a.storeId);
   const out = [];
   for (const p of ps) {
@@ -237,7 +239,12 @@ admin.get('/printers', async (c) => {
     const last = p.needs_bed_clear ? await one<TaskRow>(c.env.DB, 'SELECT * FROM print_tasks WHERE printer_id=? AND store_id=? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1', p.id, a.storeId) : null;
     out.push({ ...presentPrinter(p), job, lastJobLabel: last ? itemLabel(last) : null });
   }
-  return c.json({ items: out, gatewayOnline: await gatewayOnline(c.env.DB, a.storeId), gateways: await all(c.env.DB, 'SELECT id, name, version, last_seen_at AS lastSeenAt, revoked_at AS revokedAt FROM gateways WHERE store_id=?', a.storeId), colors: COLORS });
+  const gatewayRows = await all<{ id: string; name: string; version: string | null; lastSeenAt: string | null; revokedAt: string | null }>(c.env.DB,
+    'SELECT id, name, version, last_seen_at AS lastSeenAt, revoked_at AS revokedAt FROM gateways WHERE store_id=?', a.storeId);
+  const gateways = gatewayRows.map((gateway) => ({ ...gateway,
+    online: !gateway.revokedAt && !!gateway.lastSeenAt && Date.now() - Date.parse(gateway.lastSeenAt) < 30_000 }));
+  return c.json({ items: out, gatewayOnline: gateways.some((gateway) => gateway.online), telemetryFreshSeconds: settings.telemetryFreshSeconds, timezone: await storeTz(c.env.DB, a.storeId),
+    gateways, colors: COLORS });
 });
 
 admin.post('/printers', async (c) => {

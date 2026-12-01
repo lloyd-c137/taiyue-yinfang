@@ -1,0 +1,8 @@
+<view class="page">
+  <view class="muted">我的账号</view>
+  <view class="title">{{user.displayName || '太悦印坊用户'}}</view>
+  <view class="card">
+    <view class="row"><text>角色</text><text class="pill">{{user.role}}</text></view>
+  </view>
+  <button class="logout" bindtap="logout">退出登录</button>
+</view>

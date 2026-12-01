@@ -1,0 +1,19 @@
+<view class="page login-page">
+  <view class="brand">太悦印坊</view>
+  <view class="subtitle">老师与管理员工作台</view>
+  <view wx:if="{{sessionCheckState}}" class="card form">
+    <view class="label">登录信息已提交</view>
+    <view class="error">{{sessionCheckError}}</view>
+    <button wx:if="{{sessionCheckState === 'unavailable'}}" class="primary submit" loading="{{loading}}" disabled="{{loading}}" bindtap="retrySessionCheck">重新核验登录</button>
+    <view class="muted hint">核验成功后会继续进入工作台，不会重复创建会话。</view>
+  </view>
+  <view wx:else class="card form">
+    <view class="label">账号</view>
+    <input class="input" placeholder="请输入账号" value="{{login}}" bindinput="onLoginInput" autocomplete="username" />
+    <view class="label">密码</view>
+    <input class="input" placeholder="请输入密码" password value="{{password}}" bindinput="onPasswordInput" autocomplete="current-password" />
+    <view wx:if="{{error}}" class="error">{{error}}</view>
+    <button class="primary submit" loading="{{loading}}" disabled="{{loading}}" bindtap="submit">登录</button>
+    <view class="muted hint">使用太悦印坊现有工作账号登录</view>
+  </view>
+</view>

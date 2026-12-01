@@ -128,6 +128,17 @@ setup, _ = ok('POST', '/auth/setup', {
 })
 admin_data, admin = ok('POST', '/auth/login', {'login': 'v2-admin', 'password': 'Local-Only-Admin-2026'})
 check(bool(setup.get('id') and admin_data['role'] == 'ADMIN' and admin), 'isolated D1 admin setup and password login')
+admin_today, _ = ok('GET', '/admin/today', token=admin)
+check(admin_today.get('timezone') == 'Asia/Shanghai', 'admin today response includes the store timezone for mobile lesson labels')
+mini_status, mini_session, _, _ = call('POST', '/auth/miniprogram/login', {
+    'login': 'v2-admin', 'password': 'Local-Only-Admin-2026',
+}, extra={'x-taiyue-client': 'miniprogram'})
+mini_me_status, mini_me, _, _ = call('GET', '/auth/me', extra={
+    'x-taiyue-client': 'miniprogram', 'authorization': f"Bearer {mini_session.get('accessToken', '') if mini_session else ''}"
+})
+check(mini_status == 200 and mini_session.get('role') == 'ADMIN' and bool(mini_session.get('accessToken')) and
+      mini_me_status == 200 and mini_me.get('user', {}).get('role') == 'ADMIN',
+      'native mini-program login issues a Bearer session accepted by the shared auth endpoint')
 
 secondary_store = f'store-{suffix}'
 secondary_admin_id = f'admin-{suffix}'
@@ -229,8 +240,9 @@ main_timeline_status, main_timeline, _, _ = call('GET', f"/admin/profiles/studen
 check(foreign_points_status == 200 and secondary_wallet_status == 200 and secondary_wallet.get('balance') == 7 and
       main_wallet_status in (403, 404) and main_points_status == 200 and not main_points.get('items') and
       main_course_status in (400, 403, 404) and main_timeline_status == 404 and
-      all(name not in json.dumps(value, ensure_ascii=False) for name, value in
-          [('钱包', main_wallet), ('积分', main_points), ('课包', main_course), ('时间线', main_timeline)]),
+      all(value not in json.dumps(response, ensure_ascii=False)
+          for value in (secondary_student['id'], secondary_student['login'], '隔离门店学生')
+          for response in (main_wallet, main_points, main_course, main_timeline)),
       f"secondary-store points, wallet, course package, and student timeline stay private from main-store admin "
       f"(grant={foreign_points_status}, own-balance={secondary_wallet.get('balance')}, "
       f"foreign-wallet/ledger/course/timeline={main_wallet_status}/{main_points_status}/{main_course_status}/{main_timeline_status})")
@@ -295,6 +307,11 @@ teacher, _ = ok('POST', '/admin/accounts', {
 student, _ = ok('POST', '/admin/accounts', {
     'login': f'student-{suffix}', 'displayName': '集成学生', 'role': 'STUDENT', 'classIds': [klass['id']],
 }, admin)
+mini_student_status, mini_student_error, _, _ = call('POST', '/auth/miniprogram/login', {
+    'login': student['login'], 'password': 'Local-Only-Student-2026',
+}, extra={'x-taiyue-client': 'miniprogram'})
+check(mini_student_status == 403 and mini_student_error.get('code') == 'STUDENT_NO_LOGIN',
+      'native mini-program login rejects student accounts')
 ok('PATCH', f"/admin/accounts/{teacher['id']}", {'classIds': [klass['id']]}, admin)
 invalid_patch_status, invalid_patch_result, _, _ = call('PATCH', f"/admin/accounts/{teacher['id']}", {
     'classIds': [secondary_class['id']],
@@ -346,6 +363,39 @@ check(generated['created'] == 2 and generated_retry['created'] == 0 and generate
       stopped_generation_status == 400 and stopped_generation['code'] == 'SCHEDULE_RULE_NOT_FOUND' and
       '"result": "PASS"' in schedule_rows,
       'recurring schedule generation is idempotent and stopping cancels only its future snapshot lessons with an audit trail')
+
+revision_start = now.date() + timedelta(days=1)
+revision_rule, _ = ok('POST', '/admin/schedule-rules', {
+    'classId': klass['id'], 'weekday': (revision_start.weekday() + 1) % 7,
+    'startsLocal': '10:00', 'durationMinutes': 60, 'validFrom': revision_start.isoformat(),
+}, admin)
+revision_generated, _ = ok('POST', f"/admin/schedule-rules/{revision_rule['id']}/generate", {
+    'from': revision_start.isoformat(), 'through': (revision_start + timedelta(days=7)).isoformat(),
+}, admin)
+replacement_start = revision_start + timedelta(days=1)
+revision_body = {
+    'weekday': (revision_start.weekday() + 2) % 7, 'startsLocal': '11:00', 'durationMinutes': 90,
+    'validFrom': replacement_start.isoformat(), 'validUntil': None, 'note': None,
+}
+revision_key = {'idempotency-key': f'schedule-replace-{suffix}'}
+replacement_rule, _ = ok('POST', f"/admin/schedule-rules/{revision_rule['id']}/replace", revision_body, admin, extra=revision_key)
+replacement_retry_status, replacement_retry, _, replacement_headers = call('POST', f"/admin/schedule-rules/{revision_rule['id']}/replace", revision_body, admin, revision_key)
+replacement_generated, _ = ok('POST', f"/admin/schedule-rules/{replacement_rule['id']}/generate", {
+    'from': replacement_start.isoformat(), 'through': (replacement_start + timedelta(days=7)).isoformat(),
+}, admin)
+revision_state = d1(
+    "SELECT CASE WHEN old.status='ENDED' AND old.valid_until='{}' AND new.status='ACTIVE' AND "
+    "(SELECT COUNT(*) FROM lesson_sessions s WHERE s.schedule_rule_id=old.id AND date(s.starts_at)<'{}' AND s.status='SCHEDULED')=1 AND "
+    "(SELECT COUNT(*) FROM lesson_sessions s JOIN lesson_roster r ON r.lesson_session_id=s.id WHERE s.schedule_rule_id=old.id AND date(s.starts_at)>='{}' AND s.status='CANCELLED' AND r.attendance_status='CANCELLED')=1 AND "
+    "(SELECT COUNT(*) FROM attendance_changes ac WHERE ac.lesson_session_id IN (SELECT id FROM lesson_sessions WHERE schedule_rule_id=old.id) AND ac.reason='固定课表已调整，未来课程按新规则重新生成' AND ac.to_status='CANCELLED')=1 AND "
+    "EXISTS (SELECT 1 FROM audit_logs a WHERE a.entity_id=old.id AND a.action='schedule_rule.replaced') "
+    "THEN 'PASS' ELSE 'FAIL' END AS result FROM schedule_rules old JOIN schedule_rules new ON new.id='{}' WHERE old.id='{}';"
+    .format(revision_start.isoformat(), replacement_start.isoformat(), replacement_start.isoformat(), replacement_rule['id'], revision_rule['id'])
+)
+check(revision_generated['created'] == 2 and replacement_rule['id'] != revision_rule['id'] and
+      replacement_retry_status == 200 and replacement_retry['id'] == replacement_rule['id'] and replacement_headers.get('x-idempotent-replay') == '1' and
+      replacement_generated['created'] == 2 and '"result": "PASS"' in revision_state,
+      'fixed schedule revision is idempotent, keeps earlier scheduled lessons, cancels only superseded lessons, and preserves audited rule history')
 
 race_start = now.date() + timedelta(days=8)
 race_rule, _ = ok('POST', '/admin/schedule-rules', {
@@ -516,7 +566,7 @@ session, _ = ok('POST', '/admin/sessions', {
     'endsAt': (now - timedelta(hours=1)).isoformat(), 'source': 'EXTRA',
 }, admin)
 teacher_data, teacher_token = ok('POST', '/auth/login', {'login': teacher['login'], 'password': teacher['tempPassword']})
-check(teacher_data['mustChangePassword'] is True, 'teacher first login requires a password change')
+check(teacher_data['mustChangePassword'] is False, 'teacher first login does not force a password change')
 teacher_cancel_status, _, _, _ = call('POST', f"/admin/sessions/{one_off['id']}/cancel", {}, teacher_token)
 check(teacher_cancel_status == 403, 'teacher cannot cancel administrator-managed one-off lessons')
 ok('POST', '/auth/password', {
@@ -733,11 +783,26 @@ check(redemption_failure_status >= 500 and redemption_rollback_after == redempti
 order_status, order, _, _ = call('POST', '/tasks', task_body, teacher_token, order_key)
 order_retry_status, order_retry, _, order_retry_headers = call('POST', '/tasks', task_body, teacher_token, order_key)
 changed_order_status, changed_order, _, _ = call('POST', '/tasks', {**task_body, 'quantity': 2}, teacher_token, order_key)
+teacher_orders, _ = ok('GET', '/tasks?status=QUEUED', token=teacher_token)
+check(teacher_orders.get('timezone') == 'Asia/Shanghai', 'teacher order list includes the store timezone for mobile timestamps')
 reserved_wallet, _ = ok('GET', f"/wallet?studentId={student['id']}", token=teacher_token)
 check(order_status == 200 and order['status'] == 'QUEUED' and order_retry_status == 200 and order_retry['id'] == order['id'] and
       order_retry_headers.get('x-idempotent-replay') == '1' and changed_order_status == 409 and changed_order['code'] == 'IDEMPOTENCY_CONFLICT' and
       reserved_wallet['available'] == 80 and reserved_wallet['held'] == 0,
       'wish redemption captures real points on order once and rejects changed-payload replay')
+issue_key = f'mini-issue-{suffix}'
+issue_body = {'type': 'BROKEN', 'description': '隔离集成测试反馈'}
+issue_status, issue, _, _ = call('POST', f"/tasks/{order['id']}/issues", issue_body, teacher_token,
+                                {'idempotency-key': issue_key})
+issue_retry_status, issue_retry, _, issue_retry_headers = call(
+    'POST', f"/tasks/{order['id']}/issues", issue_body, teacher_token, {'idempotency-key': issue_key})
+issue_detail, _ = ok('GET', f"/tasks/{order['id']}", token=teacher_token)
+check(issue_detail.get('timezone') == 'Asia/Shanghai', 'teacher order detail includes the store timezone for progress timestamps')
+issue_count = d1_rows(f"SELECT COUNT(*) AS n FROM issues WHERE task_id='{order['id']}' AND reporter_id='{teacher['id']}';")[0]['n']
+check(issue_status == 200 and issue_retry_status == 200 and issue_retry.get('id') == issue.get('id') and
+      issue_retry_headers.get('x-idempotent-replay') == '1' and issue_count == 1 and
+      len(issue_detail.get('issues', [])) == 1,
+      'delivery issue retry replays the original response without duplicate issue records')
 cancel_rollback_sql = (
     f"SELECT (SELECT status FROM print_tasks WHERE id='{order['id']}' AND store_id='main') AS status, "
     f"COALESCE((SELECT balance FROM wallets WHERE user_id='{student['id']}'),0) AS balance, "
@@ -785,6 +850,19 @@ attendance, _ = ok('POST', f"/teacher/sessions/{session['id']}/attendance", {
     'records': [{'studentId': student['id'], 'status': 'PRESENT'}],
 }, teacher_token)
 check(attendance['changed'] == 1, 'teacher records actual attendance from the roster')
+attendance_record_counts_sql = (
+    f"SELECT "
+    f"(SELECT COUNT(*) FROM attendance_changes WHERE lesson_session_id='{session['id']}' AND store_id='main' AND student_id='{student['id']}') AS changes, "
+    f"(SELECT COUNT(*) FROM audit_logs WHERE entity_id='{session['id']}' AND action='lesson.attendance_recorded') AS audits, "
+    f"(SELECT COUNT(*) FROM domain_events WHERE entity_id='{session['id']}' AND type='attendance.recorded' AND store_id='main') AS events;"
+)
+attendance_record_counts_before_retry = d1_rows(attendance_record_counts_sql)
+attendance_retry, _ = ok('POST', f"/teacher/sessions/{session['id']}/attendance", {
+    'records': [{'studentId': student['id'], 'status': 'PRESENT'}],
+}, teacher_token)
+attendance_record_counts_after_retry = d1_rows(attendance_record_counts_sql)
+check(attendance_retry['changed'] == 0 and attendance_record_counts_after_retry == attendance_record_counts_before_retry,
+      'replayed attendance status is a no-op without duplicate history, audit, or event')
 attendance_evidence, _ = ok('POST', '/onboarding/steps/teacher-attendance', {'action': 'verify'}, teacher_token)
 check(attendance_evidence['verified'] is True, 'teacher attendance guide verifies after an actual attendance change')
 
@@ -929,6 +1007,24 @@ future_status, future_error, _, _ = call('POST', f"/teacher/sessions/{future_ses
 }, teacher_token)
 check(future_status == 409 and future_error['code'] == 'FUTURE_LESSON',
       'teacher cannot mark a student absent before a future lesson starts')
+future_leave, _ = ok('POST', f"/teacher/sessions/{future_session['id']}/attendance", {
+    'records': [{'studentId': student['id'], 'status': 'EXCUSED', 'note': '家长提前报请假'}],
+}, teacher_token)
+future_unleave, _ = ok('POST', f"/teacher/sessions/{future_session['id']}/attendance", {
+    'records': [{'studentId': student['id'], 'status': 'UNCONFIRMED'}],
+}, teacher_token)
+future_leave_state = d1(
+    "SELECT CASE WHEN s.status='SCHEDULED' AND r.attendance_status='UNCONFIRMED' AND "
+    "(SELECT COUNT(*) FROM attendance_changes WHERE lesson_session_id=s.id AND student_id='{}' AND to_status IN ('EXCUSED','UNCONFIRMED'))=2 "
+    "THEN 'PASS' ELSE 'FAIL' END AS result FROM lesson_sessions s JOIN lesson_roster r ON r.lesson_session_id=s.id "
+    "WHERE s.id='{}' AND r.student_id='{}';".format(student['id'], future_session['id'], student['id']))
+check(future_leave['changed'] == 1 and future_unleave['changed'] == 1 and 'PASS' in future_leave_state,
+      'teacher can record and revoke a future student leave without starting the lesson or consuming credit')
+future_again_status, future_again_error, _, _ = call('POST', f"/teacher/sessions/{future_session['id']}/attendance", {
+    'records': [{'studentId': student['id'], 'status': 'ABSENT'}],
+}, teacher_token)
+check(future_again_status == 409 and future_again_error['code'] == 'FUTURE_LESSON',
+      'future leave permission does not allow premature attendance or absence')
 
 makeup_session, _ = ok('POST', '/admin/sessions', {
     'classId': klass['id'], 'startsAt': (now - timedelta(minutes=20)).isoformat(),
@@ -943,6 +1039,48 @@ makeup_profile, _ = ok('GET', f"/admin/courses/students/{student['id']}", token=
 makeup_balance = next(item['balance'] for item in makeup_profile['packages'] if item['id'] == package['id'])
 check(makeup_result['status'] == 'CONSUMED' and makeup_balance == 1,
       'makeup attendance consumes one valid credit and leaves the ordinary correction history intact')
+
+missed_session, _ = ok('POST', '/admin/sessions', {
+    'classId': klass['id'], 'startsAt': (now - timedelta(hours=3)).isoformat(),
+    'endsAt': (now - timedelta(hours=2)).isoformat(), 'source': 'EXTRA',
+}, admin)
+ok('POST', f"/teacher/sessions/{missed_session['id']}/attendance", {
+    'records': [{'studentId': student['id'], 'status': 'EXCUSED', 'note': '隔离测试请假'}],
+}, teacher_token)
+ok('POST', f"/teacher/sessions/{missed_session['id']}/close", None, teacher_token)
+ok('PUT', '/admin/settings', {'chargeMakeupLessonCredits': False}, admin)
+linked_makeup_body = {
+    'studentId': student['id'], 'startsAt': (now + timedelta(days=1)).isoformat(),
+    'endsAt': (now + timedelta(days=1, hours=1)).isoformat(), 'source': 'MAKEUP',
+    'makeupForSessionId': missed_session['id'],
+}
+linked_makeup, _ = ok('POST', '/admin/sessions', linked_makeup_body, admin,
+    extra={'idempotency-key': f'linked-makeup-{suffix}'})
+duplicate_makeup_status, duplicate_makeup, _, _ = call('POST', '/admin/sessions', linked_makeup_body, admin,
+    extra={'idempotency-key': f'linked-makeup-duplicate-{suffix}'})
+planned_profile, _ = ok('GET', f"/admin/profiles/students/{student['id']}", token=admin)
+planned_link = next(item for item in planned_profile['attendance'] if item['sessionId'] == missed_session['id'])
+check(duplicate_makeup_status == 409 and duplicate_makeup['code'] == 'MAKEUP_ALREADY_SCHEDULED' and
+      planned_link['makeupStatus'] == 'PLANNED' and planned_link['makeupStartsAt'] == linked_makeup_body['startsAt'],
+      'a completed excused lesson links to one planned makeup and rejects a duplicate schedule')
+ok('POST', f"/admin/sessions/{linked_makeup['id']}/cancel", {}, admin)
+cancelled_profile, _ = ok('GET', f"/admin/profiles/students/{student['id']}", token=admin)
+cancelled_link = next(item for item in cancelled_profile['attendance'] if item['sessionId'] == missed_session['id'])
+check(cancelled_link['makeupStatus'] == 'CANCELLED', 'cancelling a planned makeup updates its source lesson history')
+linked_makeup_body['startsAt'] = (now + timedelta(days=2)).isoformat()
+linked_makeup_body['endsAt'] = (now + timedelta(days=2, hours=1)).isoformat()
+completed_linked_makeup, _ = ok('POST', '/admin/sessions', linked_makeup_body, admin,
+    extra={'idempotency-key': f'linked-makeup-rebook-{suffix}'})
+d1("UPDATE lesson_sessions SET starts_at='{}',ends_at='{}' WHERE id='{}' AND store_id='main';".format(
+    (now - timedelta(minutes=30)).isoformat(), (now - timedelta(minutes=10)).isoformat(), completed_linked_makeup['id']))
+ok('POST', f"/teacher/sessions/{completed_linked_makeup['id']}/attendance", {
+    'records': [{'studentId': student['id'], 'status': 'MAKEUP'}],
+}, teacher_token)
+ok('POST', f"/teacher/sessions/{completed_linked_makeup['id']}/close", None, teacher_token)
+completed_profile, _ = ok('GET', f"/admin/profiles/students/{student['id']}", token=admin)
+completed_link = next(item for item in completed_profile['attendance'] if item['sessionId'] == missed_session['id'])
+check(completed_link['makeupStatus'] == 'COMPLETED', 'closing a linked makeup records completion on the source lesson profile')
+ok('PUT', '/admin/settings', {'chargeMakeupLessonCredits': True}, admin)
 
 insufficient_refund_status, insufficient_refund, _, _ = call('POST', f"/admin/courses/packages/{package['id']}/entries", {
     'kind': 'REFUND', 'creditsDelta': -2, 'amountCents': 6000, 'reason': '余额不足退款测试',
@@ -1235,7 +1373,7 @@ class_cap_audit_check = d1("SELECT CASE WHEN COUNT(*)=0 THEN 'PASS' ELSE 'FAIL' 
 check(class_cap_status == 413 and class_cap_body['code'] == 'EXPORT_TOO_LARGE' and 'PASS' in class_cap_audit_check,
       'class analytics export enforces its 50,000-row cap and does not audit a rejected export')
 
-gateway_setup, _ = ok('POST', '/admin/gateways', {'name': f'文件权限测试网关-{suffix}'}, admin)
+gateway_setup, _ = ok('POST', '/admin/gateways', {'name': f'文件权限测试网关-{suffix}'}, tech_session)
 gateway_headers = {'authorization': 'Bearer ' + gateway_setup['token']}
 other_store_command = secrets.token_hex(13).upper()
 d1("INSERT OR IGNORE INTO stores(id,name,timezone) VALUES('other','隔离测试门店','UTC');")
@@ -1252,7 +1390,10 @@ check(foreign_model_write == 403 and authorized_model_write == 200 and bool(auth
 
 file_printer, _ = ok('POST', '/admin/printers', {
     'name': f'ACL-{suffix}', 'serial': f'ACL{suffix}', 'lanIp': '10.0.0.99', 'gatewayId': gateway_setup['id'], 'driver': 'SIMULATED',
-}, admin)
+}, tech_session)
+tech_printers, _ = ok('GET', '/admin/printers', token=tech_session)
+check(tech_printers.get('timezone') == 'Asia/Shanghai',
+      'TECH printer status includes the store timezone for mobile telemetry labels')
 file_task_id = order['id']
 prepare_command = secrets.token_hex(13).upper()
 d1(f"UPDATE print_tasks SET status='PREPARING',printer_id=NULL,artifact_key=NULL WHERE id='{file_task_id}' AND store_id='main';")
@@ -1262,7 +1403,7 @@ cache_probe_write, _, _, _ = call('PUT', '/gateway/files/' + cache_probe_key, {'
 unsupported_task_write, _, _, _ = call('PUT', '/gateway/files/' + f"tasks/{file_task_id}/cache-probe.bin", {'synthetic': 'unsupported'}, extra=gateway_headers)
 d1(f"UPDATE print_tasks SET status='STARTING',printer_id='{file_printer['id']}',artifact_key='{cache_probe_key}' WHERE id='{file_task_id}' AND store_id='main';")
 gateway_file_status, _, _, gateway_file_headers = call('GET', '/gateway/files/' + cache_probe_key, extra=gateway_headers)
-other_gateway_setup, _ = ok('POST', '/admin/gateways', {'name': f'ACL-other-{suffix}'}, admin)
+other_gateway_setup, _ = ok('POST', '/admin/gateways', {'name': f'ACL-other-{suffix}'}, tech_session)
 wrong_gateway_status, _, _, _ = call('GET', '/gateway/files/' + cache_probe_key,
     extra={'authorization': 'Bearer ' + other_gateway_setup['token']})
 browser_file_status, _, _, browser_file_headers = call('GET', '/files/' + cache_probe_key, token=admin)

@@ -1,0 +1,55 @@
+<view class="page">
+  <view class="row heading"><view><view class="muted">课堂管理</view><view class="title">今天上课</view></view><button class="text-button" bindtap="loadSessions">刷新</button></view>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <view wx:if="{{message}}" class="success">{{message}}</view>
+  <view wx:if="{{pendingGrant}}" class="card">
+    <view class="section-title">有一笔积分发放结果未确认</view>
+    <view class="muted">{{pendingGrant.studentCount || pendingGrant.body.studentIds.length}} 位学生 · 每人 {{pendingGrant.body.amount}} 分 · {{pendingGrant.body.reason}}</view>
+    <view class="error" wx:if="{{grantError}}">{{grantError}}</view>
+    <button class="primary action" loading="{{granting}}" disabled="{{granting}}" bindtap="continuePendingClassGrant">{{granting ? '正在处理…' : pendingGrant.retryBlocked ? '核对积分流水' : '使用原请求安全重试'}}</button>
+  </view>
+  <view wx:if="{{loading}}" class="card muted">正在读取今天的课程…</view>
+  <view wx:elif="{{!sessions.length && !error}}" class="card empty">
+    <view class="section-title">今天没有安排课堂</view><view class="muted">排课由管理员维护；有课程后会显示在这里。</view>
+  </view>
+  <block wx:else>
+    <scroll-view wx:if="{{sessions.length > 1}}" scroll-x class="session-list">
+      <view class="session-row">
+        <view wx:for="{{sessions}}" wx:key="id" data-id="{{item.id}}" bindtap="onSessionChange" class="session-chip {{selectedId === item.id ? 'active' : ''}}">
+          {{item.startTimeLabel}} · {{item.className || '个人课'}}
+        </view>
+      </view>
+    </scroll-view>
+    <view wx:for="{{sessions}}" wx:key="id" wx:if="{{selectedId === item.id}}" class="card">
+      <view class="row session-title"><view class="section-title">{{item.className || '个人课'}}</view><text class="pill">{{item.status === 'COMPLETED' ? '已结束' : item.status === 'CANCELLED' ? '已取消' : item.status === 'IN_PROGRESS' ? '进行中' : '未开始'}}</text></view>
+      <view class="muted">{{item.startTimeLabel}} 开始 · {{item.roster.length}} 位学生</view>
+      <button wx:if="{{canRecord && unconfirmedCount}}" class="secondary batch-attendance" bindtap="markUnconfirmedPresent">将 {{unconfirmedCount}} 位未确认学生标为到课</button>
+      <view wx:for="{{roster}}" wx:for-item="student" wx:key="studentId" class="student">
+        <view class="student-name">{{student.studentName}}</view>
+        <view wx:if="{{canRecord}}" class="status-options">
+          <button wx:for="{{statusOptions}}" wx:for-item="option" wx:key="value" class="status {{student.status === option.value ? 'chosen' : ''}}" disabled="{{!canRecord || saving}}" data-student-id="{{student.studentId}}" data-status="{{option.value}}" bindtap="onStatusChange">{{option.label}}</button>
+        </view>
+        <view wx:elif="{{canMarkLeave && (student.status === 'UNCONFIRMED' || student.status === 'EXCUSED')}}" class="status-options">
+          <button class="status {{student.status === 'EXCUSED' ? 'chosen' : ''}}" disabled="{{saving}}" data-student-id="{{student.studentId}}" data-status="{{student.status === 'EXCUSED' ? 'UNCONFIRMED' : 'EXCUSED'}}" bindtap="onStatusChange">{{student.status === 'EXCUSED' ? '撤销请假' : '登记请假'}}</button>
+        </view>
+      </view>
+      <view wx:if="{{canMarkLeave}}" class="muted notice">课程开始前仅可提前登记或撤销请假；到课和缺课要等课堂开始后记录。</view>
+      <view wx:elif="{{!canRecord && item.status !== 'COMPLETED' && item.status !== 'CANCELLED'}}" class="muted notice">课程开始后才能登记到课。</view>
+      <button wx:if="{{canRecord || canMarkLeave}}" class="primary action" loading="{{saving}}" disabled="{{saving}}" bindtap="saveAttendance">{{canMarkLeave ? '保存请假记录' : '保存到课状态'}}</button>
+      <button wx:if="{{item.status !== 'COMPLETED' && item.status !== 'CANCELLED' && canRecord}}" class="finish" loading="{{saving}}" disabled="{{saving}}" bindtap="finishSession">结束课堂并记录课时</button>
+      <view wx:if="{{item.status === 'COMPLETED'}}" class="reward-section">
+        <view class="section-title">给到课学生加积分</view>
+        <view class="muted">只显示实际到课和补课的学生；积分额度由老师权限限制。</view>
+        <view wx:for="{{roster}}" wx:for-item="student" wx:key="studentId" wx:if="{{student.status === 'PRESENT' || student.status === 'MAKEUP'}}" class="reward-student" data-id="{{student.studentId}}" bindtap="toggleGrantStudent">
+          <text class="check {{student.selectedForGrant ? 'checked' : ''}}">{{student.selectedForGrant ? '✓' : ''}}</text><text>{{student.studentName}}</text>
+        </view>
+        <view class="muted quota" wx:if="{{quota}}">今日额度：{{quota.granted}} / {{quota.limit}}</view>
+        <view class="error" wx:if="{{grantError && !pendingGrant}}">{{grantError}}</view>
+        <view class="success" wx:if="{{grantMessage}}">{{grantMessage}}</view>
+        <input class="input compact-input" type="number" value="{{grantAmount}}" disabled="{{!!pendingGrant}}" bindinput="onGrantAmountInput" placeholder="每位学生奖励积分" />
+        <input class="input compact-input" value="{{grantReason}}" disabled="{{!!pendingGrant}}" bindinput="onGrantReasonInput" maxlength="60" placeholder="奖励原因" />
+        <button class="primary action" loading="{{granting}}" disabled="{{granting || !quota || !!pendingGrant}}" bindtap="grantPoints">{{granting ? '正在发放…' : '确认发放'}}</button>
+      </view>
+    </view>
+  </block>
+</view>

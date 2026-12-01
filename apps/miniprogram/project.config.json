@@ -1,0 +1,16 @@
+{
+  "description": "太悦印坊原生微信小程序",
+  "compileType": "miniprogram",
+  "appid": "touristappid",
+  "projectname": "taiyue-miniprogram",
+  "miniprogramRoot": "./",
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "compileHotReLoad": true
+  },
+  "condition": {}
+}

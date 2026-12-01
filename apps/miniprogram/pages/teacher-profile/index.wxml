@@ -1,0 +1,57 @@
+<view class="page">
+  <view class="muted">管理员专属 · 教师动态档案</view>
+  <view wx:if="{{loading}}" class="card muted">正在加载档案…</view>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <block wx:if="{{profile}}">
+    <view class="title">{{profile.teacher.name}}</view>
+    <view class="card identity">
+      <view class="row"><text>账号</text><text>{{profile.teacher.login}}</text></view>
+      <view class="row"><text>状态</text><text>{{profile.teacher.status === 'ACTIVE' ? '正常' : '已停用'}}</text></view>
+      <view class="row"><text>入职记录</text><text>{{profile.teacher.createdDate || '未记录'}}</text></view>
+      <view class="row"><text>最近登录</text><text>{{profile.teacher.lastLoginDate}}</text></view>
+      <view class="row"><text>当前班级</text><text>{{profile.classes.length}}</text></view>
+      <view class="row"><text>授课课堂</text><text>{{profile.teachingActions.length}}</text></view>
+    </view>
+
+    <view class="section-title">当前负责班级</view>
+    <view wx:if="{{!profile.classes.length}}" class="card muted">当前没有班级关系。</view>
+    <view wx:for="{{profile.classes}}" wx:key="id" class="card compact-card">
+      <view class="row"><text class="item-title">{{item.name}}</text><text class="pill">{{item.roleLabel}}</text></view>
+    </view>
+
+    <view class="section-title">历史班级关系</view>
+    <view wx:if="{{!profile.history.length}}" class="card muted">没有历史班级记录。</view>
+    <view wx:for="{{profile.history}}" wx:key="rowKey" class="card compact-card">
+      <view class="item-title">{{item.className}}</view>
+      <view class="muted">{{item.role === 'TEACHER' ? '负责老师' : '学生'}} · {{item.dateLabel}} 至 {{item.endLabel || '现在'}}</view>
+    </view>
+
+    <view class="section-title">授课记录</view>
+    <view wx:if="{{!profile.teachingActions.length}}" class="card muted">暂无授课操作记录。</view>
+    <view wx:for="{{profile.teachingActions}}" wx:key="sessionId" class="card compact-card">
+      <view class="row"><text class="item-title">{{item.className || '个人课程'}}</text><text class="pill">{{item.studentsChanged}} 位学生</text></view>
+      <view class="muted">{{item.dateLabel}}</view>
+    </view>
+
+    <view class="section-title">到课修改记录</view>
+    <view wx:if="{{!profile.attendanceActions.length}}" class="card muted">暂无到课修改记录。</view>
+    <view wx:for="{{profile.attendanceActions}}" wx:key="id" class="card compact-card">
+      <view class="row"><text class="item-title">{{item.className || '课堂记录'}}</text><text class="pill">{{item.toStatus}}</text></view>
+      <view class="muted">{{item.lessonDate}} · {{item.reason || '到课状态修改'}}</view>
+    </view>
+
+    <view class="section-title">积分发放与纠正</view>
+    <view wx:if="{{!profile.points.length}}" class="card muted">暂无积分操作记录。</view>
+    <view wx:for="{{profile.points}}" wx:key="id" class="card compact-card">
+      <view class="row"><text class="item-title">{{item.kindLabel}}</text><text class="points">{{item.amount > 0 ? '+' : ''}}{{item.amount}}</text></view>
+      <view class="muted">{{item.dateLabel}} · {{item.reason || '未填写原因'}}</view>
+    </view>
+
+    <view class="section-title">协助兑换与成品交付</view>
+    <view wx:if="{{!profile.helpedOrders.length}}" class="card muted">暂无相关记录。</view>
+    <view wx:for="{{profile.helpedOrders}}" wx:key="id" class="card compact-card">
+      <view class="row"><text class="item-title">{{item.item}}</text><text class="pill">{{item.statusLabel}}</text></view>
+      <view class="muted">{{item.role}} · {{item.taskNo}} · {{item.dateLabel}}<text wx:if="{{item.pickedUpDate}}"> · {{item.pickedUpDate}} 已交付</text></view>
+    </view>
+  </block>
+</view>

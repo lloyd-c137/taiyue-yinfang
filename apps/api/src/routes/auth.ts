@@ -1,9 +1,8 @@
 import { Hono } from 'hono';
-import { getCookie } from 'hono/cookie';
 import { LoginReq, ChangePasswordReq } from '@taiyue/shared';
-import { Env, Actor, ApiError, one, all, stmt, now, id, bad, auditStmt, unprocessable, getSettings } from '../lib/core';
+import { Env, Actor, AppCtx, ApiError, one, all, stmt, now, id, bad, auditStmt, unprocessable, getSettings } from '../lib/core';
 import { hashPassword, verifyPassword, PBKDF2_ITER, timingSafeEqual } from '../lib/crypto';
-import { createSession, endSession, requireAuth, revokeUserSessions, closeRealtimeSessions, loadSession, COOKIE } from '../lib/auth';
+import { createSession, createBearerSession, endSession, requireAuth, revokeUserSessions, closeRealtimeSessions, loadSession, getRequestToken } from '../lib/auth';
 import { pinyinInitials } from '../lib/pinyin';
 import { currentStoreClasses } from '../services/profile';
 
@@ -46,7 +45,7 @@ auth.post('/setup-tech', async (c) => {
   return c.json({ id: uid });
 });
 
-auth.post('/login', async (c) => {
+async function login(c: AppCtx, miniProgram = false) {
   const b = LoginReq.parse(await c.req.json());
   const db = c.env.DB;
   const u = await one<any>(db, 'SELECT * FROM users WHERE store_id=? AND login=?', c.env.STORE_ID, b.login);
@@ -68,11 +67,18 @@ auth.post('/login', async (c) => {
     const h = await hashPassword(b.password);
     upd.push(stmt(db, 'UPDATE users SET password_hash=?, password_salt=?, password_iter=? WHERE id=?', h.hash, h.salt, h.iter, u.id));
   }
-  upd.push(auditStmt(db, u.id, 'auth.login', 'user', u.id, undefined, c.req.header('cf-connecting-ip')));
+  upd.push(auditStmt(db, u.id, miniProgram ? 'auth.miniprogram_login' : 'auth.login', 'user', u.id, undefined, c.req.header('cf-connecting-ip')));
   await db.batch(upd);
-  await createSession(c as any, u.id);
+  if (miniProgram) {
+    const accessToken = await createBearerSession(c, u.id);
+    return c.json({ role: u.role, displayName: u.display_name, accessToken, mustChangePassword: false });
+  }
+  await createSession(c, u.id);
   return c.json({ role: u.role, displayName: u.display_name, mustChangePassword: false });
-});
+}
+
+auth.post('/login', (c) => login(c));
+auth.post('/miniprogram/login', (c) => login(c, true));
 
 auth.post('/logout', async (c) => { await endSession(c as any); return c.json({ ok: true }); });
 
@@ -95,7 +101,7 @@ auth.post('/password', requireAuth({ allowMustChange: true }), async (c) => {
 });
 
 auth.get('/me', async (c) => {
-  const s = await loadSession(c.env, getCookie(c, COOKIE));
+  const s = await loadSession(c.env, getRequestToken(c));
   if (!s) return c.json({ user: null });
   const db = c.env.DB;
   const [classes, w, unread, u, settings] = await Promise.all([

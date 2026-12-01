@@ -19,8 +19,22 @@ export async function createSession(c: AppCtx, userId: string) {
   return sid;
 }
 
+export async function createBearerSession(c: AppCtx, userId: string) {
+  const token = randomToken(32);
+  const sid = await sha256Hex(token);
+  const t = now();
+  await c.env.DB.prepare('INSERT INTO sessions (id, user_id, mfa_pending, created_at, last_seen_at, expires_at, ip, ua) VALUES (?,?,0,?,?,?,?,?)')
+    .bind(sid, userId, t, t, new Date(Date.now() + 7 * 86400_000).toISOString(), c.req.header('cf-connecting-ip') ?? null, (c.req.header('user-agent') ?? '').slice(0, 200)).run();
+  return token;
+}
+
+export function getRequestToken(c: AppCtx) {
+  const bearer = c.req.header('authorization')?.match(/^Bearer\s+([A-Za-z0-9_-]+)$/i)?.[1];
+  return bearer ?? getCookie(c, COOKIE);
+}
+
 export async function endSession(c: AppCtx) {
-  const token = getCookie(c, COOKIE);
+  const token = getRequestToken(c);
   if (token) {
     const sid = await sha256Hex(token);
     const session = await one<{ store_id: string }>(c.env.DB, 'SELECT u.store_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND u.store_id=?', sid, c.env.STORE_ID);
@@ -60,7 +74,7 @@ export async function loadSession(env: Env, token: string | undefined) {
 /** 认证：要求有效会话。 */
 export function requireAuth(_opts: { allowMustChange?: boolean } = {}): MiddlewareHandler<{ Bindings: Env; Variables: { actor: Actor; requestId: string } }> {
   return async (c, next) => {
-    const s = await loadSession(c.env, getCookie(c, COOKIE));
+    const s = await loadSession(c.env, getRequestToken(c));
     if (!s) throw new ApiError(401, 'UNAUTHENTICATED', '请先登录');
     c.set('actor', { id: s.user_id, role: s.role, displayName: s.display_name, storeId: s.store_id, mustChangePassword: false, sessionId: s.id });
     await next();
