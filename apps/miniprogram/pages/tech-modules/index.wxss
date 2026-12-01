@@ -1,0 +1,11 @@
+.mod-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+  padding: 20rpx 0;
+  border-bottom: 1rpx solid #efebe3;
+}
+.mod-row:last-child { border-bottom: 0; }
+.mod-copy { flex: 1; min-width: 0; }
+.mod-name { font-size: 30rpx; font-weight: 700; color: #22201d; margin-bottom: 4rpx; }

@@ -219,7 +219,8 @@ Page({
     const app = getApp(), covers = { ...this.data.covers };
     const pending = items.filter((task) => task.coverKey && !covers[task.coverKey]);
     await Promise.all(pending.map(async (task) => {
-      try { covers[task.coverKey] = await app.download(`/files/${task.coverKey.split('/').map(encodeURIComponent).join('/')}`); } catch (_) { /* 使用默认图 */ }
+      const path = task.coverKey.startsWith('/') ? task.coverKey : `/files/${task.coverKey.split('/').map(encodeURIComponent).join('/')}`;
+      try { covers[task.coverKey] = await app.download(path); } catch (_) { /* 使用默认图 */ }
     }));
     this.setData({ covers });
   },

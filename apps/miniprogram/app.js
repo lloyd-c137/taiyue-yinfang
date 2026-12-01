@@ -7,6 +7,14 @@ function apiUrl(base, path) {
   return `${origin}/api/v1${path}`;
 }
 
+function assetUrl(base, key) {
+  const origin = String(base || '').replace(/\/+$/, '');
+  if (!origin) throw new Error('请先配置隔离测试环境的 HTTPS API 域名');
+  if (!/^https:\/\/[^/@\s?#]+$/i.test(origin)) throw new Error('小程序 API 仅允许配置 HTTPS 域名');
+  if (key.startsWith('/')) return `${origin}${key}`;
+  return `${origin}/api/v1/files/${key.split('/').map(encodeURIComponent).join('/')}`;
+}
+
 App({
   globalData: { apiBase: API_BASE, user: null, token: '', authStatus: 'unknown' },
 
@@ -84,15 +92,16 @@ App({
 
   download(path) {
     let url;
-    try { url = apiUrl(this.globalData.apiBase, path); }
+    try { url = path.startsWith('/files/') ? apiUrl(this.globalData.apiBase, path) : assetUrl(this.globalData.apiBase, path); }
     catch (error) { return Promise.reject(error); }
     const requestToken = this.globalData.token;
+    const isStaticAsset = path.startsWith('/') && !path.startsWith('/files/');
     return new Promise((resolve, reject) => wx.downloadFile({
       url,
-      header: { 'x-requested-with': 'taiyue', 'x-taiyue-client': 'miniprogram', ...(requestToken ? { authorization: `Bearer ${requestToken}` } : {}) },
+      header: isStaticAsset ? {} : { 'x-requested-with': 'taiyue', 'x-taiyue-client': 'miniprogram', ...(requestToken ? { authorization: `Bearer ${requestToken}` } : {}) },
       success: (res) => {
         if (res.statusCode === 200) return resolve(res.tempFilePath);
-        if (res.statusCode === 401) this.clearSession(requestToken);
+        if (res.statusCode === 401 && !isStaticAsset) this.clearSession(requestToken);
         const error = new Error(res.statusCode === 401 ? '登录状态已失效，请重新登录' : '图片暂时无法加载');
         error.statusCode = res.statusCode;
         reject(error);

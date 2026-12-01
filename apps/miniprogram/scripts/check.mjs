@@ -18,7 +18,7 @@ try {
   const protectedPages = [
     'pages/account/index', 'pages/classroom/index', 'pages/delivery/index', 'pages/management/index',
     'pages/points/index', 'pages/schedule/index', 'pages/shop/index', 'pages/student-profile/index',
-    'pages/teacher-profile/index', 'pages/tech-devices/index'
+    'pages/teacher-profile/index', 'pages/tech-devices/index', 'pages/tech-modules/index', 'pages/tech-orders/index'
   ];
   for (const page of protectedPages) {
     if (!app.pages.includes(page)) fail(`受保护页面未注册：${page}`);

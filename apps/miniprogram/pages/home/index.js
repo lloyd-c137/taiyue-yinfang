@@ -2,7 +2,8 @@ const { formatTime } = require('../../lib/datetime');
 
 Page({
   data: { user: null, ready: false, authChecking: false, authError: '', today: null, loading: false, error: '', followups: [], followupCount: 0, followupError: '',
-    teacherLoading: false, teacherError: '', teacherLessons: [], teacherPendingDeliveries: [], teacherUnconfirmedCount: 0, nextTeacherLesson: null, nextTeacherLessonId: '', deliveryLoadError: '' },
+    teacherLoading: false, teacherError: '', teacherLessons: [], teacherPendingDeliveries: [], teacherUnconfirmedCount: 0, nextTeacherLesson: null, nextTeacherLessonId: '', deliveryLoadError: '',
+    interestOpen: false, interestLoading: false, interestExp: null, interestCohorts: [], interestParticipants: [], interestCohortIdx: 0, interestStudents: [], interestStudentName: '', interestStudentId: null, interestType: 'interest_express', interestBusy: false },
   onShow() { this.syncUser(); },
   onSessionReady() { this.syncUser(); },
   onSessionCheckFailed(error) {
@@ -49,7 +50,57 @@ Page({
   },
   goManagement() { wx.navigateTo({ url: '/pages/management/index' }); },
   goDevices() { wx.navigateTo({ url: '/pages/tech-devices/index' }); },
+  goTechOrders() { wx.navigateTo({ url: '/pages/tech-orders/index' }); },
+  goTechModules() { wx.navigateTo({ url: '/pages/tech-modules/index' }); },
   goSchedule() { wx.navigateTo({ url: '/pages/schedule/index' }); },
+  async openQuickInterest() {
+    this.setData({ interestOpen: true, interestLoading: true });
+    try {
+      const res = await getApp().request('/teacher/interest-logs/active');
+      const cohorts = res.cohorts || [];
+      const participants = res.participants || [];
+      const firstId = cohorts[0]?.id || '';
+      const interestStudents = participants.filter((p) => !firstId || p.cohortId === firstId);
+      this.setData({ interestExp: res.experiment || null, interestCohorts: cohorts, interestParticipants: participants, interestCohortIdx: 0, interestStudents, interestStudentName: '', interestStudentId: null });
+    } catch (error) {
+      wx.showToast({ title: error.message || '加载实验失败', icon: 'none' });
+      this.setData({ interestOpen: false });
+    } finally {
+      this.setData({ interestLoading: false });
+    }
+  },
+  closeQuickInterest() { this.setData({ interestOpen: false }); },
+  noop() {},
+  onInterestCohortChange(e) {
+    const idx = Number(e.detail.value) || 0;
+    const cid = this.data.interestCohorts[idx]?.id || '';
+    const interestStudents = this.data.interestParticipants.filter((p) => !cid || p.cohortId === cid);
+    this.setData({ interestCohortIdx: idx, interestStudents, interestStudentName: '', interestStudentId: null });
+  },
+  pickInterestStudent(e) {
+    const { name, id } = e.currentTarget.dataset;
+    this.setData({ interestStudentName: name, interestStudentId: id || null });
+  },
+  pickInterestType(e) {
+    this.setData({ interestType: e.currentTarget.dataset.type });
+  },
+  async submitQuickInterest() {
+    const cohortId = this.data.interestCohorts[this.data.interestCohortIdx]?.id;
+    if (!cohortId || !this.data.interestStudentName || this.data.interestBusy) return;
+    this.setData({ interestBusy: true });
+    try {
+      await getApp().request('/teacher/interest-logs', {
+        method: 'POST',
+        data: { cohortId, studentId: this.data.interestStudentId, studentName: this.data.interestStudentName, eventType: this.data.interestType, attributionSource: 'UNKNOWN' }
+      });
+      wx.showToast({ title: '已记入实验台账', icon: 'success' });
+      this.setData({ interestOpen: false });
+    } catch (error) {
+      wx.showToast({ title: error.message || '记录失败', icon: 'none' });
+    } finally {
+      this.setData({ interestBusy: false });
+    }
+  },
   openFollowupStudent(e) {
     const studentId = e.currentTarget.dataset.id;
     if (studentId) wx.navigateTo({ url: `/pages/student-profile/index?id=${encodeURIComponent(studentId)}` });

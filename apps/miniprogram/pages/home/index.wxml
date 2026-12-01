@@ -9,7 +9,11 @@
   <view class="muted">太悦印坊 · 工作台</view>
   <view class="title">{{user.displayName}}，你好</view>
   <view class="card" wx:if="{{user.role === 'TEACHER'}}">
-    <view class="row"><view><view class="section-title">今天的课堂</view><view class="muted">查看名单、登记到课并结束课堂</view></view><text class="pill">老师</text></view>
+    <view class="row"><view><view class="section-title">给学生登分与课堂</view><view class="muted">课上直接给学生加分，或进入今日课堂点名</view></view><text class="pill">老师</text></view>
+    <view class="home-links" style="margin-top: 14rpx;">
+      <button wx:if="{{user.modules.points}}" class="primary" style="flex:1;" bindtap="goPoints">给学生登分</button>
+      <button wx:if="{{user.modules.teacherQuickInterest}}" class="secondary" bindtap="openQuickInterest">+ 1 秒记兴趣</button>
+    </view>
     <view wx:if="{{teacherLoading}}" class="muted teacher-loading">正在读取今天的安排…</view>
     <view wx:if="{{teacherError}}" class="error">{{teacherError}}</view>
     <view wx:if="{{nextTeacherLesson}}" class="next-lesson" data-id="{{nextTeacherLesson.id}}" bindtap="openTeacherSession">
@@ -68,9 +72,36 @@
     </view>
     <view class="home-links admin-links">
       <button class="primary" bindtap="goManagement">账号与班级</button>
-      <button class="secondary" bindtap="goSchedule">排课</button>
+      <button wx:if="{{user.modules.schedule}}" class="secondary" bindtap="goSchedule">排课</button>
     </view>
-    <button wx:if="{{user.role === 'TECH'}}" class="secondary device-link" bindtap="goDevices">设备状态与网关</button>
-    <button class="secondary" bindtap="goDelivery">订单与成品交付</button>
+    <view wx:if="{{user.role === 'TECH'}}" class="home-links">
+      <button class="primary" style="flex:1;" bindtap="goTechOrders">打印接单</button>
+      <button class="secondary" bindtap="goTechModules">功能开关</button>
+    </view>
+    <button wx:if="{{user.role === 'TECH'}}" class="secondary device-link" style="margin-top: 12rpx;" bindtap="goDevices">设备状态与网关</button>
+    <button class="secondary" style="margin-top: 12rpx;" bindtap="goDelivery">订单与成品交付</button>
+  </view>
+
+  <view wx:if="{{interestOpen}}" class="modal-mask" bindtap="closeQuickInterest">
+    <view class="modal-card" catchtap="noop">
+      <view class="row"><view class="section-title">1 秒记学生兴趣</view><button class="small-action" bindtap="closeQuickInterest">关闭</button></view>
+      <view wx:if="{{interestLoading}}" class="muted">正在加载实验…</view>
+      <view wx:elif="{{!interestExp}}" class="muted">当前没有进行中的海报实验。</view>
+      <view wx:else>
+        <picker mode="selector" range="{{interestCohorts}}" range-key="className" value="{{interestCohortIdx}}" bindchange="onInterestCohortChange">
+          <view class="picker-box">班级：{{interestCohorts[interestCohortIdx].className}}</view>
+        </picker>
+        <view class="chip-wrap">
+          <text wx:for="{{interestStudents}}" wx:key="id" class="chip-item {{interestStudentName === item.studentName ? 'on' : ''}}" data-name="{{item.studentName}}" data-id="{{item.studentId}}" bindtap="pickInterestStudent">{{item.studentName}}</text>
+        </view>
+        <view class="chip-wrap">
+          <text class="chip-item {{interestType === 'poster_view' ? 'on' : ''}}" data-type="poster_view" bindtap="pickInterestType">看海报</text>
+          <text class="chip-item {{interestType === 'poster_ask' ? 'on' : ''}}" data-type="poster_ask" bindtap="pickInterestType">因海报提问</text>
+          <text class="chip-item {{interestType === 'interest_express' ? 'on' : ''}}" data-type="interest_express" bindtap="pickInterestType">表达兴趣</text>
+          <text class="chip-item {{interestType === 'goal_set' ? 'on' : ''}}" data-type="goal_set" bindtap="pickInterestType">定下目标</text>
+        </view>
+        <button class="primary action" disabled="{{!interestStudentName || interestBusy}}" bindtap="submitQuickInterest">{{interestBusy ? '保存中…' : '记下来'}}</button>
+      </view>
+    </view>
   </view>
 </view>

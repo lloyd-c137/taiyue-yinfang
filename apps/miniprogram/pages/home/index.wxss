@@ -32,3 +32,9 @@
 .followup-row .small-action { flex-shrink: 0; }
 .admin-links { margin: 22rpx 0 12rpx; }
 .admin-links button { margin: 0; }
+.modal-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: flex-end; z-index: 99; }
+.modal-card { width: 100%; background: #fffdf9; border-radius: 28rpx 28rpx 0 0; padding: 28rpx 28rpx 44rpx; box-sizing: border-box; }
+.picker-box { padding: 16rpx 20rpx; background: #faf8f4; border: 2rpx solid #e4e0d8; border-radius: 14rpx; margin: 14rpx 0; font-size: 27rpx; }
+.chip-wrap { display: flex; flex-wrap: wrap; gap: 12rpx; margin: 12rpx 0; }
+.chip-item { padding: 10rpx 20rpx; border-radius: 999rpx; border: 2rpx solid #e4e0d8; background: #fff; font-size: 25rpx; color: #5c5954; }
+.chip-item.on { border-color: #cf3d34; background: #fdf0ef; color: #cf3d34; font-weight: 700; }

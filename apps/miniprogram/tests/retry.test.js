@@ -1371,3 +1371,76 @@ test('TECH device refresh ignores an older telemetry response', async () => {
   assert.equal(instance.data.printers[0].id, 'fresh-printer');
   assert.equal(instance.data.gatewayOnline, true);
 });
+
+test('static /catalog cover downloads use site root without /api/v1/files prefix', async () => {
+  const calls = [];
+  let appRef = null;
+  const storage = new Map([['ty_miniprogram_session', { accessToken: 'tok', role: 'TEACHER' }]]);
+  const wx = {
+    getStorageSync(key) { return storage.get(key); },
+    setStorageSync(key, val) { storage.set(key, val); },
+    removeStorageSync(key) { storage.delete(key); },
+    showTabBarItem() {},
+    hideTabBarItem() {},
+    reLaunch() {},
+    downloadFile(opts) {
+      calls.push(opts);
+      opts.success({ statusCode: 200, tempFilePath: '/tmp/cover.png' });
+    },
+    request(opts) { opts.success({ statusCode: 200, data: { user: { id: 't1', role: 'TEACHER' } } }); }
+  };
+  const ctx = {
+    App(def) { appRef = def; },
+    getCurrentPages() { return []; },
+    wx, console, Date, Math, Promise, Error, encodeURIComponent,
+  };
+  vm.runInNewContext(fs.readFileSync('apps/miniprogram/app.js', 'utf8'), ctx);
+  appRef.globalData.apiBase = 'https://taiyue.lloydev.site';
+  const localPath = await appRef.download('/catalog/3mf/octopus.png');
+  assert.equal(localPath, '/tmp/cover.png');
+  assert.equal(calls[0].url, 'https://taiyue.lloydev.site/catalog/3mf/octopus.png');
+  assert.equal(Object.keys(calls[0].header).length, 0);
+});
+
+test('TECH modules page loads and toggles module switches via PUT /tech/modules', async () => {
+  const requests = [];
+  const app = {
+    globalData: { user: { id: 'tech-1', role: 'TECH', modules: { points: true } }, authStatus: 'authenticated' },
+    async request(url, options = {}) {
+      requests.push({ url, options });
+      if (url === '/tech/modules' && !options.method) return { modules: { points: true, schedule: true }, printMode: 'MANUAL' };
+      if (url === '/tech/modules' && options.method === 'PUT') return { modules: { points: false, schedule: true }, printMode: 'MANUAL', warnings: [] };
+      return {};
+    },
+  };
+  const { page } = setupPage('apps/miniprogram/pages/tech-modules/index.js', app, new Map([['ty_miniprogram_session', { accessToken: 'tok', role: 'TECH' }]]));
+  const instance = page();
+  await instance.load();
+  assert.equal(instance.data.items.find((i) => i.key === 'points').enabled, true);
+  await instance.toggleModule({ currentTarget: { dataset: { key: 'points' } }, detail: { value: false } });
+  assert.equal(requests.some((r) => r.url === '/tech/modules' && r.options.method === 'PUT' && r.options.data.points === false), true);
+  assert.equal(app.globalData.user.modules.points, false);
+});
+
+test('TECH orders page loads queue and starts manual print', async () => {
+  const requests = [];
+  const app = {
+    globalData: { user: { id: 'tech-1', role: 'TECH' }, authStatus: 'authenticated' },
+    async request(url, options = {}) {
+      requests.push({ url, options });
+      if (url.startsWith('/tech/orders?')) {
+        return {
+          items: [{ id: 'ord-1', taskNo: 'TY-01', studentName: '林小悦', quantity: 1, model: { title: '可爱迷你章鱼', colorName: '蓝色' }, seal: null, createdAt: '2026-12-01T02:00:00.000Z' }],
+          counts: { new: 1, printing: 0, done: 0, problem: 0 },
+        };
+      }
+      return { ok: true };
+    },
+  };
+  const { page } = setupPage('apps/miniprogram/pages/tech-orders/index.js', app, new Map([['ty_miniprogram_session', { accessToken: 'tok', role: 'TECH' }]]));
+  const instance = page();
+  await instance.load();
+  assert.equal(instance.data.items.length, 1);
+  await instance.runAction({ currentTarget: { dataset: { id: 'ord-1', action: 'start' } } });
+  assert.equal(requests.some((r) => r.url === '/tech/orders/ord-1/start' && r.options.method === 'POST'), true);
+});

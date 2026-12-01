@@ -86,7 +86,7 @@ Page({
       if (!item.coverKey || item.coverPath || this.coverLoads.has(item.id)) continue;
       this.coverLoads.add(item.id);
       try {
-        const path = `/files/${item.coverKey.split('/').map(encodeURIComponent).join('/')}`;
+        const path = item.coverKey.startsWith('/') ? item.coverKey : `/files/${item.coverKey.split('/').map(encodeURIComponent).join('/')}`;
         const coverPath = await app.download(path);
         const models = this.data.models.map((model) => model.id === item.id ? { ...model, coverPath } : model);
         const visibleModels = this.data.visibleModels.map((model) => model.id === item.id ? { ...model, coverPath } : model);

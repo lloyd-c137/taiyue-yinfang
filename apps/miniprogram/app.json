@@ -10,6 +10,8 @@
     "pages/student-profile/index",
     "pages/teacher-profile/index",
     "pages/tech-devices/index",
+    "pages/tech-modules/index",
+    "pages/tech-orders/index",
     "pages/schedule/index",
     "pages/account/index"
   ],
