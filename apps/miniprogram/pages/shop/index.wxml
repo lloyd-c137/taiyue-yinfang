@@ -1,0 +1,44 @@
+<view class="page">
+  <view class="muted">老师代学生选品</view>
+  <view class="title">商城与兑换</view>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <view class="card">
+    <view class="row"><view class="section-title">选择学生</view><picker mode="selector" range="{{classOptions}}" value="{{classIndex}}" bindchange="onClassChange"><view class="filter-chip">{{classOptions[classIndex]}} ▾</view></picker></view>
+    <view class="row student-search"><input class="input search" placeholder="姓名、账号或拼音首字母" value="{{studentQuery}}" bindinput="onStudentSearch" confirm-type="search" bindconfirm="searchStudents" /><button class="small-action" bindtap="searchStudents">查找</button></view>
+    <scroll-view scroll-x class="chips"><view class="chip-row"><view wx:for="{{studentResults}}" wx:key="id" class="chip {{selectedStudent.id === item.id ? 'active' : ''}}" data-id="{{item.id}}" bindtap="selectStudent">{{item.name}} · {{item.available}}分</view></view></scroll-view>
+    <view wx:if="{{selectedStudent}}" class="muted selected">当前：{{selectedStudent.name}}<text wx:if="{{pointsEnabled}}"> · 可用 {{selectedStudent.available}} 分</text></view>
+  </view>
+  <view class="row search-row"><input class="input search" placeholder-class="input-placeholder" placeholder="搜索 3D 模型名称" value="{{modelQuery}}" bindinput="onModelSearch" confirm-type="search" bindconfirm="searchModels" /><button class="small-action" bindtap="searchModels">搜索</button></view>
+  <view class="filters">
+    <picker mode="selector" range="{{gradeOptions}}" value="{{grade === 'ALL' ? 0 : grade === 'LOW' ? 1 : 2}}" bindchange="onGradeChange"><view class="filter-chip">年级：{{grade === 'ALL' ? '全部' : grade === 'LOW' ? '低年级' : '高年级'}} ▾</view></picker>
+    <scroll-view scroll-x class="chips"><view class="chip-row"><view class="chip {{selectedCategory === '' ? 'active' : ''}}" data-category="" bindtap="onCategoryTap">全部分类</view><view wx:for="{{categories}}" wx:key="*this" class="chip {{selectedCategory === item ? 'active' : ''}}" data-category="{{item}}" bindtap="onCategoryTap">{{item}}</view></view></scroll-view>
+  </view>
+  <view wx:if="{{loading && !models.length}}" class="card muted">正在加载商城…</view>
+  <view wx:elif="{{!selectedStudent}}" class="card muted">先选择一位学生，再浏览商城。</view>
+  <view wx:elif="{{!visibleModels.length}}" class="card muted">没有符合条件的作品。</view>
+  <view class="catalog">
+    <view wx:for="{{visibleModels}}" wx:key="id" class="product" data-id="{{item.id}}" bindtap="openModel">
+      <view class="cover"><image wx:if="{{item.coverPath}}" src="{{item.coverPath}}" mode="aspectFit" /><view wx:else class="cover-fallback">印</view><view wx:if="{{wishlistEnabled}}" class="favorite {{item.isFavorite ? 'on' : ''}}" aria-role="button" aria-label="{{item.isFavorite ? '取消收藏' : '收藏'}}{{item.title}}" aria-checked="{{item.isFavorite}}" data-id="{{item.id}}" catchtap="toggleFavorite">{{item.isFavorite ? '★' : '☆'}}</view></view>
+      <view class="product-info"><view class="product-title">{{item.title}}</view><view class="row price"><text wx:if="{{pointsEnabled}}">{{item.price}} 分</text><text wx:else>贴纸兑换</text><text wx:if="{{item.popular30 > 0}}" class="muted">近30天 {{item.popular30}} 次</text></view><view class="muted">{{item.category}}</view></view>
+    </view>
+  </view>
+  <button wx:if="{{visibleModels.length < filteredCount}}" class="secondary load-more" bindtap="loadMore">再看一些</button>
+  <view wx:if="{{activeModel}}" class="mask" catchtap="closeModel">
+    <view class="sheet" catchtap="noop">
+      <view class="row"><view class="sheet-title">{{activeModel.title}}</view><button class="close" aria-label="关闭定制" disabled="{{orderBusy}}" bindtap="closeModel">×</button></view>
+      <view class="muted">为 {{selectedStudent.name}} 定制<text wx:if="{{pointsEnabled}}"> · 当前 {{selectedStudent.available}} 分</text></view>
+      <view class="label">把手颜色</view><view class="swatches"><view wx:for="{{colors}}" wx:key="id" class="swatch {{handleColor === item.id ? 'selected' : ''}} {{orderBusy || orderAttempted ? 'disabled' : ''}}" aria-role="button" aria-label="把手颜色：{{item.name}}" aria-checked="{{handleColor === item.id}}" aria-disabled="{{orderBusy || orderAttempted}}" style="background:{{item.hex}}" data-id="{{item.id}}" bindtap="onHandleColor"></view></view>
+      <view class="row quantity"><text>数量（最多 8 件）</text><view class="stepper"><button class="step-control" aria-label="减少数量" disabled="{{orderBusy || orderAttempted || quantity <= 1}}" bindtap="quantityDown">−</button><text aria-label="当前数量">{{quantity}}</text><button class="step-control" aria-label="增加数量" disabled="{{orderBusy || orderAttempted || quantity >= 8}}" bindtap="quantityUp">＋</button></view></view>
+      <view wx:if="{{sealBaseEnabled}}" class="seal-toggle"><switch checked="{{withSeal}}" disabled="{{orderBusy || orderAttempted}}" bindchange="onWithSeal" color="#cf3d34" /><text class="label">同时定制印章底座</text></view>
+      <view wx:if="{{withSeal}}" class="seal-box">
+        <input class="input" value="{{sealText}}" disabled="{{orderBusy || orderAttempted}}" maxlength="4" placeholder="刻 1–4 个汉字" bindinput="onSealText" />
+        <picker mode="selector" range="{{styles}}" range-key="name" value="{{styleIndex}}" disabled="{{orderBusy || orderAttempted}}" bindchange="onStyle"><view class="filter-chip">{{styles[styleIndex].name}} ▾</view></picker>
+        <view class="muted">印章底座颜色</view><view class="swatches"><view wx:for="{{colors}}" wx:key="id" class="swatch {{baseColor === item.id ? 'selected' : ''}} {{orderBusy || orderAttempted ? 'disabled' : ''}}" aria-role="button" aria-label="印章底座颜色：{{item.name}}" aria-checked="{{baseColor === item.id}}" aria-disabled="{{orderBusy || orderAttempted}}" style="background:{{item.hex}}" data-id="{{item.id}}" bindtap="onBaseColor"></view></view>
+      </view>
+      <view wx:if="{{orderError}}" class="error">{{orderError}}</view>
+      <button wx:if="{{pendingOrder && pendingOrder.retryBlocked}}" class="primary order-button" loading="{{orderBusy}}" disabled="{{orderBusy}}" bindtap="reconcilePendingCheckout">{{orderBusy ? '正在核对…' : '核对订单结果'}}</button>
+      <button wx:elif="{{pendingOrder}}" class="primary order-button" loading="{{orderBusy}}" disabled="{{orderBusy}}" bindtap="submitOrder">{{orderBusy ? '正在提交…' : '重试提交'}}<text wx:if="{{pointsEnabled}}">（{{pendingOrder.total}} 分）</text></button>
+      <button wx:else class="primary order-button" loading="{{orderBusy}}" disabled="{{orderBusy}}" bindtap="quoteOrder">{{orderBusy ? '正在核价…' : '核对积分并下单'}}</button>
+    </view>
+  </view>
+</view>

@@ -89,7 +89,7 @@ people.get('/points/quota', requireRole('TEACHER'), async (c) => {
   const s = await getSettings(c.env.DB);
   const d = storeDate(await storeTz(c.env.DB, a.storeId)).iso;
   const q = await one<{ granted: number }>(c.env.DB, 'SELECT granted FROM teacher_daily_quota WHERE teacher_id=? AND date=?', a.id, d);
-  return c.json({ granted: q?.granted ?? 0, limit: s.teacherDailyGrantLimit });
+  return c.json({ granted: q?.granted ?? 0, limit: s.teacherDailyGrantLimit, singleGrantMax: s.teacherSingleGrantMax });
 });
 
 // 管理员：全局流水 + 冲正

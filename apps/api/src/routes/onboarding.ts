@@ -37,7 +37,7 @@ const evidence: Record<string, { role: 'TEACHER' | 'ADMIN'; sql: string }> = {
 export const onboardingEvidenceIds = new Set(Object.keys(evidence));
 const stepById = new Map([...TEACHER_GUIDE.map((step) => ['TEACHER', step] as const), ...ADMIN_GUIDE.map((step) => ['ADMIN', step] as const)].map(([role, step]) => [step.id, { role, step }]));
 
-onboarding.use('*', requireAuth(), requireRole('TEACHER', 'ADMIN'), requireModule('onboarding'));
+onboarding.use('*', requireAuth(), requireRole('TEACHER', 'ADMIN', 'TECH'), requireModule('onboarding'));
 const guideRole = (role: Actor['role']) => role === 'TEACHER' ? 'TEACHER' : 'ADMIN';
 onboarding.get('/progress', async (c) => {
   const actor = c.get('actor'), role = guideRole(actor.role);

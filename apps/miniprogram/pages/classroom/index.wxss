@@ -1,0 +1,28 @@
+.heading { margin-bottom: 18rpx; }
+.text-button { width: auto; flex: none; margin: 0; padding: 10rpx 18rpx; color: #b93830; background: transparent; font-size: 26rpx; font-weight: 600; }
+.text-button::after { border: 0; }
+.session-list { white-space: nowrap; margin-bottom: 18rpx; }
+.session-row { display: inline-flex; gap: 12rpx; }
+.session-chip { display: inline-block; background: white; border: 2rpx solid #e6e0d7; border-radius: 999rpx; padding: 16rpx 22rpx; color: #5c5954; }
+.session-chip.active { border-color: #cf3d34; background: #fff0ed; color: #b8322b; }
+.session-title { margin-bottom: 6rpx; }
+.batch-attendance { display: block; margin: 18rpx 0 8rpx; padding: 10rpx 20rpx; font-size: 25rpx; color: #5c5954; background: #fff; border: 2rpx solid #e4e0d8; border-radius: 16rpx; }
+.batch-attendance::after { border: 0; }
+.student { border-top: 2rpx solid #f0ede7; padding: 22rpx 0; }
+.student-name { font-size: 30rpx; font-weight: 650; margin-bottom: 14rpx; }
+.status-options { display: flex; gap: 10rpx; flex-wrap: wrap; }
+.status { width: auto; margin: 0; padding: 10rpx 22rpx; line-height: 1.5; font-size: 25rpx; color: #65615b; background: #f6f4ef; border-radius: 999rpx; }
+.status::after { border: 0; }
+.status.chosen { color: #a82f29; background: #ffe5e1; font-weight: 700; }
+.action { margin-top: 18rpx; }
+.finish { width: 100%; box-sizing: border-box; min-height: 84rpx; display: flex; align-items: center; justify-content: center; color: #5c5954; background: #f0eee9; margin-top: 14rpx; border-radius: 18rpx; font-size: 28rpx; font-weight: 600; }
+.finish::after { border: 0; }
+.notice { margin-top: 18rpx; }
+.empty { text-align: center; padding: 56rpx 24rpx; }
+.success { color: #267141; background: #eaf7ed; border-radius: 12rpx; padding: 18rpx; margin-bottom: 18rpx; }
+.reward-section { border-top: 2rpx solid #f0ede7; margin-top: 28rpx; padding-top: 24rpx; }
+.reward-student { display: flex; align-items: center; gap: 14rpx; min-height: 76rpx; border-bottom: 2rpx solid #f5f2ed; }
+.check { width: 36rpx; height: 36rpx; line-height: 34rpx; text-align: center; border: 2rpx solid #d8d3cb; border-radius: 10rpx; color: #fff; }
+.check.checked { background: #cf3d34; border-color: #cf3d34; }
+.quota { margin: 18rpx 0; }
+.compact-input { margin: 12rpx 0; }

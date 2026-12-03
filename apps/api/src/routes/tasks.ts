@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { TaskCreateReq, CancelReq, IssueReq, PickupConfirmReq, ISSUE_TYPES } from '@taiyue/shared';
-import { Env, Actor, one, all, stmt, now, id, bad, forbidden, unprocessable, auditStmt, getSettings } from '../lib/core';
+import { Env, Actor, one, all, stmt, now, id, bad, forbidden, unprocessable, auditStmt, getSettings, storeTz } from '../lib/core';
 import { requireAuth, requireRole, isAdminRole, teacherStudentIds, assertCanActOnStudent } from '../lib/auth';
 import { buildTaskListQuery, createTask, loadTask, presentTask, cancelTask, transition, techNotifyStmts, TaskRow } from '../services/tasks';
 import { invalidate, kick } from '../lib/hub';
@@ -39,7 +39,7 @@ tasks.get('/tasks', async (c) => {
   const q = c.req.query();
   const { sql, args } = buildTaskListQuery(a.storeId, a, q);
   const rows = await all<TaskRow & { student_name: string }>(c.env.DB, sql, ...args);
-  return c.json({ items: rows.map((t) => presentTask(t, a.role, { studentName: t.student_name })) });
+  return c.json({ items: rows.map((t) => presentTask(t, a.role, { studentName: t.student_name })), timezone: await storeTz(c.env.DB, a.storeId) });
 });
 
 tasks.get('/tasks/:id', async (c) => {
@@ -61,6 +61,7 @@ tasks.get('/tasks/:id', async (c) => {
   const ahead = t.status === 'QUEUED' || t.status === 'READY' || t.status === 'PREPARING'
     ? (await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM print_tasks WHERE store_id=? AND status IN ('QUEUED','PREPARING','READY','STARTING','PRINTING','PAUSED') AND created_at < ?", t.store_id, t.created_at))?.n ?? 0 : null;
   return c.json({
+    timezone: await storeTz(c.env.DB, a.storeId),
     task: presentTask(t, a.role, { studentName: stu?.display_name, studentLogin: stu?.login, ...(a.role === 'TECH' ? { printerName: printer?.name ?? null } : {}), queueAhead: ahead }),
     events: shown, issues,
     pickup: t.status === 'COMPLETED' ? { location: settings.pickupLocation, hours: settings.pickupHours } : null,

@@ -1,8 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
-import { getCookie } from 'hono/cookie';
 import type { Actor, Env } from './core';
 import { ApiError, idempotencyRecordKey, now, one } from './core';
-import { COOKIE, loadSession } from './auth';
+import { getRequestToken, loadSession } from './auth';
 import { sha256Hex } from './crypto';
 import { ZodError } from 'zod';
 
@@ -15,7 +14,7 @@ export function idempotencyMiddleware(): MiddlewareHandler<H> {
     if (!key || ['GET', 'HEAD'].includes(c.req.method) || key.length > 80) return next();
     // Uploads can be up to 100 MB. They must not be duplicated into memory just to fingerprint a retry.
     if ((c.req.header('content-type') ?? '').toLowerCase().startsWith('multipart/form-data')) return next();
-    const session = await loadSession(c.env, getCookie(c, COOKIE));
+    const session = await loadSession(c.env, getRequestToken(c));
     if (!session) return next();
     const recordKey = idempotencyRecordKey(c.req.method, c.req.path, key);
     const rawBody = await c.req.raw.clone().arrayBuffer();
@@ -61,7 +60,14 @@ export function idempotencyMiddleware(): MiddlewareHandler<H> {
       throw error;
     }
     if (c.res.status < 500 && c.res.headers.get('content-type')?.includes('application/json')) {
-      const body = await c.res.clone().text();
+      let body = await c.res.clone().text();
+      // Temporary credentials are returned once to the caller, never persisted in the replay cache.
+      try {
+        const payload = JSON.parse(body);
+        if (payload && typeof payload === 'object' && Object.prototype.hasOwnProperty.call(payload, 'tempPassword') && payload.tempPassword) {
+          body = JSON.stringify({ ...payload, tempPassword: null, passwordAvailable: false });
+        }
+      } catch { /* Non-JSON response: keep the existing bounded cache behavior. */ }
       if (body.length <= 100_000) {
         await c.env.DB.prepare(`UPDATE idempotency SET status=?,body=?,state='COMPLETED',created_at=?
           WHERE user_id=? AND key=? AND state='IN_PROGRESS' AND request_fingerprint=?`)

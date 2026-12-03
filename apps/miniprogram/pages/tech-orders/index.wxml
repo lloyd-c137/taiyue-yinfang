@@ -1,0 +1,29 @@
+<view class="page">
+  <view class="row">
+    <view class="title">打印接单</view>
+    <text class="pill">TECH</text>
+  </view>
+  <view class="seg-row">
+    <view wx:for="{{tabs}}" wx:key="id" class="seg-item {{activeTab === item.id ? 'on' : ''}}" data-tab="{{item.id}}" bindtap="switchTab">
+      <text>{{item.label}}</text>
+      <text wx:if="{{counts[item.id]}}" class="seg-count"> {{counts[item.id]}}</text>
+    </view>
+  </view>
+  <view wx:if="{{loading}}" class="muted">正在加载订单…</view>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <view wx:if="{{!loading && !items.length}}" class="card muted">这个分类下暂时没有订单。</view>
+  <view wx:for="{{items}}" wx:key="id" class="card order-card">
+    <view class="row">
+      <view class="order-title">{{item.studentName}} · {{item.itemSummary}}</view>
+      <text class="pill">{{item.taskNo}}</text>
+    </view>
+    <view class="muted">颜色：{{item.model.colorName || item.model.color || '—'}} · {{item.sealSummary}}</view>
+    <view class="muted">下单：{{item.creatorName || '老师'}} · {{item.createdLabel}}</view>
+    <view class="order-actions">
+      <button wx:if="{{activeTab === 'new'}}" class="primary action-btn" disabled="{{busyId === item.id}}" data-id="{{item.id}}" data-action="start" bindtap="runAction">开始打印</button>
+      <button wx:if="{{activeTab === 'printing'}}" class="primary action-btn" disabled="{{busyId === item.id}}" data-id="{{item.id}}" data-action="finish" bindtap="runAction">打好了（可交付）</button>
+      <button wx:if="{{activeTab === 'printing'}}" class="secondary action-btn" disabled="{{busyId === item.id}}" data-id="{{item.id}}" data-action="fail" bindtap="runAction">没打好</button>
+      <button wx:if="{{activeTab === 'new'}}" class="secondary action-btn" disabled="{{busyId === item.id}}" data-id="{{item.id}}" data-action="cancel" bindtap="runAction">取消退分</button>
+    </view>
+  </view>
+</view>

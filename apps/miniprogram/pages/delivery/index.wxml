@@ -1,0 +1,62 @@
+<view class="page">
+  <view class="muted">订单进度与成品交付</view>
+  <view class="title">订单与发放</view>
+  <view wx:if="{{pendingPickup}}" class="card pending-pickup">
+    <view class="section-title">有一笔交付结果待确认</view>
+    <view class="muted">订单 {{pendingPickup.taskNo || pendingPickup.taskId}} · {{pendingPickup.retryBlocked ? '先核对订单状态，不会自动重复提交。' : '重试将使用原请求和幂等键。'}}</view>
+    <view wx:if="{{error}}" class="error">{{error}}</view>
+    <button class="secondary" loading="{{busyId === pendingPickup.taskId}}" disabled="{{!!busyId}}" bindtap="continuePendingPickup">{{pendingPickup.retryBlocked ? '核对交付状态' : '安全重试交付确认'}}</button>
+  </view>
+  <view wx:if="{{pendingCancel}}" class="card pending-cancel">
+    <view class="section-title">有一笔取消申请结果待确认</view>
+    <view class="muted">订单 {{pendingCancel.taskNo || pendingCancel.taskId}} · 将使用原请求和幂等键，不会创建第二笔申请。</view>
+    <view wx:if="{{error}}" class="error">{{error}}</view>
+    <button class="secondary" loading="{{busyId === pendingCancel.taskId}}" disabled="{{!!busyId}}" bindtap="continuePendingCancel">{{pendingCancel.retryBlocked ? '核对订单状态' : '安全重试原申请'}}</button>
+  </view>
+  <view class="row tabs">
+    <view class="tab {{tab === 'ready' ? 'active' : ''}}" data-tab="ready" bindtap="changeTab">待交付</view>
+    <view class="tab {{tab === 'making' ? 'active' : ''}}" data-tab="making" bindtap="changeTab">制作中</view>
+    <view class="tab {{tab === 'all' ? 'active' : ''}}" data-tab="all" bindtap="changeTab">全部</view>
+  </view>
+  <view class="row search-row"><input class="input search" placeholder="搜索学生或订单号" value="{{query}}" bindinput="onQueryInput" confirm-type="search" bindconfirm="search" /><button class="small-action" bindtap="search">搜索</button></view>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <view wx:if="{{loading}}" class="card muted">正在加载订单…</view>
+  <view wx:elif="{{!items.length}}" class="card empty"><view class="section-title">这里还没有订单</view><view class="muted">新的兑换订单会显示在此处。</view></view>
+  <view wx:for="{{items}}" wx:key="id" class="card task">
+    <view class="row task-main">
+      <image wx:if="{{item.coverKey && covers[item.coverKey]}}" class="task-cover" src="{{covers[item.coverKey]}}" mode="aspectFill" />
+      <view wx:else class="task-cover fallback">印</view>
+      <view class="task-info"><view class="student">{{item.studentName}}</view><view class="task-title">{{item.handleTitle}}<text wx:if="{{item.quantity > 1}}"> × {{item.quantity}}</text></view><view class="muted">{{item.taskNo}} · {{item.statusLabel}}</view></view>
+    </view>
+    <view wx:if="{{item.cancelRequested}}" class="request-notice">已申请停止制作，等待管理员/技术员处理</view>
+    <view class="row task-actions"><button class="secondary" data-id="{{item.id}}" bindtap="openDetail">详情与反馈</button><button wx:if="{{item.canCancel && !item.cancelRequested}}" class="secondary cancel-action" loading="{{busyId === item.id}}" disabled="{{!!busyId || !!pendingCancel}}" data-id="{{item.id}}" bindtap="requestCancel">{{item.status === 'PRINTING' || item.status === 'STARTING' || item.status === 'PAUSED' ? '申请停止' : '申请取消'}}</button></view>
+    <button wx:if="{{item.status === 'COMPLETED'}}" class="primary pickup" loading="{{busyId === item.id}}" disabled="{{!!busyId || !!pendingPickup}}" data-id="{{item.id}}" bindtap="confirmPickup">确认已交给 {{item.studentName}}</button>
+  </view>
+  <view wx:if="{{selectedTaskId}}" class="detail-card card">
+    <view class="row detail-heading"><view class="section-title">订单详情</view><text class="link" bindtap="closeDetail">关闭</text></view>
+    <view wx:if="{{detailLoading}}" class="muted">正在加载订单详情…</view>
+    <block wx:if="{{taskDetail}}">
+      <view class="student">{{taskDetail.task.studentName}} · {{taskDetail.task.handle.title}}</view>
+      <view class="muted">{{taskDetail.task.taskNo}} · {{taskDetail.task.friendlyLabel}} · {{taskDetail.task.pointsTotal}} 积分</view>
+      <view wx:if="{{taskDetail.task.cancelRequested}}" class="request-notice">取消/停止申请已提交，待管理员或技术员处理。</view>
+      <view wx:if="{{taskDetail.canCancel && !taskDetail.task.cancelRequested}}">
+        <textarea class="input cancel-reason" maxlength="200" placeholder="取消或停止原因（可选）" value="{{cancelReason}}" disabled="{{!!pendingCancel}}" bindinput="onCancelReason" />
+        <button class="secondary cancel-detail" loading="{{busyId === selectedTaskId}}" disabled="{{!!busyId || !!pendingCancel}}" data-id="{{selectedTaskId}}" bindtap="requestCancel">{{taskDetail.task.status === 'PRINTING' || taskDetail.task.status === 'STARTING' || taskDetail.task.status === 'PAUSED' ? '申请停止制作' : '申请取消订单'}}</button>
+      </view>
+      <view class="section-subtitle">订单进度</view>
+      <view wx:if="{{!taskDetail.events.length}}" class="muted">暂无进度记录。</view>
+      <view wx:for="{{taskDetail.events}}" wx:key="createdAt" class="detail-line"><text>{{item.note}}</text><text class="muted">{{item.createdAtLabel}}</text></view>
+      <view class="section-subtitle">问题反馈记录</view>
+      <view wx:if="{{!taskDetail.issues.length}}" class="muted">还没有问题反馈。</view>
+      <view wx:for="{{taskDetail.issues}}" wx:key="id" class="issue-line"><view>{{item.typeLabel}} · {{item.reporter}}</view><view wx:if="{{item.description}}" class="muted">{{item.description}}</view><view class="muted">{{item.createdAtLabel}} · {{item.status === 'OPEN' ? '处理中' : '已处理'}}<text wx:if="{{item.resolutionNote}}"> · {{item.resolutionNote}}</text></view></view>
+      <view class="section-subtitle">反馈作品问题</view>
+      <view wx:if="{{pendingIssue}}" class="request-notice">这笔反馈已保存在本机。重试会使用原内容和幂等键，不会创建新的请求。</view>
+      <picker mode="selector" range="{{issueTypes}}" range-key="label" value="{{issueTypeIndex}}" disabled="{{!!pendingIssue}}" bindchange="onIssueTypeChange"><view class="filter-chip">{{issueTypes[issueTypeIndex].label}} ▾</view></picker>
+      <textarea class="input issue-description" maxlength="500" placeholder="补充说明（可选，最多 500 字）" value="{{issueDescription}}" disabled="{{busyId === selectedTaskId || !!pendingIssue}}" bindinput="onIssueDescription" />
+      <button wx:if="{{!pendingIssue || !pendingIssue.retryBlocked}}" class="secondary" loading="{{busyId === selectedTaskId}}" disabled="{{!!busyId}}" bindtap="reportIssue">{{pendingIssue ? '安全重试同一反馈' : '提交问题反馈'}}</button>
+      <view wx:if="{{pendingIssue.retryBlocked}}" class="muted">先刷新并检查反馈记录。只有确认反馈已记录，或已联系管理员核对后，才清理本机待办。</view>
+      <button wx:if="{{pendingIssue.retryBlocked}}" class="secondary" loading="{{detailLoading}}" disabled="{{!!busyId || detailLoading}}" bindtap="refreshIssueRecords">刷新反馈记录</button>
+      <button wx:if="{{pendingIssue.retryBlocked}}" class="secondary" disabled="{{!!busyId}}" bindtap="acknowledgePendingIssue">我已核对并清理本机待办</button>
+    </block>
+  </view>
+</view>

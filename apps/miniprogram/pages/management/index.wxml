@@ -1,0 +1,46 @@
+<view class="page">
+  <view class="muted">{{user.role === 'TECH' ? '技术员管理工具' : '门店管理'}}</view>
+  <view class="title">账号与班级</view>
+  <button class="secondary schedule-link" bindtap="goSchedule">班级排课与临时调课</button>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <view wx:if="{{notice}}" class="notice">{{notice}}</view>
+
+  <view class="card">
+    <view class="section-title">新建班级</view>
+    <view class="row"><input class="input compact" placeholder="例如：练习班" value="{{newClassName}}" bindinput="onClassNameInput" /><button class="small-action" loading="{{busy}}" bindtap="createClass">创建</button></view>
+    <view class="muted">当前 {{classes.length}} 个班级</view>
+  </view>
+
+  <view class="card">
+    <view class="section-title">创建账号</view>
+    <view class="row form-row"><text class="form-label">角色</text><picker mode="selector" range="{{roleOptions}}" value="{{roleIndex}}" bindchange="onRoleChange"><view class="filter-chip">{{roleOptions[roleIndex]}} ▾</view></picker></view>
+    <input class="input" placeholder="登录账号（2–32 位）" value="{{login}}" maxlength="32" bindinput="onLoginInput" />
+    <input class="input" placeholder="姓名" value="{{displayName}}" maxlength="20" bindinput="onNameInput" />
+    <view wx:if="{{role !== 'ADMIN'}}" class="row form-row"><text class="form-label">加入班级</text><picker mode="selector" range="{{classOptions}}" value="{{classIndex}}" bindchange="onClassChange"><view class="filter-chip">{{classOptions[classIndex]}} ▾</view></picker></view>
+    <view class="hint">{{role === 'STUDENT' ? '学生不登录，创建后不生成密码。' : '系统会创建一个临时密码，并仅展示一次。'}}</view>
+    <button wx:if="{{uncertainLogin}}" class="secondary action" loading="{{busy}}" disabled="{{busy}}" bindtap="verifyCreateResult">核对 {{uncertainLogin}} 的创建结果</button>
+    <button class="primary action" loading="{{busy}}" disabled="{{busy || uncertainLogin}}" bindtap="createAccount">创建{{roleOptions[roleIndex]}}</button>
+  </view>
+
+  <view class="section-heading row"><view class="section-title">账号列表</view><picker mode="selector" range="{{filterOptions}}" value="{{filterRole === '' ? 0 : filterRole === 'STUDENT' ? 1 : filterRole === 'TEACHER' ? 2 : 3}}" bindchange="onFilterChange"><view class="filter-chip">筛选 ▾</view></picker></view>
+  <view class="row search-row"><input class="input search" placeholder="搜索姓名或账号" value="{{query}}" bindinput="onQueryInput" confirm-type="search" bindconfirm="search" /><button class="small-action" bindtap="search">查找</button></view>
+  <view wx:if="{{loading}}" class="card muted">正在加载…</view>
+  <view wx:elif="{{!accounts.length}}" class="card muted empty">没有匹配的账号。</view>
+  <view wx:for="{{accounts}}" wx:key="id" class="card account">
+    <view class="row"><view class="account-name">{{item.name}}</view><text class="pill">{{item.roleLabel}}</text></view>
+    <view class="account-login">{{item.login}}</view>
+    <view class="muted">{{item.classes || '未分班'}} · {{item.statusLabel}}</view>
+    <button wx:if="{{item.role === 'STUDENT'}}" class="secondary status-action" data-id="{{item.id}}" bindtap="openStudent">查看学生档案</button>
+    <button wx:if="{{item.role === 'TEACHER'}}" class="secondary status-action" data-id="{{item.id}}" bindtap="openStudent">查看教师档案</button>
+    <button wx:if="{{item.role !== 'STUDENT' && !item.isSelf}}" class="secondary status-action" disabled="{{busy}}" data-id="{{item.id}}" bindtap="resetPassword">重置临时密码</button>
+    <view wx:if="{{item.editingMembership && item.role !== 'ADMIN'}}" class="membership-editor">
+      <view class="hint">勾选该账号负责或所属的班级</view>
+      <checkbox-group data-id="{{item.id}}" bindchange="onMembershipChange">
+        <label wx:for="{{item.membershipClasses}}" wx:for-item="classItem" wx:key="id" class="membership-option"><checkbox value="{{classItem.id}}" checked="{{classItem.checked}}" color="#cf3d34" />{{classItem.name}}</label>
+      </checkbox-group>
+      <view class="row"><button class="secondary status-action" data-id="{{item.id}}" bindtap="editMembership">取消</button><button class="primary status-action" loading="{{busy}}" data-id="{{item.id}}" bindtap="saveMembership">保存班级</button></view>
+    </view>
+    <button wx:elif="{{item.role !== 'ADMIN'}}" class="secondary status-action" disabled="{{busy}}" data-id="{{item.id}}" bindtap="editMembership">调整班级</button>
+    <button class="secondary status-action" disabled="{{busy}}" data-id="{{item.id}}" bindtap="toggleStatus">{{item.status === 'ACTIVE' ? '停用账号' : '恢复账号'}}</button>
+  </view>
+</view>

@@ -1,0 +1,127 @@
+<view class="page">
+  <view class="muted">管理员专属 · 学生动态档案</view>
+  <view wx:if="{{loading}}" class="card muted">正在加载档案…</view>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <block wx:if="{{profile}}">
+    <view class="title">{{profile.student.name}}</view>
+    <view class="card identity">
+      <view class="row"><text>账号</text><text>{{profile.student.login}}</text></view>
+      <view class="row"><text>在读状态</text><text>{{profile.student.status === 'ACTIVE' ? '在读' : '已停用'}}</text></view>
+      <view class="row"><text>年级</text><text>{{profile.student.grade || '未记录'}}</text></view>
+      <view class="row"><text>班级</text><text class="class-value">{{profile.classesLabel}}</text></view>
+      <view class="row"><text>建档日期</text><text>{{profile.student.createdDateLabel}}</text></view>
+    </view>
+
+    <view class="summary-grid">
+      <view class="summary"><text class="number">{{profile.points.available}}</text><text class="muted">可用积分</text></view>
+      <view class="summary"><text class="number">{{profile.attendanceSummary.present}}</text><text class="muted">累计到课</text></view>
+      <view class="summary"><text class="number">{{profile.attendanceSummary.last30Days}}</text><text class="muted">近30天上课</text></view>
+      <view class="summary"><text class="number">{{profile.attendanceSummary.absent}}</text><text class="muted">累计缺课</text></view>
+    </view>
+
+    <view class="row section-row"><view class="section-title">报名与课包</view><button wx:if="{{coursePackagesEnabled}}" class="secondary add-course" bindtap="toggleCourseForm">{{formOpen ? '收起' : '新增'}}</button></view>
+    <view wx:if="{{!coursePackagesEnabled}}" class="hint">本门店已关闭课包管理功能；可查看历史课包和流水，写入操作不可用。</view>
+    <view wx:if="{{formOpen && coursePackagesEnabled}}" class="card course-form">
+      <view class="muted">日期按门店时区保存；金额只记录已发生的实付事实。</view>
+      <input class="input" placeholder="课程类型，例如：书法基础" value="{{courseType}}" maxlength="80" disabled="{{savingCourse || retryLocked}}" bindinput="onCourseType" />
+      <input class="input" placeholder="课包名称" value="{{packageName}}" maxlength="100" disabled="{{savingCourse || retryLocked}}" bindinput="onPackageName" />
+      <view class="row credit-row">
+        <view class="credit-field"><text class="form-label">购买课时</text><input class="input number-input" type="number" value="{{purchasedCredits}}" disabled="{{savingCourse || retryLocked}}" bindinput="onPurchasedCredits" /></view>
+        <view class="credit-field"><text class="form-label">赠送课时</text><input class="input number-input" type="number" value="{{giftedCredits}}" disabled="{{savingCourse || retryLocked}}" bindinput="onGiftedCredits" /></view>
+      </view>
+      <input class="input" type="digit" placeholder="实付金额（元，可不填）" value="{{paidAmount}}" disabled="{{savingCourse || retryLocked}}" bindinput="onPaidAmount" />
+      <view class="form-row"><text>报名日期</text><picker mode="date" disabled="{{savingCourse || retryLocked}}" value="{{enrolledAt}}" bindchange="onEnrolledAt"><view class="filter-chip">{{enrolledAt}} ▾</view></picker></view>
+      <view class="form-row"><text>购买日期</text><picker mode="date" disabled="{{savingCourse || retryLocked}}" value="{{purchasedAt}}" bindchange="onPurchasedAt"><view class="filter-chip">{{purchasedAt}} ▾</view></picker></view>
+      <view class="form-row"><text>有效开始</text><picker mode="date" disabled="{{savingCourse || retryLocked}}" value="{{validFrom}}" bindchange="onValidFrom"><view class="filter-chip">{{validFrom}} ▾</view></picker></view>
+      <view class="form-row"><text>设置到期日</text><switch checked="{{expiryEnabled}}" disabled="{{savingCourse || retryLocked}}" bindchange="onExpiryToggle" color="#cf3d34" /></view>
+      <view wx:if="{{expiryEnabled}}" class="form-row"><text>到期日期</text><picker mode="date" disabled="{{savingCourse || retryLocked}}" value="{{expiresAt}}" start="{{validFrom}}" bindchange="onExpiresAt"><view class="filter-chip">{{expiresAt || '选择日期'}} ▾</view></picker></view>
+      <view wx:if="{{pendingEnrollmentId}}" class="hint">报名已记录；继续提交只会补建课包，不会重复创建报名。</view>
+      <view wx:if="{{retryLocked}}" class="hint">上次请求结果待确认；请保持表单不变并重试，系统会使用同一幂等键继续处理。</view>
+      <button class="primary course-save" loading="{{savingCourse}}" disabled="{{savingCourse}}" bindtap="saveCoursePackage">{{retryLocked ? '安全重试' : pendingEnrollmentId ? '继续创建课包' : '记录报名与课包'}}</button>
+    </view>
+
+    <view class="section-title">课包与剩余课时</view>
+    <view wx:if="{{!profile.packages.length}}" class="card muted">没有课包记录。</view>
+    <view wx:for="{{profile.packages}}" wx:key="id" class="card package">
+      <view class="row"><text class="item-title">{{item.name}}</text><text class="pill">{{item.statusLabel}}</text></view>
+      <view class="row"><text class="muted">剩余课时</text><text class="balance">{{item.balance}}</text></view>
+      <view class="muted">购买 {{item.purchasedCredits}} · 赠送 {{item.giftedCredits}} · 实付 {{item.paidLabel}}</view>
+      <view class="muted">有效期至：{{item.expiryLabel}}</view>
+      <view wx:if="{{coursePackagesEnabled && (item.status === 'ACTIVE' || item.status === 'PAUSED')}}" class="row package-actions">
+        <button wx:if="{{item.status === 'ACTIVE'}}" class="secondary" loading="{{savingPackageStatus === item.id}}" disabled="{{savingPackageStatus || savingPackageEntry || packageEntryPending || pendingPackageEntryOther}}" data-id="{{item.id}}" data-status="PAUSED" bindtap="setPackageStatus">暂停课包</button>
+        <button wx:if="{{item.status === 'PAUSED'}}" class="secondary" loading="{{savingPackageStatus === item.id}}" disabled="{{savingPackageStatus || savingPackageEntry || packageEntryPending || pendingPackageEntryOther}}" data-id="{{item.id}}" data-status="ACTIVE" bindtap="setPackageStatus">恢复课包</button>
+        <button wx:if="{{item.balance > 0}}" class="secondary" disabled="{{savingPackageStatus || savingPackageEntry || packageEntryPending || pendingPackageEntryOther}}" data-id="{{item.id}}" data-kind="ADJUSTMENT" bindtap="openPackageEntry">调整课时</button>
+        <button wx:if="{{item.balance > 0 && item.paidAmountCents > 0}}" class="secondary" disabled="{{savingPackageStatus || savingPackageEntry || packageEntryPending || pendingPackageEntryOther}}" data-id="{{item.id}}" data-kind="REFUND" bindtap="openPackageEntry">登记退款</button>
+      </view>
+      <view wx:if="{{coursePackagesEnabled && packageEntryId === item.id}}" class="package-entry-form">
+        <view class="muted">{{packageEntryKind === 'REFUND' ? '登记真实退款与退回课时；退款金额不能超过已记录实付。' : '记录可追溯的课时调整；不能把余额调成负数。'}}</view>
+        <view wx:if="{{packageEntryPending}}" class="hint">结果待确认。表单已锁定，点击安全重试会使用原始内容和幂等键。</view>
+        <view wx:if="{{packageEntryKind === 'ADJUSTMENT'}}" class="row entry-fields"><picker mode="selector" range="{{packageEntryDirectionOptions}}" value="{{packageEntryDirectionIndex}}" disabled="{{savingPackageEntry || packageEntryPending}}" bindchange="onPackageEntryDirection"><view class="filter-chip">{{packageEntryDirectionOptions[packageEntryDirectionIndex]}} ▾</view></picker><input class="input number-input" type="number" placeholder="课时数" value="{{packageEntryDelta}}" disabled="{{savingPackageEntry || packageEntryPending}}" bindinput="onPackageEntryDelta" /></view>
+        <view wx:if="{{packageEntryKind === 'REFUND'}}" class="row entry-fields"><input class="input number-input" type="number" placeholder="退回课时" value="{{packageEntryDelta}}" disabled="{{savingPackageEntry || packageEntryPending}}" bindinput="onPackageEntryDelta" /><input class="input number-input" type="digit" placeholder="退款金额（元）" value="{{packageEntryRefundAmount}}" disabled="{{savingPackageEntry || packageEntryPending}}" bindinput="onPackageEntryRefundAmount" /></view>
+        <input class="input" placeholder="业务原因（必填）" maxlength="500" value="{{packageEntryReason}}" disabled="{{savingPackageEntry || packageEntryPending}}" bindinput="onPackageEntryReason" />
+        <view class="row package-actions"><button class="secondary" disabled="{{savingPackageEntry || packageEntryPending}}" bindtap="closePackageEntry">取消</button><button class="primary" loading="{{savingPackageEntry}}" disabled="{{savingPackageEntry}}" bindtap="savePackageEntry">{{packageEntryPending ? '安全重试' : packageEntryKind === 'REFUND' ? '确认退款记录' : '确认课时调整'}}</button></view>
+      </view>
+    </view>
+
+    <view class="section-title">最近到课记录</view>
+    <view wx:if="{{!profile.attendance.length}}" class="card muted">没有课堂记录。</view>
+    <view wx:for="{{profile.attendance}}" wx:key="sessionId" class="card compact-card">
+      <view class="row"><text class="item-title">{{item.className || '个人课程'}}</text><text class="pill">{{item.attendanceLabel}}</text></view>
+      <view class="muted">{{item.dateLabel}} · {{item.sessionLabel}}</view>
+      <view wx:if="{{item.makeupLabel}}" class="muted">{{item.makeupLabel}}</view>
+      <button wx:if="{{item.canArrangeMakeup}}" class="secondary correction-button" data-id="{{item.sessionId}}" bindtap="arrangeMakeup">安排补课</button>
+      <button wx:if="{{item.canCorrect && attendanceCorrectionId !== item.sessionId}}" class="secondary correction-button" disabled="{{savingAttendanceCorrection || attendanceCorrectionPending}}" data-id="{{item.sessionId}}" bindtap="openAttendanceCorrection">更正到课</button>
+      <view wx:if="{{attendanceCorrectionId === item.sessionId}}" class="correction-form">
+        <view class="muted">更正会同步处理对应课时账本，并保留操作审计。</view>
+        <view wx:if="{{attendanceCorrectionPending}}" class="hint">{{attendanceCorrectionRetryBlocked ? '请求结果无法自动确认。点击下方按钮只会读取最新课堂状态，不会再次扣课。' : '结果待确认；安全重试会使用原请求与幂等键。'}}</view>
+        <view class="form-row"><text>更正为</text><picker mode="selector" range="{{attendanceCorrectionOptions}}" value="{{attendanceCorrectionIndex}}" disabled="{{attendanceCorrectionPending || savingAttendanceCorrection}}" bindchange="onAttendanceCorrectionStatus"><view class="filter-chip">{{attendanceCorrectionOptions[attendanceCorrectionIndex]}} ▾</view></picker></view>
+        <textarea class="input correction-reason" maxlength="500" placeholder="更正原因（至少 2 个字）" value="{{attendanceCorrectionReason}}" disabled="{{attendanceCorrectionPending || savingAttendanceCorrection}}" bindinput="onAttendanceCorrectionReason" />
+        <view class="row package-actions"><button wx:if="{{!attendanceCorrectionPending}}" class="secondary" disabled="{{savingAttendanceCorrection}}" bindtap="closeAttendanceCorrection">取消</button><button class="primary" loading="{{savingAttendanceCorrection}}" disabled="{{savingAttendanceCorrection || (attendanceCorrectionPending && !attendanceCorrectionRetryBlocked)}}" bindtap="saveAttendanceCorrection">{{attendanceCorrectionPending ? attendanceCorrectionRetryBlocked ? '核对最新记录' : '安全重试' : '保存更正'}}</button></view>
+      </view>
+    </view>
+
+    <view class="section-title">最近兑换与交付</view>
+    <view wx:if="{{!profile.orders.length}}" class="card muted">没有兑换记录。</view>
+    <view wx:for="{{profile.orders}}" wx:key="id" class="card compact-card">
+      <view class="row"><text class="item-title">{{item.item}}</text><text class="pill">{{item.statusLabel}}</text></view>
+      <view class="muted">{{item.taskNo}} · {{item.dateLabel}}<text wx:if="{{item.pickupDateLabel}}"> · {{item.pickupDateLabel}} 已交付</text></view>
+    </view>
+
+    <view class="section-title">学生跟进</view>
+    <view class="muted followup-note">提醒只根据已记录的课堂和课包事实生成；后续变化只作观察，不代表因果。</view>
+    <view wx:if="{{followupLoadError}}" class="hint followup-load-error">{{followupLoadError}} <text class="link" bindtap="refreshFollowups">重试</text></view>
+    <view wx:if="{{!followupInsights.length && !followups.length}}" class="card muted">目前没有待跟进提醒或历史跟进记录。</view>
+    <view wx:for="{{followupInsights}}" wx:key="id" class="card followup-card">
+      <view class="row"><text class="item-title">{{item.typeLabel}}</text><text class="pill">待建立</text></view>
+      <view class="followup-issue">{{item.issue}}</view>
+      <view class="muted">依据：{{item.evidenceLabel}}</view>
+      <button class="secondary followup-button" data-id="{{item.id}}" bindtap="startFollowup">记录跟进</button>
+    </view>
+    <view wx:if="{{selectedInsight}}" class="card followup-form">
+      <view class="item-title">{{selectedInsight.typeLabel}} · {{selectedInsight.issue}}</view>
+      <view class="muted">依据：{{selectedInsight.evidenceLabel}}</view>
+      <view wx:if="{{error}}" class="error">{{error}}</view>
+      <textarea class="input followup-textarea" maxlength="2000" placeholder="准备采取什么行动？例如：了解情况并协商合适的补课时间" value="{{followupAction}}" disabled="{{creatingFollowup}}" bindinput="onFollowupAction" />
+      <view class="form-row"><text>下次跟进（可选）</text><picker mode="date" value="{{followupNextAt}}" disabled="{{creatingFollowup}}" bindchange="onFollowupNextAt"><view class="filter-chip">{{followupNextAt || '选择日期'}} ▾</view></picker></view>
+      <view class="row followup-actions"><button class="secondary" disabled="{{creatingFollowup}}" bindtap="cancelFollowup">取消</button><button class="primary" loading="{{creatingFollowup}}" disabled="{{creatingFollowup || followupAction.length < 2}}" bindtap="createFollowup">创建跟进</button></view>
+      <view wx:if="{{followupKey}}" class="muted">请求结果不确定时，请保持内容不变并重试，避免重复创建。</view>
+    </view>
+    <view wx:for="{{followups}}" wx:key="id" class="card followup-card">
+      <view class="row"><text class="item-title">{{item.typeLabel}} · {{item.statusLabel}}</text></view>
+      <view class="followup-issue">{{item.issue}}</view>
+      <view>跟进措施：{{item.action}}</view>
+      <view class="muted">负责：{{item.assignee || '未指定'}} · 建立于 {{item.createdDateLabel}}<text wx:if="{{item.nextFollowupAt}}"> · 下次跟进 {{item.nextDateLabel}}</text></view>
+      <view wx:if="{{item.result}}" class="followup-result">处理结果：{{item.result}}</view>
+      <block wx:if="{{item.status === 'OPEN' || item.status === 'WAITING'}}">
+        <textarea class="input followup-textarea" maxlength="2000" placeholder="记录联系或处理结果；标记已解决时必填" value="{{item.resultInput}}" data-index="{{index}}" bindinput="onFollowupResult" />
+        <view class="row followup-actions"><button class="secondary" data-index="{{index}}" data-status="WAITING" bindtap="updateFollowup">继续跟进</button><button class="primary" data-index="{{index}}" data-status="RESOLVED" disabled="{{item.resultInput.length < 2}}" bindtap="updateFollowup">标记已解决</button><button class="secondary" data-index="{{index}}" data-status="CLOSED" bindtap="updateFollowup">关闭</button></view>
+      </block>
+    </view>
+
+    <view class="section-title">个人时间线</view>
+    <view wx:if="{{!timeline.length}}" class="card muted">暂无时间线记录。</view>
+    <view wx:for="{{timeline}}" wx:key="referenceId" class="timeline-row">
+      <view class="timeline-dot"></view><view class="timeline-content"><view class="item-title">{{item.label}}</view><view class="muted">{{item.dateLabel}}<text wx:if="{{item.detail}}"> · {{item.detail}}</text></view></view>
+    </view>
+  </block>
+</view>

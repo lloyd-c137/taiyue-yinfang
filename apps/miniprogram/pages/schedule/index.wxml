@@ -1,0 +1,64 @@
+<view class="page">
+  <view class="muted">管理员与 TECH · 门店时区 {{timezone}}</view>
+  <view class="title">排课管理</view>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <view wx:if="{{notice}}" class="notice">{{notice}}</view>
+
+  <view class="card target-card">
+    <view class="section-title">排课对象</view>
+    <view class="form-row"><text>安排给</text><picker mode="selector" range="{{targetOptions}}" value="{{targetIndex}}" disabled="{{busy || makeupForSessionId}}" bindchange="onTargetChange"><view class="filter-chip">{{targetOptions[targetIndex]}} ▾</view></picker></view>
+    <picker wx:if="{{targetType === 'CLASS'}}" mode="selector" range="{{classOptions}}" value="{{classIndex}}" disabled="{{busy}}" bindchange="onClassChange"><view class="filter-chip">{{classOptions[classIndex] || '请选择班级'}} ▾</view></picker>
+    <block wx:else>
+      <view wx:if="{{!makeupForSessionId}}" class="row student-search"><input class="input" placeholder="姓名、账号或拼音首字母" value="{{studentQuery}}" disabled="{{busy}}" bindinput="onStudentQueryInput" confirm-type="search" bindconfirm="searchStudents" /><button class="small-action" loading="{{loading}}" disabled="{{loading || busy}}" bindtap="searchStudents">搜索</button></view>
+      <view wx:if="{{selectedStudent}}" class="selected-student">已选：{{selectedStudent.name}}（{{selectedStudent.login}}）</view>
+      <view wx:for="{{studentResults}}" wx:key="id" class="student-result" data-id="{{item.id}}" bindtap="selectStudent"><text>{{item.name}}</text><text class="muted">{{item.login}}</text></view>
+    </block>
+  </view>
+
+  <view class="card create-card">
+    <view class="section-title">安排一节课程</view>
+    <view class="form-row"><text>课程类型</text><picker mode="selector" range="{{sourceOptions}}" value="{{sourceIndex}}" disabled="{{busy || makeupForSessionId}}" bindchange="onSourceChange"><view class="filter-chip">{{sourceOptions[sourceIndex]}} ▾</view></picker></view>
+    <view wx:if="{{makeupForSessionId}}" class="hint">补课来源：{{makeupForLabel}} 的已完成请假/缺课记录。创建后会自动关联；同一条记录不能重复安排。</view>
+    <view wx:if="{{makeupPending}}" class="hint">补课创建结果尚未确认，日期和时间已锁定。{{makeupRetryBlocked ? '请先返回档案核对补课状态。' : '重试会复用原请求和幂等键。'}}</view>
+    <view class="form-row"><text>日期</text><picker mode="date" value="{{date}}" start="{{date}}" disabled="{{busy || makeupPending}}" bindchange="onDateChange"><view class="filter-chip">{{date}} ▾</view></picker></view>
+    <view class="form-row"><text>开始时间</text><picker mode="time" value="{{time}}" disabled="{{busy || makeupPending}}" bindchange="onTimeChange"><view class="filter-chip">{{time}} ▾</view></picker></view>
+    <view class="form-row"><text>课程时长</text><picker mode="selector" range="{{durationOptions}}" value="{{durationIndex}}" disabled="{{busy || makeupPending}}" bindchange="onDurationChange"><view class="filter-chip">{{durationOptions[durationIndex]}} ▾</view></picker></view>
+    <view class="hint">系统会按门店时区检查时间冲突，并保存应到学生名单。</view>
+    <button class="primary action" loading="{{busy}}" disabled="{{busy || makeupRetryBlocked || (targetType === 'CLASS' && !classes.length) || (targetType === 'STUDENT' && !selectedStudent)}}" bindtap="createSession">{{makeupPending ? '安全重试补课' : source === 'MAKEUP' ? '创建补课' : '创建临时课程'}}</button>
+  </view>
+
+  <view class="card create-card">
+    <view class="section-title">{{editingRuleId ? '调整每周固定排课' : '设置每周固定排课'}}</view>
+    <view class="form-row"><text>每周</text><picker mode="selector" range="{{weekdayOptions}}" value="{{ruleWeekdayIndex}}" disabled="{{busy || ruleRevisionPending}}" bindchange="onWeekdayChange"><view class="filter-chip">{{weekdayOptions[ruleWeekdayIndex]}} ▾</view></picker></view>
+    <view class="form-row"><text>开始时间</text><picker mode="time" value="{{ruleTime}}" disabled="{{busy || ruleRevisionPending}}" bindchange="onRuleTimeChange"><view class="filter-chip">{{ruleTime}} ▾</view></picker></view>
+    <view class="form-row"><text>课程时长</text><picker mode="selector" range="{{ruleDurationOptions}}" value="{{ruleDurationIndex}}" disabled="{{busy || ruleRevisionPending}}" bindchange="onRuleDurationChange"><view class="filter-chip">{{ruleDurationOptions[ruleDurationIndex]}} ▾</view></picker></view>
+    <view class="form-row"><text>开始日期</text><picker mode="date" value="{{ruleValidFrom}}" start="{{date}}" disabled="{{busy || ruleRevisionPending}}" bindchange="onValidFromChange"><view class="filter-chip">{{ruleValidFrom}} ▾</view></picker></view>
+    <view class="form-row"><text>长期有效</text><switch checked="{{ruleIndefinite}}" disabled="{{busy || ruleRevisionPending}}" bindchange="onIndefiniteChange" color="#cf3d34" /></view>
+    <view wx:if="{{!ruleIndefinite}}" class="form-row"><text>结束日期</text><picker mode="date" value="{{ruleValidUntil}}" start="{{ruleValidFrom}}" disabled="{{busy || ruleRevisionPending}}" bindchange="onValidUntilChange"><view class="filter-chip">{{ruleValidUntil || '选择日期'}} ▾</view></picker></view>
+    <view class="hint">调整会保留已发生的课堂；新规则生效日之后未开始的旧课会取消，并按新课表重新生成。</view>
+    <view wx:if="{{ruleRevisionPending}}" class="hint">调整结果尚未确认。保持原内容，重试将复用原请求；{{ruleRevisionRetryBlocked ? '已超过安全重试时限，请先核对固定课表。' : ''}}</view>
+    <button class="secondary action" loading="{{busy}}" disabled="{{busy || ruleRevisionRetryBlocked || (targetType === 'CLASS' && !classes.length) || (targetType === 'STUDENT' && !selectedStudent)}}" bindtap="createRule">{{ruleRevisionPending ? '使用原请求重试' : (editingRuleId ? '保存课表调整' : '保存固定课表')}}</button>
+    <button wx:if="{{editingRuleId}}" class="text-button" disabled="{{busy || ruleRevisionPending}}" bindtap="cancelEditRule">取消编辑</button>
+  </view>
+
+  <view class="section-title section-gap">未来 14 天课程</view>
+  <view wx:if="{{loading}}" class="card muted">正在加载排课…</view>
+  <view wx:elif="{{!sessions.length}}" class="card muted empty">近期没有课程安排。</view>
+  <view wx:for="{{sessions}}" wx:key="id" class="card session-card">
+    <view class="row"><text class="session-target">{{item.targetLabel}}</text><text class="pill">{{item.statusLabel}}</text></view>
+    <view class="session-time">{{item.dateLabel}} {{item.timeLabel}}</view>
+    <view class="muted">{{item.sourceLabel}} · 应到 {{item.rosterSize}} 人</view>
+    <button wx:if="{{item.status === 'SCHEDULED'}}" class="secondary cancel" disabled="{{busy}}" data-id="{{item.id}}" bindtap="cancelSession">取消课程</button>
+  </view>
+
+  <view class="section-title section-gap">固定排课规则</view>
+  <view wx:if="{{!rules.length}}" class="card muted">尚未设置固定课表；当前可创建临时课程。</view>
+  <view wx:for="{{rules}}" wx:key="id" class="card rule-card">
+    <view class="row"><text class="session-target">{{item.targetLabel}}</text><text class="pill">{{item.status === 'ACTIVE' ? '生效中' : item.status === 'PAUSED' ? '已暂停' : '已结束'}}</text></view>
+    <view class="session-time">每{{item.dayLabel}} {{item.startsLocal}} · {{item.durationMinutes}} 分钟</view>
+    <view class="muted">{{item.periodLabel}}</view>
+    <button wx:if="{{item.status === 'ACTIVE'}}" class="secondary cancel" disabled="{{busy}}" data-id="{{item.id}}" bindtap="startEditRule">调整固定课表</button>
+    <button wx:if="{{item.status === 'ACTIVE'}}" class="secondary cancel" disabled="{{busy}}" data-id="{{item.id}}" bindtap="generateRule">生成未来两周课程</button>
+    <button wx:if="{{item.status !== 'ENDED'}}" class="secondary cancel" disabled="{{busy}}" data-id="{{item.id}}" bindtap="stopRule">结束固定课表</button>
+  </view>
+</view>

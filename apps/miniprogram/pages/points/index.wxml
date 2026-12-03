@@ -1,0 +1,40 @@
+<view class="page">
+  <view class="muted">老师工作台 · 积分账本</view>
+  <view class="title">给一位学生登分</view>
+  <view wx:if="{{quota}}" class="quota-card">
+    <view><view class="quota-title">今日发分额度</view><view class="muted">每位学生每次最多 {{quota.singleGrantMax}} 分</view></view>
+    <text class="quota-value">{{quota.granted}} / {{quota.limit}}</text>
+  </view>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <view wx:if="{{notice}}" class="success">{{notice}}</view>
+  <view wx:if="{{retryLocked}}" class="hint">{{pendingGrant.retryBlocked ? '这笔发分结果仍不确定，已暂停重试。请核对积分流水，无法确认时联系管理员。' : '检测到尚未确认的发分操作。继续重试会使用原请求与幂等键。'}}</view>
+
+  <view class="card select-card">
+    <view class="row"><view class="section-title">选择学生</view><picker mode="selector" range="{{classOptions}}" value="{{classIndex}}" disabled="{{retryLocked}}" bindchange="onClassChange"><view class="filter-chip">{{classOptions[classIndex]}} ▾</view></picker></view>
+    <view class="row search-row"><input class="input search-input" placeholder="姓名、账号或拼音首字母" value="{{query}}" disabled="{{retryLocked}}" bindinput="onQuery" confirm-type="search" bindconfirm="searchStudents" /><button class="secondary search-button" disabled="{{retryLocked || loading}}" bindtap="searchStudents">查找</button></view>
+    <view wx:if="{{loading}}" class="muted">正在读取学生…</view>
+    <view wx:elif="{{!students.length}}" class="muted">没有找到当前老师负责的学生。</view>
+    <view wx:for="{{students}}" wx:key="id" class="student-choice {{selectedStudent.id === item.id ? 'selected' : ''}}" data-id="{{item.id}}" bindtap="selectStudent">
+      <view class="student-main"><view class="student-name">{{item.name}}</view><view class="muted">{{item.classes || '未分班'}} · 可用 {{item.available}} 分</view></view>
+      <text class="select-mark">{{selectedStudent.id === item.id ? '已选' : '选择'}}</text>
+    </view>
+  </view>
+
+  <view wx:if="{{selectedStudent}}" class="card grant-card">
+    <view class="row"><view><view class="section-title">奖励给 {{selectedStudent.name}}</view><view class="muted">记错可以立即撤回；不支持扣分。</view></view><view wx:if="{{wallet}}" class="balance">{{wallet.available}}<text> 分</text></view></view>
+    <view wx:if="{{walletLoading}}" class="muted">正在读取积分记录…</view>
+    <view class="section-subtitle">加多少分？</view>
+    <view class="amount-presets"><button wx:for="{{amountOptions}}" wx:key="*this" class="amount-option {{amount === item + '' ? 'chosen' : ''}}" data-amount="{{item}}" disabled="{{retryLocked}}" bindtap="chooseAmount">{{item}} 分</button></view>
+    <input class="input" type="number" value="{{amount}}" disabled="{{retryLocked}}" bindinput="onAmount" placeholder="输入 1 至 {{quota.singleGrantMax}} 的整数" />
+    <view class="section-subtitle">为什么奖励？</view>
+    <picker mode="selector" range="{{reasonOptions}}" range-key="label" value="{{reasonIndex}}" disabled="{{retryLocked || !reasonOptions.length}}" bindchange="onReasonChange"><view class="filter-chip reason-picker">{{reason}} ▾</view></picker>
+    <input class="input" value="{{note}}" maxlength="200" disabled="{{retryLocked}}" bindinput="onNote" placeholder="补充说明（可选）" />
+    <button class="primary grant-button" loading="{{granting}}" disabled="{{granting || (!pendingGrant && (retryLocked || !quota || !wallet || walletLoading))}}" bindtap="grant">{{granting ? '正在处理…' : pendingGrant && pendingGrant.retryBlocked ? '核对积分流水' : pendingGrant ? '安全重试' : '确认加分'}}</button>
+    <button wx:if="{{batchId}}" class="undo-button" loading="{{undoing}}" disabled="{{undoing}}" bindtap="undoGrant">点错了？撤回最近一次（{{lastGrantLabel}}）</button>
+  </view>
+
+  <view wx:if="{{wallet && wallet.items.length}}" class="card history-card">
+    <view class="section-title">最近积分记录</view>
+    <view wx:for="{{wallet.items}}" wx:key="id" class="history-row"><view><view>{{item.reason || item.kindLabel}}</view><view class="muted">{{item.timeLabel}} · {{item.actorName || '系统记录'}}</view></view><text class="history-amount {{item.amount > 0 ? 'positive' : ''}}">{{item.amount > 0 ? '+' : ''}}{{item.amount}}</text></view>
+  </view>
+</view>

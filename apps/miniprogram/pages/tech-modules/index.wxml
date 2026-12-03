@@ -1,0 +1,20 @@
+<view class="page">
+  <view class="row">
+    <view>
+      <view class="title">功能开关</view>
+      <view class="muted">当前打印模式：{{printMode === 'AUTO' ? '自动网关调度' : '人工接单打印'}}</view>
+    </view>
+    <text class="pill">TECH</text>
+  </view>
+  <view wx:if="{{loading}}" class="muted">正在读取开关状态…</view>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <view class="card">
+    <view wx:for="{{items}}" wx:key="key" class="mod-row">
+      <view class="mod-copy">
+        <view class="mod-name">{{item.name}}</view>
+        <view class="muted">{{item.desc}}</view>
+      </view>
+      <switch checked="{{item.enabled}}" disabled="{{savingKey === item.key}}" color="#1f7a4c" data-key="{{item.key}}" bindchange="toggleModule" />
+    </view>
+  </view>
+</view>

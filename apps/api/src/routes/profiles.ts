@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { Actor, Env, all, one, boundedListLimit, notFound, now, auditStmt, bad } from '../lib/core';
+import { Actor, Env, all, one, boundedListLimit, notFound, now, auditStmt, bad, storeTz } from '../lib/core';
 import { requireAuth, requireRole } from '../lib/auth';
 import { decrypt, encrypt } from '../lib/crypto';
 import { itemLabel, TaskRow } from '../services/tasks';
@@ -118,6 +118,9 @@ profiles.get('/students/:id', async (c) => {
       WHERE l.store_id=? AND l.student_id=? ORDER BY l.created_at DESC LIMIT 300`, actor.storeId, studentId),
     all<any>(db, `SELECT s.id AS sessionId,s.starts_at AS startsAt,s.ends_at AS endsAt,s.status AS sessionStatus,s.source,s.note,
       r.attendance_status AS status,r.snapshot_class_id AS classId,r.snapshot_student_name AS studentName,r.note AS attendanceNote,
+      (SELECT ml.status FROM lesson_makeup_links ml WHERE ml.store_id=s.store_id AND ml.original_session_id=s.id AND ml.student_id=r.student_id ORDER BY ml.created_at DESC,ml.rowid DESC LIMIT 1) AS makeupStatus,
+      (SELECT ms.starts_at FROM lesson_makeup_links ml JOIN lesson_sessions ms ON ms.id=ml.makeup_session_id AND ms.store_id=ml.store_id
+        WHERE ml.store_id=s.store_id AND ml.original_session_id=s.id AND ml.student_id=r.student_id ORDER BY ml.created_at DESC,ml.rowid DESC LIMIT 1) AS makeupStartsAt,
       c.name AS className FROM lesson_roster r JOIN lesson_sessions s ON s.id=r.lesson_session_id
       LEFT JOIN classes c ON c.id=r.snapshot_class_id AND c.store_id=s.store_id
       WHERE r.store_id=? AND r.student_id=? ORDER BY s.starts_at DESC LIMIT 300`, actor.storeId, studentId),
@@ -149,7 +152,7 @@ profiles.get('/students/:id', async (c) => {
     lastSession: sessions[0] ?? null,
   };
   const taskItems = orders.map((task) => ({ id: task.id, taskNo: task.task_no, at: task.created_at, item: itemLabel(task), points: task.points_total, status: task.status, pickedUpAt: task.picked_up_at, failureCode: task.failure_code }));
-  return c.json({ student, classes, memberships, enrollments, packages, creditLedger, attendance, attendanceSummary,
+  return c.json({ timezone: await storeTz(db, actor.storeId), student, classes, memberships, enrollments, packages, creditLedger, attendance, attendanceSummary,
     points: { balance: wallet?.balance ?? 0, held: wallet?.held ?? 0, available: (wallet?.balance ?? 0) - (wallet?.held ?? 0), ledger: points },
     orders: taskItems, wishlist: wishlist.map((x) => ({ ...x, isGoal: !!x.isGoal })) });
 });
@@ -174,6 +177,6 @@ profiles.get('/teachers/:id', async (c) => {
     row.studentsChanged.add(change.studentId); bySession.set(change.sessionId, row);
   }
   const classesTaught = [...bySession.values()].map((x) => ({ ...x, studentsChanged: x.studentsChanged.size }));
-  return c.json({ teacher, classes, history, teachingActions: classesTaught, attendanceActions, points,
+  return c.json({ timezone: await storeTz(db, actor.storeId), teacher, classes, history, teachingActions: classesTaught, attendanceActions, points,
     helpedOrders: helpedOrders.map((task) => ({ id: task.id, taskNo: task.task_no, studentId: task.student_id, at: task.created_at, item: itemLabel(task), status: task.status, pickedUpAt: task.picked_up_at, role: task.created_by === teacherId ? '协助兑换' : '成品交付' })) });
 });

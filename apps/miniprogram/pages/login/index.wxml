@@ -1,0 +1,29 @@
+<view class="page login-page">
+  <view class="brand">太悦印坊</view>
+  <view class="subtitle">老师与管理员工作台</view>
+  <view wx:if="{{sessionCheckState}}" class="card form">
+    <view class="label">登录信息已提交</view>
+    <view class="error">{{sessionCheckError}}</view>
+    <button wx:if="{{sessionCheckState === 'unavailable'}}" class="primary submit" loading="{{loading}}" disabled="{{loading}}" bindtap="retrySessionCheck">重新核验登录</button>
+    <view class="muted hint">核验成功后会继续进入工作台，不会重复创建会话。</view>
+  </view>
+  <view wx:else class="card form">
+    <view class="label">账号</view>
+    <input class="input" placeholder-class="input-placeholder" placeholder="请输入账号" value="{{login}}" bindinput="onLoginInput" />
+    <view class="label">密码</view>
+    <input class="input" placeholder-class="input-placeholder" placeholder="请输入密码" password value="{{password}}" bindinput="onPasswordInput" confirm-type="done" bindconfirm="submit" />
+    <view wx:if="{{error}}" class="error">{{error}}</view>
+    <button class="primary submit" loading="{{loading}}" disabled="{{loading}}" bindtap="submit">登录</button>
+    <view class="muted hint">使用太悦印坊现有工作账号登录</view>
+    <view class="server-toggle" bindtap="toggleServerConfig">
+      <text class="server-link">{{currentApiBase ? '服务器：' + currentApiBase + ' · 更改' : '配置 HTTPS 服务器地址'}}</text>
+    </view>
+    <view wx:if="{{showServerConfig}}" class="server-box">
+      <input class="input server-input" placeholder-class="input-placeholder" placeholder="https://taiyue.lloydev.site" value="{{apiBaseInput}}" bindinput="onApiBaseInput" />
+      <view class="row server-actions">
+        <button class="secondary server-btn" bindtap="useProductionOrigin">一键填线上域名</button>
+        <button class="primary server-btn" bindtap="saveApiBase">保存地址</button>
+      </view>
+    </view>
+  </view>
+</view>
