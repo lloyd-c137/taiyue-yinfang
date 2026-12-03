@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { isQuickUpSwipe, summarizeSwipe } from '../../lib/swipe';
+import { behaviorScore, recommend, type BehaviorSignal } from '../shared/recommend';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { COLORS, GRADE_BANDS, MODEL_CATEGORIES, SEAL_STYLES, buildDesign, gradeMatches, validateDesign } from '@taiyue/shared';
 import { api, fileUrl } from '../../lib/api';
 import { useMe, useModules } from '../../lib/auth';
 import { Avatar, Coin, Empty, HandleImg, Icon, Loading, SealPreview, Swatches, Toast } from '../../components/ui';
 import { Model, pickFont, shortTitle, socialTag, useFonts, useModels } from '../shared/catalog';
-import { newFlowId, track } from '../../lib/track';
+import { flushTracking, newFlowId, track } from '../../lib/track';
 
 /**
  * 极简 1 屏 + 1 右侧滑出定制抽屉「选品下单」工作台
@@ -24,23 +26,116 @@ export function RedeemWorkbench() {
   const [cat, setCat] = useState('');
   const [grade, setGrade] = useState<'ALL' | 'LOW' | 'HIGH'>('ALL');
   const [kw, setKw] = useState('');
+  const [recommended, setRecommended] = useState(true);
   const [activeModel, setActiveModel] = useState<Model | null>(null);
   const [toast, setToast] = useState<{ m: string; ok: boolean } | null>(null);
   const [flowId] = useState(() => newFlowId());
+  const visits = useRef(new Map<string, number>());
+  const gridRef = useRef<HTMLDivElement>(null);
+  const flushCardSignals = useRef<() => void>(() => {});
+  const behavior = useRef(new Map<string, Map<string, BehaviorSignal>>());
+  const readyStudents = useRef(new Set<string>());
+  const pending = useRef<Array<{ studentId: string; id: string; modelId: string; cardSeconds: number; detailSeconds: number; detailVisits: number; quickSwipes: number }>>([]);
+  const sending = useRef(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [appliedBehavior, setAppliedBehavior] = useState<Record<string, Map<string, BehaviorSignal>>>({});
+  const recordBehavior = (studentId: string, modelId: string, patch: Partial<BehaviorSignal>) => {
+    // The default first student is not an explicit selection.
+    if (selectedStudentId !== studentId) return;
+    let byModel = behavior.current.get(studentId);
+    if (!byModel) { byModel = new Map(); behavior.current.set(studentId, byModel); }
+    const previous = byModel.get(modelId) ?? { cardSeconds: 0, detailSeconds: 0, detailVisits: 0, quickSwipes: 0 };
+    // Once a signal reaches its scoring cap, further observations in this visit cannot change the result.
+    const change = { cardSeconds: Math.max(0, Math.min(12 - previous.cardSeconds, patch.cardSeconds ?? 0)),
+      detailSeconds: Math.max(0, Math.min(30 - previous.detailSeconds, patch.detailSeconds ?? 0)),
+      detailVisits: Math.max(0, Math.min(3 - previous.detailVisits, patch.detailVisits ?? 0)),
+      quickSwipes: Math.max(0, Math.min(2 - previous.quickSwipes, patch.quickSwipes ?? 0)) };
+    if (!Object.values(change).some(value => value > 0)) return;
+    byModel.set(modelId, { cardSeconds: previous.cardSeconds + change.cardSeconds, detailSeconds: previous.detailSeconds + change.detailSeconds,
+      detailVisits: previous.detailVisits + change.detailVisits, quickSwipes: previous.quickSwipes + change.quickSwipes });
+    pending.current.push({ studentId, modelId, id: crypto.randomUUID(), ...change });
+    if (document.visibilityState === 'hidden') void savePending();
+  };
+  const savePending = async () => {
+    if (sending.current) return;
+    const first = pending.current.find(e => readyStudents.current.has(e.studentId));
+    if (!first) return;
+    const batch = pending.current.filter(e => e.studentId === first.studentId).slice(0, 50);
+    const ids = new Set(batch.map(e => e.id));
+    sending.current = true;
+    let success = false;
+    try {
+      const response = await fetch('/api/v1/recommendation/behavior', { method: 'POST', credentials: 'same-origin', keepalive: true,
+        headers: { 'content-type': 'application/json', 'x-requested-with': 'taiyue' },
+        body: JSON.stringify({ studentId: first.studentId, events: batch.map(({ studentId: _sid, ...event }) => event) }) });
+      if (!response.ok) throw new Error('save failed');
+      pending.current = pending.current.filter(e => !ids.has(e.id));
+      success = true; setSaveFailed(false);
+    } catch { setSaveFailed(true); }
+    finally { sending.current = false; }
+    if (success && pending.current.some(e => readyStudents.current.has(e.studentId))) void savePending();
+  };
+  const applyBehavior = () => {
+    if (!selectedStudent || !behaviorQ.data) return;
+    flushCardSignals.current();
+    const combined = new Map<string, BehaviorSignal>(behaviorQ.data.items.map(item => [item.modelId, { cardSeconds: item.cardSeconds, detailSeconds: item.detailSeconds, detailVisits: item.detailVisits, quickSwipes: item.quickSwipes }]));
+    for (const [id, s] of behavior.current.get(selectedStudent.id) ?? []) {
+      const old = combined.get(id) ?? { cardSeconds: 0, detailSeconds: 0, detailVisits: 0, quickSwipes: 0 };
+      combined.set(id, { cardSeconds: old.cardSeconds + s.cardSeconds, detailSeconds: old.detailSeconds + s.detailSeconds,
+        detailVisits: old.detailVisits + s.detailVisits, quickSwipes: old.quickSwipes + s.quickSwipes });
+    }
+    setAppliedBehavior(current => {
+      const old = current[selectedStudent.id];
+      if (old && old.size === combined.size && [...combined].every(([id, value]) => old.has(id) && behaviorScore(old.get(id)) === behaviorScore(value))) return current;
+      return { ...current, [selectedStudent.id]: combined };
+    });
+  };
+  const touchStart = useRef<{ x: number; y: number; time: number; modelId: string | null; studentId: string | null } | null>(null);
 
   const classesQ = useQuery({ queryKey: ['classes'], queryFn: () => api<{ items: { id: string; name: string; students: number }[] }>('/classes') });
   const studentsQ = useQuery({
     queryKey: ['students', classId, stuQ],
     queryFn: () => api<{ items: { id: string; login: string; name: string; available: number; classes: string | null }[] }>(`/students?${new URLSearchParams({ ...(classId ? { classId } : {}), ...(stuQ.trim() ? { q: stuQ.trim() } : {}) })}`),
   });
-  const modelsQ = useModels();
   const fontsQ = useFonts();
 
   const students = studentsQ.data?.items ?? [];
   const selectedStudent = students.find((s) => s.id === selectedStudentId) ?? students[0] ?? null;
+  const modelsQ = useModels(false, selectedStudent?.id);
+  const behaviorQ = useQuery({
+    queryKey: ['recommendation-behavior', selectedStudent?.id],
+    queryFn: () => api<{ items: Array<BehaviorSignal & { modelId: string }> }>(`/recommendation/behavior?studentId=${encodeURIComponent(selectedStudent!.id)}`),
+    enabled: !!selectedStudent?.id, staleTime: Infinity, refetchOnMount: false, refetchOnWindowFocus: false, refetchOnReconnect: true,
+  });
+  const latest = useRef({ apply: applyBehavior, save: savePending, active: false, studentId: '' });
+  latest.current = { apply: applyBehavior, save: savePending, active: !!activeModel, studentId: selectedStudent?.id ?? '' };
+  useEffect(() => {
+    if (selectedStudent?.id && behaviorQ.data && !behaviorQ.isFetching) { readyStudents.current.add(selectedStudent.id); applyBehavior(); }
+  }, [selectedStudent?.id, behaviorQ.data, behaviorQ.isFetching]);
+  useEffect(() => {
+    let lastActivity = Date.now();
+    const activity = () => { lastActivity = Date.now(); };
+    for (const name of ['scroll', 'wheel', 'pointerdown', 'touchstart', 'keydown']) window.addEventListener(name, activity, { passive: true, capture: true });
+    const timer = window.setInterval(() => {
+      void latest.current.save();
+      if (document.visibilityState === 'visible' && !latest.current.active && Date.now() - lastActivity >= 3000 && latest.current.studentId) latest.current.apply();
+    }, 8000);
+    const pagehide = () => { flushCardSignals.current(); void latest.current.save(); };
+    window.addEventListener('pagehide', pagehide);
+    return () => { clearInterval(timer); for (const name of ['scroll', 'wheel', 'pointerdown', 'touchstart', 'keydown']) window.removeEventListener(name, activity, true); window.removeEventListener('pagehide', pagehide); void latest.current.save(); qc.removeQueries({ queryKey: ['recommendation-behavior'] }); };
+  }, []);
 
   useEffect(() => {
+    let started: number | null = document.visibilityState === 'visible' ? performance.now() : null;
+    let visibleMs = 0, ended = false;
     track('shop_open', { sessionId: flowId });
+    const pause = () => { if (started !== null) { visibleMs += performance.now() - started; started = null; } };
+    const visibility = () => { if (document.visibilityState === 'hidden') pause(); else if (started === null && !ended) started = performance.now(); };
+    const finish = () => { if (ended) return; ended = true; pause(); track('shop_close', { sessionId: flowId, props: { durationSeconds: Math.min(3600, Math.round(visibleMs / 1000)) } }); };
+    const pagehide = () => { finish(); flushTracking(); };
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('pagehide', pagehide);
+    return () => { finish(); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('pagehide', pagehide); };
   }, [flowId]);
 
   const wishlistQ = useQuery({
@@ -50,25 +145,80 @@ export function RedeemWorkbench() {
   });
 
   const toggleWish = useMutation({
-    mutationFn: async (m: Model) => {
-      if (!selectedStudent) return;
-      const existing = wishlistQ.data?.items.find((x) => x.modelId === m.id);
-      if (existing) await api(`/wishlist/${encodeURIComponent(existing.id)}`, { method: 'DELETE' });
-      else await api('/wishlist', { body: { studentId: selectedStudent.id, modelId: m.id } });
+    mutationFn: async (input: { modelId: string; studentId: string; wishId?: string; position: number; sort: string }) => {
+      if (input.wishId) await api(`/wishlist/${encodeURIComponent(input.wishId)}`, { method: 'DELETE' });
+      else await api('/wishlist', { body: { studentId: input.studentId, modelId: input.modelId } });
+      return input;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['wishlist', selectedStudent?.id] }),
+    onSuccess: (input) => {
+      track('model_wishlist_action', { sessionId: flowId, modelId: input.modelId,
+        props: { choice: input.wishId ? 'remove' : 'add', position: input.position, sort: input.sort } });
+      qc.invalidateQueries({ queryKey: ['wishlist', input.studentId] });
+    },
   });
 
   const filteredModels = useMemo(() => {
     const items = modelsQ.data?.items ?? [];
     const k = kw.trim().toLowerCase();
-    return items.filter((m) => {
+    const filtered = items.filter((m) => {
       if (cat && m.category !== cat) return false;
       if (!gradeMatches(m.gradeBand, grade)) return false;
       if (k && !m.title.toLowerCase().includes(k) && !shortTitle(m.title).toLowerCase().includes(k)) return false;
       return true;
     });
-  }, [modelsQ.data?.items, cat, grade, kw]);
+    return recommended ? recommend(items, filtered, new Set((wishlistQ.data?.items ?? []).map((x) => x.modelId)), appliedBehavior[selectedStudent?.id ?? '']) : filtered;
+  }, [modelsQ.data?.items, wishlistQ.data?.items, cat, grade, kw, recommended, selectedStudent?.id, appliedBehavior]);
+
+  // Count only time when at least half a card is visible and the document is foregrounded.
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid || activeModel || !('IntersectionObserver' in window)) return;
+    const visible = new Set<Element>(), starts = new Map<Element, number>();
+    const cards = new Map<Element, { id: string; position: number }>();
+    const sort = recommended ? 'recommended' : 'catalog';
+    const filtered = !!(cat || grade !== 'ALL' || kw.trim());
+    let maxPosition = 0;
+    const start = (el: Element) => { if (document.visibilityState === 'visible' && !starts.has(el)) starts.set(el, performance.now()); };
+    const stop = (el: Element) => {
+      const at = starts.get(el); if (at === undefined) return;
+      starts.delete(el); const elapsed = performance.now() - at;
+      const card = cards.get(el);
+      if (elapsed >= 500 && card) {
+        const position = card.position;
+        maxPosition = Math.max(maxPosition, position);
+        if (selectedStudent?.id) recordBehavior(selectedStudent.id, card.id, { cardSeconds: elapsed / 1000 });
+        track('model_card_view', { sessionId: flowId, modelId: card.id,
+          props: { durationSeconds: Math.min(3600, Math.round(elapsed / 1000)), position, sort, filtered } });
+      }
+    };
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.5) { visible.add(entry.target); start(entry.target); }
+        else { visible.delete(entry.target); stop(entry.target); }
+      }
+    }, { threshold: [0, 0.5] });
+    grid.querySelectorAll<HTMLElement>('[data-model-id]').forEach((el) => {
+      if (!el.dataset.modelId) return;
+      cards.set(el, { id: el.dataset.modelId, position: Number(el.dataset.position) });
+      observer.observe(el);
+    });
+    const visibility = () => { if (document.visibilityState === 'hidden') starts.forEach((_, el) => stop(el)); else visible.forEach(start); };
+    let depthSent = false;
+    const reportDepth = () => { if (!depthSent && maxPosition) { depthSent = true; track('shop_browse_depth', { sessionId: flowId, props: { position: maxPosition, results: filteredModels.length, sort, filtered } }); } };
+    const flushCards = () => { starts.forEach((_, el) => stop(el)); visible.forEach(start); };
+    flushCardSignals.current = flushCards;
+    const pagehide = () => { starts.forEach((_, el) => stop(el)); reportDepth(); flushTracking(); };
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('pagehide', pagehide);
+    return () => { if (flushCardSignals.current === flushCards) flushCardSignals.current = () => {}; observer.disconnect(); starts.forEach((_, el) => stop(el)); reportDepth(); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('pagehide', pagehide); };
+  }, [filteredModels, activeModel, flowId, recommended, cat, grade, kw, selectedStudent?.id]);
+
+  useEffect(() => {
+    const q = kw.trim();
+    if (!q || modelsQ.isLoading) return;
+    const timer = window.setTimeout(() => track('shop_search', { sessionId: flowId, props: { q, results: filteredModels.length } }), 800);
+    return () => clearTimeout(timer);
+  }, [kw, filteredModels.length, flowId, modelsQ.isLoading]);
 
   const wishMap = new Map((wishlistQ.data?.items ?? []).map((x) => [x.modelId, x]));
 
@@ -82,12 +232,16 @@ export function RedeemWorkbench() {
       modelId: m.id,
       props: {
         position: index + 1,
+        sort: recommended ? 'recommended' : 'catalog',
         tag: socialTag(m)?.text ?? '',
         price: m.price,
         affordable: !modules.points || selectedStudent.available >= m.price,
         popular30: m.popular30 ?? 0,
       },
     });
+    const visitKey = `${selectedStudent.id}:${m.id}`;
+    visits.current.set(visitKey, (visits.current.get(visitKey) ?? 0) + 1);
+    recordBehavior(selectedStudent.id, m.id, { detailVisits: 1 });
     setActiveModel(m);
   };
 
@@ -162,11 +316,11 @@ export function RedeemWorkbench() {
               className="input search-input"
               placeholder="搜模型，如：恐龙、坦克…"
               value={kw}
-              onChange={(e) => { setKw(e.target.value); if (e.target.value.trim()) track('shop_search', { sessionId: flowId, props: { q: e.target.value.trim(), results: filteredModels.length } }); }}
+              onChange={(e) => setKw(e.target.value)}
             />
             {kw && <button type="button" className="search-clear" aria-label="清空" onClick={() => setKw('')}>×</button>}
           </div>
-          <select className="input" style={{ width: 'auto', height: 40, fontSize: 13.5, padding: '0 10px' }} aria-label="年级筛选" value={grade} onChange={(e) => setGrade(e.target.value as any)}>
+          <select className="input" style={{ width: 'auto', height: 40, fontSize: 13.5, padding: '0 10px' }} aria-label="年级筛选" value={grade} onChange={(e) => { setGrade(e.target.value as 'ALL' | 'LOW' | 'HIGH'); track('shop_filter', { sessionId: flowId, props: { kind: 'grade', value: e.target.value } }); }}>
             <option value="ALL">全部年级</option>
             {GRADE_BANDS.filter((g) => g.id !== 'BOTH').map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
           </select>
@@ -179,6 +333,12 @@ export function RedeemWorkbench() {
         </div>
       </div>
 
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <button type="button" className={`chip${recommended ? ' on' : ''}`} aria-pressed={recommended} onClick={() => { setRecommended(true); track('shop_filter', { sessionId: flowId, props: { kind: 'sort', value: 'recommended' } }); }}>为学生推荐</button>
+        <button type="button" className={`chip${!recommended ? ' on' : ''}`} aria-pressed={!recommended} onClick={() => { setRecommended(false); track('shop_filter', { sessionId: flowId, props: { kind: 'sort', value: 'catalog' } }); }}>目录顺序</button>
+        {recommended && <span className="note">结合收藏、兑换、热度和浏览记录自动更新；请先点击选择学生，再开始浏览。</span>}
+        {(saveFailed || behaviorQ.isError) && <span className="err" role="status">浏览记录暂时无法同步，正在重试；刷新前请检查网络。</span>}
+      </div>
       {/* 实物图鉴卡片墙 */}
       {modelsQ.isLoading ? (
         <div className="catalog-grid">
@@ -187,14 +347,27 @@ export function RedeemWorkbench() {
       ) : !filteredModels.length ? (
         <Empty text="没有符合条件的模型" />
       ) : (
-        <div className="catalog-grid stagger">
+        <div ref={gridRef} className="catalog-grid stagger"
+          onTouchStart={(e) => { const t = e.touches[0], target = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-model-id]') : null; touchStart.current = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, time: performance.now(), modelId: target?.dataset.modelId ?? null, studentId: selectedStudent?.id ?? null } : null; }}
+          onTouchCancel={() => { touchStart.current = null; }}
+          onTouchEnd={(e) => {
+            const start = touchStart.current; touchStart.current = null;
+            if (!start || e.changedTouches.length !== 1 || e.touches.length) return;
+            const t = e.changedTouches[0];
+            const summary = summarizeSwipe(t.clientX - start.x, t.clientY - start.y, performance.now() - start.time);
+            if (summary) {
+              track('shop_touch_swipe', { sessionId: flowId, props: summary });
+              if (isQuickUpSwipe(summary) && start.modelId && start.studentId === selectedStudent?.id)
+                recordBehavior(start.studentId, start.modelId, { quickSwipes: 1 });
+            }
+          }}>
           {filteredModels.map((m, idx) => {
             const tag = socialTag(m);
             const wished = wishMap.get(m.id);
             const short = shortTitle(m.title);
             const gap = selectedStudent && modules.points ? Math.max(0, m.price - selectedStudent.available) : 0;
             return (
-              <article key={m.id} className="card model-card" onClick={() => openModel(m, idx)}>
+              <article key={m.id} data-model-id={m.id} data-position={idx + 1} className="card model-card" onClick={() => openModel(m, idx)}>
                 <div className="model-cover-wrap">
                   <HandleImg coverKey={m.coverKey} title={short} />
                   {tag.text && <span className="pill p-cinnabar model-tag">{tag.text}</span>}
@@ -204,7 +377,8 @@ export function RedeemWorkbench() {
                       className={`wish-btn${wished ? ' on' : ''}`}
                       title={wished ? '取消收藏' : '加入心愿收藏'}
                       aria-label={wished ? `取消收藏${short}` : `收藏${short}`}
-                      onClick={(e) => { e.stopPropagation(); toggleWish.mutate(m); }}
+                      disabled={toggleWish.isPending || wishlistQ.isError}
+                      onClick={(e) => { e.stopPropagation(); toggleWish.mutate({ modelId: m.id, studentId: selectedStudent.id, wishId: wished?.id, position: idx + 1, sort: recommended ? 'recommended' : 'catalog' }); }}
                     >
                       {wished ? '★' : '☆'}
                     </button>
@@ -236,6 +410,8 @@ export function RedeemWorkbench() {
           model={activeModel}
           fonts={fontsQ.data?.items ?? []}
           flowId={flowId}
+          visitNumber={visits.current.get(`${selectedStudent.id}:${activeModel.id}`) ?? 1}
+          onViewEnd={(studentId, modelId, seconds) => recordBehavior(studentId, modelId, { detailSeconds: seconds })}
           onClose={() => setActiveModel(null)}
           onSubmitted={(summary) => {
             setActiveModel(null);
@@ -255,17 +431,37 @@ export function RedeemWorkbench() {
 }
 
 function CustomizeOrderDrawer({
-  student, model, fonts, flowId, onClose, onSubmitted, onError,
+  student, model, fonts, flowId, visitNumber, onViewEnd, onClose, onSubmitted, onError,
 }: {
   student: { id: string; name: string; available: number };
   model: Model;
   fonts: any[];
   flowId: string;
+  visitNumber: number;
+  onViewEnd: (studentId: string, modelId: string, seconds: number) => void;
   onClose: () => void;
   onSubmitted: (summary: string) => void;
   onError: (msg: string) => void;
 }) {
   const modules = useModules();
+  useEffect(() => {
+    let started: number | null = document.visibilityState === 'visible' ? performance.now() : null;
+    let visibleMs = 0, ended = false;
+    track('model_view_open', { sessionId: flowId, modelId: model.id, props: { visitNumber } });
+    const pause = () => { if (started !== null) { visibleMs += performance.now() - started; started = null; } };
+    const visibility = () => { if (document.visibilityState === 'hidden') pause(); else if (started === null && !ended) started = performance.now(); };
+    const finish = () => {
+      if (ended) return;
+      ended = true; pause();
+      onViewEnd(student.id, model.id, Math.min(60, visibleMs / 1000));
+      track('model_view_close', { sessionId: flowId, modelId: model.id, props: { visitNumber, durationSeconds: Math.min(3600, Math.round(visibleMs / 1000)) } });
+    };
+    const pagehide = () => { finish(); flushTracking(); };
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('pagehide', pagehide);
+    return () => { finish(); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('pagehide', pagehide); };
+  }, [flowId, model.id, student.id, visitNumber]);
+  const customize = (kind: string, value: string) => track('model_customize', { sessionId: flowId, modelId: model.id, props: { kind, value } });
   const [handleColor, setHandleColor] = useState(COLORS[0].id);
   const [withSeal, setWithSeal] = useState(modules.sealBase && fonts.length > 0);
   const nameHint = student.name.replace(/[^\u4e00-\u9fa5]/g, '').slice(0, 4);
@@ -321,7 +517,7 @@ function CustomizeOrderDrawer({
       track('redeem_submit', { sessionId: flowId, modelId: model.id, props: { total, withBase: withSeal, qty } });
       onSubmitted(`${student.name} · ${shortTitle(model.title)}${withSeal ? ` + 「${sealTextVal}」专属印章` : ''}`);
     },
-    onError: (e: any) => onError(e.message || '提交失败'),
+    onError: (e: any) => { track('redeem_fail', { sessionId: flowId, modelId: model.id, props: { code: 'submit_failed' } }); onError(e.message || '提交失败'); },
   });
 
   const total = quoteQ.data?.total ?? model.price * qty;
@@ -355,7 +551,7 @@ function CustomizeOrderDrawer({
 
           <div className="col" style={{ gap: 8 }}>
             <span className="lbl">把手颜色</span>
-            <Swatches label="把手颜色" value={handleColor} onChange={setHandleColor} />
+            <Swatches label="把手颜色" value={handleColor} onChange={(color) => { setHandleColor(color); customize('handle_color', color); }} />
           </div>
 
           {modules.sealBase && (
@@ -371,7 +567,7 @@ function CustomizeOrderDrawer({
                   aria-checked={withSeal}
                   disabled={!fonts.length}
                   className={`ios-switch${withSeal ? ' on' : ''}`}
-                  onClick={() => { setWithSeal(!withSeal); setStampBump((n) => n + 1); }}
+                  onClick={() => { setWithSeal(!withSeal); customize('seal_base', withSeal ? 'off' : 'on'); setStampBump((n) => n + 1); }}
                 >
                   <span className="ios-knob" />
                 </button>
@@ -406,7 +602,7 @@ function CustomizeOrderDrawer({
                         type="button"
                         className={`chip${styleId === st.id ? ' on' : ''}`}
                         style={{ height: 32, fontSize: 13 }}
-                        onClick={() => { setStyleId(st.id); setStampBump((n) => n + 1); }}
+                        onClick={() => { setStyleId(st.id); customize('seal_style', st.id); setStampBump((n) => n + 1); }}
                       >
                         {st.name}
                       </button>
@@ -415,7 +611,7 @@ function CustomizeOrderDrawer({
 
                   <div className="col" style={{ gap: 6 }}>
                     <span className="lbl">印章底座颜色</span>
-                    <Swatches label="印章底座颜色" value={baseColor} onChange={(c) => { setBaseColor(c); setStampBump((n) => n + 1); }} />
+                    <Swatches label="印章底座颜色" value={baseColor} onChange={(c) => { setBaseColor(c); customize('base_color', c); setStampBump((n) => n + 1); }} />
                   </div>
                 </>
               )}
@@ -425,9 +621,9 @@ function CustomizeOrderDrawer({
           <div className="spread" style={{ paddingTop: 4 }}>
             <span className="lbl">数量</span>
             <div className="row" style={{ gap: 8 }}>
-              <button type="button" className="btn btn-w btn-sm" style={{ minWidth: 38, padding: 0 }} disabled={qty <= 1} onClick={() => setQty(qty - 1)}>−</button>
+              <button type="button" className="btn btn-w btn-sm" style={{ minWidth: 38, padding: 0 }} disabled={qty <= 1} onClick={() => { setQty(qty - 1); customize('quantity', String(qty - 1)); }}>−</button>
               <b className="num" style={{ minWidth: 26, textAlign: 'center' }}>{qty}</b>
-              <button type="button" className="btn btn-w btn-sm" style={{ minWidth: 38, padding: 0 }} disabled={qty >= 8} onClick={() => setQty(qty + 1)}>+</button>
+              <button type="button" className="btn btn-w btn-sm" style={{ minWidth: 38, padding: 0 }} disabled={qty >= 8} onClick={() => { setQty(qty + 1); customize('quantity', String(qty + 1)); }}>+</button>
             </div>
           </div>
 

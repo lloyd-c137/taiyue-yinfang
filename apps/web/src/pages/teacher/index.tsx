@@ -1,3 +1,4 @@
+import { recommend } from '../shared/recommend';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -293,14 +294,14 @@ function HandlePicker({ value, onChange, available, studentId, flow, practice = 
   const clearGoal = useMutation({ mutationFn: (id: string) => api(`/wishlist/goal/${encodeURIComponent(id)}`, { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: wishlistKey }) });
   const gradeKey = practice ? `${GRADE_KEY}.practice` : GRADE_KEY;
   const [grade, setGrade] = useState<'LOW' | 'HIGH' | 'ALL'>(() => (localStorage.getItem(gradeKey) as any) || 'ALL');
-  const [cat, setCat] = useState('全部'), [q, setQ] = useState(''), [shown, setShown] = useState(PAGE), [sort, setSort] = useState<'hot' | 'rating'>('hot');
+  const [cat, setCat] = useState('全部'), [q, setQ] = useState(''), [shown, setShown] = useState(PAGE), [sort, setSort] = useState<'recommended' | 'hot' | 'rating'>('recommended');
   const all = models.data?.items ?? [];
   const inGrade = all.filter((m) => gradeMatches(m.gradeBand, grade));
   const cats = MODEL_CATEGORIES.filter((c) => inGrade.some((m) => m.category === c));
   const kw = q.trim().toLowerCase();
   const filtered = inGrade.filter((m) => (cat === '全部' || m.category === cat) && (!kw || m.title.toLowerCase().includes(kw)));
   // 热门：同班换过的人多 → 近 30 天换得多 → 原清单评分；评分高：原清单顺序
-  const items = sort === 'hot' ? [...filtered].sort((x, y) => (y.classmates - x.classmates) || (y.popular30 - x.popular30) || ((x.sourceRank ?? 9999) - (y.sourceRank ?? 9999))) : filtered;
+  const items = sort === 'recommended' ? recommend(all, filtered, new Set((wishlist.data?.items ?? []).map((item) => item.modelId))) : sort === 'hot' ? [...filtered].sort((x, y) => (y.classmates - x.classmates) || (y.popular30 - x.popular30) || ((x.sourceRank ?? 9999) - (y.sourceRank ?? 9999))) : filtered;
   const ev = { sessionId: flow };
   const wishByModel = new Map((wishlist.data?.items ?? []).map((item) => [item.modelId, item]));
   const goal = wishlist.data?.items.find((item) => item.isGoal);
@@ -317,7 +318,7 @@ function HandlePicker({ value, onChange, available, studentId, flow, practice = 
       </div>
       <div style={{ position: 'relative' }}><label htmlFor="hq" className="sr">搜把手</label><input id="hq" className="input" placeholder="搜名字，比如：猫、恐龙、火箭" value={q} onChange={(e) => { setQ(e.target.value); setShown(PAGE); }} style={{ paddingLeft: 46, height: 52 }} /><span style={{ position: 'absolute', left: 14, top: 13, color: '#6E6E6E' }}><Icon n="search" /></span></div>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-        {([['hot', '大家都在换'], ['rating', '评分高']] as const).map(([k, l]) => <button key={k} className={`chip${sort === k ? ' on' : ''}`} aria-pressed={sort === k} onClick={() => { setSort(k); setShown(PAGE); track('shop_filter', { ...ev, props: { kind: 'sort', value: k } }); }}>{l}</button>)}
+        {([['recommended', '为他推荐'], ['hot', '大家都在换'], ['rating', '评分高']] as const).map(([k, l]) => <button key={k} className={`chip${sort === k ? ' on' : ''}`} aria-pressed={sort === k} onClick={() => { setSort(k); setShown(PAGE); track('shop_filter', { ...ev, props: { kind: 'sort', value: k } }); }}>{l}</button>)}
         {cats.length > 1 && <span style={{ width: 1, background: '#E6E3DE', alignSelf: 'stretch' }} />}
         {cats.length > 1 && ['全部', ...cats].map((c) => <button key={c} className={`chip${cat === c ? ' on' : ''}`} aria-pressed={cat === c} onClick={() => { setCat(c); setShown(PAGE); track('shop_filter', { ...ev, props: { kind: 'category', value: c } }); }}>{c}</button>)}
       </div>
@@ -336,6 +337,7 @@ function HandlePicker({ value, onChange, available, studentId, flow, practice = 
         {!item.isGoal && <button className="link" disabled={setGoal.isPending} onClick={() => setGoal.mutate(item.id)}>设为目标</button>}
         <button className="link" disabled={removeWish.isPending} onClick={() => removeWish.mutate(item.id)} aria-label={`取消收藏${item.title}`}>移除</button>
       </div>)}</section> : null}
+      {sort === 'recommended' && <p className="note">根据该学生的收藏、兑换和近期热度排序；也会展示不同分类。可切换其他排序。</p>}
       {mates > 0 && <p className="note" style={{ fontSize: 15, color: '#2B6E1C', fontWeight: 800 }}>前面 {mates} 个是同班同学最近换过的</p>}
       {items.length === 0 ? <p className="note">{kw ? '没找到，换个字试试' : '这一类还没有能兑换的把手'}</p> : (
         <div className="grid2">{items.slice(0, shown).map((x, i) => { const on = value === x.id; const short = shortTitle(x.title); const st = socialTag(x); return (

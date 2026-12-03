@@ -100,21 +100,26 @@ export const SettingsReq = z.object({
 });
 
 /** 埋点（前端批量上报） */
-export const TRACK_EVENTS = ['shop_open', 'shop_filter', 'shop_search', 'shop_more', 'model_pick', 'base_step', 'base_choice', 'confirm_view', 'redeem_submit', 'redeem_fail', 'flow_back', 'classroom_open', 'classroom_attendance_saved', 'classroom_completed', 'classroom_failed'] as const;
+export const TRACK_EVENTS = ['shop_open', 'shop_filter', 'shop_search', 'shop_more', 'model_pick', 'base_step', 'base_choice', 'confirm_view', 'redeem_submit', 'redeem_fail', 'flow_back', 'classroom_open', 'classroom_attendance_saved', 'classroom_completed', 'classroom_failed', 'shop_close', 'model_view_open', 'model_view_close', 'model_card_view', 'shop_touch_swipe', 'shop_browse_depth', 'model_wishlist_action', 'model_customize'] as const;
 export const EVENT_SCHEMA_VERSION = 2 as const;
 const EVENT_PROP_ALLOWLIST: Record<typeof TRACK_EVENTS[number], readonly string[]> = {
-  shop_open: [], shop_filter: ['kind', 'value'], shop_search: ['q', 'results'], shop_more: ['shown'],
+  shop_open: [], shop_close: ['durationSeconds'], shop_filter: ['kind', 'value'], shop_search: ['q', 'results'], shop_more: ['shown'],
   model_pick: ['position', 'tag', 'sort', 'price', 'affordable', 'classmates', 'popular30'],
   base_step: [], base_choice: ['choice'], confirm_view: ['withBase'], redeem_submit: ['total', 'withBase', 'qty'],
   redeem_fail: ['code'], flow_back: ['fromStep'], classroom_open: ['rosterSize'],
   classroom_attendance_saved: ['rosterSize'], classroom_completed: ['durationSeconds', 'rosterSize', 'consumedCredits', 'noValidCredits'],
   classroom_failed: ['rosterSize', 'stage'],
+  model_view_open: ['visitNumber'], model_view_close: ['visitNumber', 'durationSeconds'], model_card_view: ['durationSeconds', 'position', 'sort', 'filtered'],
+  shop_browse_depth: ['position', 'results', 'sort', 'filtered'],
+  model_wishlist_action: ['choice', 'position', 'sort'], model_customize: ['kind', 'value'],
+  shop_touch_swipe: ['direction', 'angleDegrees', 'distancePixels', 'speedPixelsPerSecond'],
 };
 const EVENT_PROP_TYPES: Record<string, 'string' | 'number' | 'boolean'> = {
-  kind: 'string', value: 'string', q: 'string', tag: 'string', sort: 'string', choice: 'string', code: 'string', stage: 'string',
+  direction: 'string', kind: 'string', value: 'string', q: 'string', tag: 'string', sort: 'string', choice: 'string', code: 'string', stage: 'string',
   results: 'number', shown: 'number', position: 'number', price: 'number', classmates: 'number', popular30: 'number', total: 'number', qty: 'number',
+  visitNumber: 'number', angleDegrees: 'number', distancePixels: 'number', speedPixelsPerSecond: 'number',
   fromStep: 'number', rosterSize: 'number', durationSeconds: 'number', consumedCredits: 'number', noValidCredits: 'number',
-  affordable: 'boolean', withBase: 'boolean',
+  affordable: 'boolean', withBase: 'boolean', filtered: 'boolean',
 };
 const directContactLike = /(?:[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|(?:\+?86[- ]?)?1[3-9]\d{9})/u;
 const piiLikeSearch = /(?:[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|(?:\+?86[- ]?)?1[3-9]\d{9}|(?:\d[\s-]*){8,})/u;
