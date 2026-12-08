@@ -8,22 +8,27 @@
 设计（全部为明确写出的假设，非真实数据）：
 - 2 个教室：A 组（挂海报）与 B 组（对照），每组 20 名学生
 - 时间：基线期 4 周 + 干预期 2 周；每名学生每周 2 节课
-- 学生基础到课概率 ~ Beta(7.5, 2.5)（均值 0.75）；教室随机效应 A +0.02 / B -0.02
-  （这就是 2 教室设计无法分离的混杂——模拟里故意保留它）
+- 学生基础到课概率 ~ Beta(7.5, 2.5)（均值 0.75）；教室固定效应 A +0.02 / B -0.02（不随时间变化；未建模时变教室混杂）
 - 海报效应（假设）：干预期内 A 组到课概率 +0.06
 - 兴趣表达：每生每周 Poisson，基线均值 0.5；A 组干预期均值 1.5
 - 商城访问：每生每周 Bernoulli，基线 0.30；A 组干预期 0.60
 - 每节课消耗 1 课时；每生期初可用课时 20，6 周内无新增课时
 - 积分：每节课 +10 分；满 100 分兑换 1 枚印章（扣 100 分）
-- 护栏：教师每次兴趣记录耗时 2 分钟；投诉 0 起；每枚印章成本 15 元
+- 护栏：教师每次兴趣记录耗时 2 分钟；投诉预设为 0 起（未建模）；每枚印章成本 15 元
 
 分析：按组 × 时期计算指标；DiD（双重差分）估计干预效应；
-学生层面 bootstrap（2000 次）给 DiD 的 95% 置信区间。
-注意：只有 2 个教室，bootstrap 的区间低估了真实不确定性
+学生层面 bootstrap（1000 次）给 DiD 的 95% 置信区间。
+注意：只有 2 个教室，学生 bootstrap 区间不包含教室层面的不确定性，可能低估总不确定性
 （教室层面的聚类无法估计），结论只能是方向性证据。
 
 随机种子固定，可复现。
 """
+
+from pathlib import Path
+
+OUTPUT_DIR = Path(__file__).resolve().parent / "reproduced"
+FIGURES_DIR = OUTPUT_DIR / "figures"
+FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 
 import numpy as np
 import pandas as pd
@@ -80,7 +85,7 @@ for grp in ("A", "B"):
                              interest=interest, mall_visit=mall_visit,
                              redeemed=redeemed, points_left=int(points[s])))
 df = pd.DataFrame(rows)
-df.to_csv("simulated_data.csv", index=False, encoding="utf-8-sig")
+df.to_csv(OUTPUT_DIR / "simulated_data.csv", index=False, encoding="utf-8-sig")
 
 # ---- 指标：按组 × 时期汇总（full 为含全部周的学生-周表）----
 def summarize(full, g, p):
@@ -90,7 +95,7 @@ def summarize(full, g, p):
     att_rate = d["attended"].sum() / d["sessions"].sum()
     hrs_per_student_week = d["attended"].sum() / n_students / n_weeks
     # 有效消课率（分时期）：分子为本期消耗课时，分母为本期初剩余可用课时之和
-    # （跨期直接用总课包作分母会因时期长度不同而失真，故按期初剩余课时折算）
+    # （基线与干预期长度不同，且分母随期初余额改变；不能直接比较该比例作为干预效应）
     before = (full[(full.group == g) & (full.week < d["week"].min())]
               .groupby("student")["attended"].sum())
     remaining = {st: PKG_HOURS - before.get(st, 0) for st in d["student"].unique()}
@@ -164,7 +169,7 @@ ax.set_xlabel(L("周", "Week")); ax.set_ylabel(L("实际到课率", "Attendance 
 ax.set_title(L("模拟数据：每周实际到课率（基线 4 周 + 干预 2 周）",
                "Simulated data: weekly attendance rate (4-wk baseline + 2-wk intervention)"))
 ax.set_ylim(0.4, 1.0); ax.legend(); ax.grid(alpha=0.3)
-fig.tight_layout(); fig.savefig("figures/weekly_attendance.png", dpi=150); fig.savefig("figures/weekly_attendance.svg"); plt.close(fig)
+fig.tight_layout(); fig.savefig(FIGURES_DIR / "weekly_attendance.png", dpi=150); fig.savefig(FIGURES_DIR / "weekly_attendance.svg"); plt.close(fig)
 
 # ---- 图 2：按组 × 时期到课率（柱状图）----
 fig, ax = plt.subplots(figsize=(7, 4.2))
@@ -181,5 +186,5 @@ ax.set_xticks(x); ax.set_xticklabels([L("A 组（海报）", "Group A (poster)")
 ax.set_ylabel(L("实际到课率", "Attendance rate")); ax.set_ylim(0, 1.05)
 ax.set_title(L("模拟数据：基线期 vs 干预期到课率", "Simulated data: attendance rate, baseline vs intervention"))
 ax.legend(); ax.grid(axis="y", alpha=0.3)
-fig.tight_layout(); fig.savefig("figures/attendance_did.png", dpi=150); fig.savefig("figures/attendance_did.svg"); plt.close(fig)
-print("图表已保存: figures/weekly_attendance.png, figures/attendance_did.png")
+fig.tight_layout(); fig.savefig(FIGURES_DIR / "attendance_did.png", dpi=150); fig.savefig(FIGURES_DIR / "attendance_did.svg"); plt.close(fig)
+print(f"复现文件已保存至 {OUTPUT_DIR}")
